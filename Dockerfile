@@ -1,0 +1,33 @@
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /build
+COPY web/package*.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+FROM python:3.12-slim AS api
+WORKDIR /app
+RUN groupadd -g 10001 app && useradd -u 10001 -g app app \
+    && mkdir /data && chown app:app /data
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY song2me/ song2me/
+COPY --from=frontend /build/dist /app/web
+USER 10001:10001
+CMD ["uvicorn", "song2me.api:app", "--host", "0.0.0.0", "--port", "8000"]
+
+FROM python:3.12-slim AS worker
+ENV HOME=/home/app HF_HUB_DISABLE_TELEMETRY=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 app && useradd -m -u 10001 -g app app \
+    && mkdir /data && chown app:app /data
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 \
+    && pip install --no-cache-dir demucs==4.1.0 numpy==2.4.4
+RUN pip install --no-cache-dir \
+    'https://github.com/openmirlab/melband-roformer-infer/archive/02099e62325506a1a52d81a923f5f678bdc9285d.zip'
+RUN install -d -o app -g app /home/app/.cache
+COPY song2me/ song2me/
+USER 10001:10001
+CMD ["python", "-m", "song2me.worker"]

@@ -1,0 +1,42 @@
+name: song2me
+services:
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      SONG2ME_PASSWORD_FILE: /run/secrets/access
+    volumes:
+      - projects:/data
+      - ./.secrets/access:/run/secrets/access:ro
+    networks:
+      proxy:
+        aliases: [song2me-api]
+    cpus: 0.75
+    mem_limit: 512m
+    memswap_limit: 512m
+    restart: unless-stopped
+    logging: &logs
+      options:
+        max-size: "10m"
+        max-file: "3"
+  worker:
+    build:
+      context: .
+      target: worker
+    volumes:
+      - projects:/data
+      - models:/home/app/.cache
+    cpus: 2
+    mem_limit: 5g
+    memswap_limit: 5g
+    restart: unless-stopped
+    init: true
+    logging: *logs
+
+volumes:
+  projects:
+  models:
+networks:
+  proxy:
+    external: true

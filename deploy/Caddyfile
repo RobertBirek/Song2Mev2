@@ -1,0 +1,12 @@
+song2me.birek.online {
+	import security_headers
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	request_body {
+		max_size 104857600
+	}
+	reverse_proxy song2me-api:8000
+}
