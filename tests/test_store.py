@@ -6,6 +6,44 @@ from song2me.store import LIMIT, Store
 
 
 class StoreTest(unittest.TestCase):
+    def test_running_refinement_blocks_other_jobs_and_restart_fails_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(Path(root))
+            first = store.reserve("first.wav")
+            second = store.reserve("second.wav")
+            store.update(first, "ready")
+            store.update(second, "ready")
+            self.assertTrue(store.enqueue_refinement(first))
+            self.assertEqual(store.claim_refinement(), first)
+            self.assertTrue(store.enqueue_lyrics(second))
+            self.assertIsNone(store.claim_lyrics())
+            store.interrupt_refinement_jobs()
+            self.assertEqual(store.find_refinement(first)["status"], "failed")
+            self.assertEqual(store.claim_lyrics(), second)
+
+    def test_refinement_uses_queue_without_replacing_ready_project(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(Path(root))
+            project = store.reserve("song.wav")
+            store.update(project, "ready")
+            self.assertTrue(store.enqueue_refinement(project))
+            self.assertFalse(store.enqueue_refinement(project))
+            self.assertEqual(store.find(project)["status"], "ready")
+            self.assertEqual(store.mark_deleting(project), 0)
+            self.assertEqual(store.claim_refinement(), project)
+            self.assertIsNone(store.claim_refinement())
+            self.assertTrue(store.finish_refinement(project, "failed", "Błąd"))
+            self.assertEqual(store.find(project)["status"], "ready")
+            self.assertEqual(store.find_refinement(project)["status"], "failed")
+
+    def test_ten_minute_projects_fit_reserved_storage_budget(self):
+        pcm_bytes = 600 * 44100 * 2 * 2
+        ordinary_worst_case = 100 * 1024**2 + 7 * pcm_bytes
+        comparison_worst_case = 100 * 1024**2 + 17 * pcm_bytes
+        self.assertLessEqual(ordinary_worst_case, 1024**3)
+        self.assertLessEqual(comparison_worst_case, 2 * 1024**3)
+        self.assertLessEqual(LIMIT * 1024**3, 5 * 1024**3)
+
     def test_comparison_mode_is_explicit_and_saved(self):
         with tempfile.TemporaryDirectory() as root:
             store = Store(Path(root))

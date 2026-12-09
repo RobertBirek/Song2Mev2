@@ -3,6 +3,8 @@ import json
 import os
 import secrets
 import shutil
+import time
+import wave
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -11,6 +13,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES, Store
 
@@ -25,6 +28,63 @@ class Mix(BaseModel):
     tracks: dict[str, TrackMix]
     start: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
     end: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+
+
+class MixPreset(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    mix: Mix
+
+
+class Fragment(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    start: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+    end: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+
+
+class SongMetadata(BaseModel):
+    title: Annotated[str, Field(max_length=255)] = ""
+    artist: Annotated[str, Field(max_length=255)] = ""
+    album: Annotated[str, Field(max_length=255)] = ""
+    release_date: Annotated[str, Field(max_length=64)] = ""
+    cover_url: Annotated[str, Field(max_length=2048)] = ""
+    genres: Annotated[str, Field(max_length=255)] = ""
+    label: Annotated[str, Field(max_length=255)] = ""
+    isrc: Annotated[str, Field(max_length=64)] = ""
+    spotify_id: Annotated[str, Field(max_length=64)] = ""
+    acr_id: Annotated[str, Field(max_length=128)] = ""
+
+
+class SpotifyLink(BaseModel):
+    url: Annotated[str, Field(max_length=2048)]
+
+
+class YouTubeLink(BaseModel):
+    url: Annotated[str, Field(max_length=2048)]
+    skip_fields: Annotated[list[Literal["title", "artist", "album", "release_date"]], Field(max_length=4)] = []
+
+
+class LyricWord(BaseModel):
+    text: Annotated[str, Field(min_length=1, max_length=200)]
+    start: float
+    end: float
+    line: Annotated[int, Field(ge=0)]
+
+
+class Lyrics(BaseModel):
+    words: Annotated[list[LyricWord], Field(max_length=5000)]
+
+
+class SetlistContent(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    project_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=128)]], Field(max_length=256)]
+
+
+class NewSetlist(SetlistContent):
+    legacy: bool = False
+
+
+class UpdateSetlist(SetlistContent):
+    revision: Annotated[int, Field(ge=1)]
 
 
 def create_app(root: Path, password: str, static: Path | None = None):
@@ -65,8 +125,49 @@ def create_app(root: Path, password: str, static: Path | None = None):
     @app.get("/api/projects")
     def projects():
         return [{**dict(row), "mix": json.loads(row["mix"]) if row["mix"] else None,
+                 "metadata": json.loads(row["metadata"]) if row["metadata"] else None,
+                 "lyrics": json.loads(row["lyrics"]) if row["lyrics"] else None,
+                 "refinement": refinement_status_value(row["id"]),
+                 "separation_progress": read_demucs_progress(row["id"], "separation") if row["status"] == "running" else None,
+                 "has_cover": (root / row["id"] / "cover.jpg").is_file(),
                  "progress": read_progress(row)}
-                for row in store.list() if row["status"] not in {"uploading", "deleting"}]
+                  for row in store.list() if row["status"] not in {"uploading", "deleting"}]
+
+    def setlist_content(body):
+        name = body.name.strip()
+        if not name or len(set(body.project_ids)) != len(body.project_ids):
+            raise HTTPException(422, "Podaj nazwę setlisty i dodaj każdy utwór tylko raz.")
+        return name, body.project_ids
+
+    @app.get("/api/setlists")
+    def list_setlists():
+        return store.list_setlists()
+
+    @app.post("/api/setlists", status_code=201)
+    def add_setlist(body: NewSetlist):
+        return store.add_setlist(*setlist_content(body), legacy=body.legacy)
+
+    @app.put("/api/setlists/{setlist_id}")
+    def update_setlist(setlist_id: str, body: UpdateSetlist):
+        updated = store.update_setlist(setlist_id, *setlist_content(body), body.revision)
+        if updated is None:
+            raise HTTPException(409, "Setlista zmieniła się w innej karcie. Sprawdź aktualną kolejność i ponów zmianę.")
+        return updated
+
+    def refinement_status_value(project):
+        job = store.find_refinement(project)
+        if not job:
+            return {"status": "none", "error": None}
+        return {"status": job["status"], "error": job["error"],
+                "progress": read_demucs_progress(project, "refinement") if job["status"] == "running" else None}
+
+    def read_demucs_progress(project, task):
+        try:
+            progress = json.loads((root / project / f"{task}-progress.json").read_text())
+            progress["elapsed_seconds"] = max(0, int(time.time() - progress.pop("started_at")))
+            return progress
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def read_progress(row):
         if row["stem_count"] != 16 or row["status"] != "running":
@@ -104,6 +205,15 @@ def create_app(root: Path, password: str, static: Path | None = None):
             if not size:
                 raise HTTPException(400, "Plik jest pusty.")
             store.update(project, "uploaded")
+            try:
+                from .metadata import read_cover, read_tags
+                tags = await run_in_threadpool(read_tags, folder / "original")
+                store.save_metadata(project, SongMetadata(**tags).model_dump_json())
+                cover = await run_in_threadpool(read_cover, folder / "original")
+                if cover:
+                    (folder / "cover.jpg").write_bytes(cover)
+            except Exception:
+                pass  # Metadata is optional; the uploaded original must remain usable.
             accepted = True
             return {"id": project}
         finally:
@@ -111,14 +221,32 @@ def create_app(root: Path, password: str, static: Path | None = None):
                 remove(project)
 
     class Separation(BaseModel):
-        stem_count: Literal[2, 4, 6, 16]
-        model: Literal["melband", "demucs"] = "melband"
+        stem_count: Literal[4] = 4
+        model: Literal["demucs"] = "demucs"
 
     @app.post("/api/projects/{project}/separate", status_code=202)
     def enqueue(project: str, choice: Separation):
         if not store.enqueue(project, choice.stem_count, choice.model):
             raise HTTPException(409, "Nie można teraz rozpocząć separacji.")
         return {"id": project}
+
+    @app.post("/api/projects/{project}/refinement", status_code=202)
+    def enqueue_refinement(project: str):
+        row = store.find(project)
+        if not row or row["status"] != "ready":
+            raise HTTPException(404, "Brak gotowego projektu.")
+        if row["stem_count"] != 4 or not (root / project / "other.wav").is_file():
+            raise HTTPException(409, "Brak ścieżki Pozostałe z separacji 4s.")
+        if not store.enqueue_refinement(project):
+            raise HTTPException(409, "Dodatkowa separacja jest już zlecona lub zakończona.")
+        return {"id": project}
+
+    @app.get("/api/projects/{project}/refinement")
+    def refinement_status(project: str):
+        row = store.find(project)
+        if not row or row["status"] != "ready":
+            raise HTTPException(404, "Brak gotowego projektu.")
+        return refinement_status_value(project)
 
     @app.get("/api/projects/{project}/original")
     def original_audio(project: str):
@@ -132,21 +260,228 @@ def create_app(root: Path, password: str, static: Path | None = None):
         media = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".m4a": "audio/mp4"}
         return FileResponse(path, media_type=media.get(extension, "application/octet-stream"))
 
-    @app.put("/api/projects/{project}/mix", status_code=204)
-    def save(project: str, mix: Mix):
+    @app.put("/api/projects/{project}/metadata", status_code=204)
+    def save_metadata(project: str, metadata: SongMetadata):
+        if not store.save_metadata(project, metadata.model_dump_json()):
+            raise HTTPException(404, "Brak projektu.")
+
+    @app.post("/api/projects/{project}/metadata-from-youtube")
+    def metadata_from_youtube(project: str, link: YouTubeLink):
+        from .youtube import metadata_from_video, video_id
+
+        row = store.find(project)
+        if not row or row["status"] in {"uploading", "deleting"} or not (root / project / "original").is_file():
+            raise HTTPException(404, "Utwór nie jest dostępny.")
+        try:
+            identifier = video_id(link.url)
+        except ValueError:
+            raise HTTPException(422, "Wklej adres HTTPS pojedynczego filmu z YouTube.")
+        try:
+            found = metadata_from_video(identifier)
+        except (OSError, ValueError):
+            raise HTTPException(502, "Nie udało się odczytać tytułu z YouTube. Sprawdź link lub spróbuj później.")
+        added = store.fill_metadata(project, {field: value for field, value in found.items() if field not in link.skip_fields})
+        if added is None:
+            raise HTTPException(404, "Utwór nie jest dostępny.")
+        return added
+
+    def ready_project(project):
+        row = store.find(project)
+        if not row or row["status"] != "ready":
+            raise HTTPException(404, "Brak gotowego projektu.")
+        return row
+
+    def project_duration(row):
+        stem = "a_vocals.wav" if row["stem_count"] == 16 else "vocals.wav"
+        with wave.open(str(root / row["id"] / stem), "rb") as audio:
+            return audio.getnframes() / audio.getframerate()
+
+    @app.get("/api/projects/{project}/fragments")
+    def list_fragments(project: str):
+        ready_project(project)
+        return store.list_fragments(project)
+
+    @app.post("/api/projects/{project}/fragments", status_code=201)
+    def add_fragment(project: str, fragment: Fragment):
+        row = ready_project(project)
+        name = fragment.name.strip()
+        try:
+            duration = project_duration(row)
+        except (OSError, EOFError, wave.Error, ZeroDivisionError):
+            raise HTTPException(409, "Nie można odczytać długości utworu.")
+        if not name or fragment.end - fragment.start < 0.05 or fragment.end > duration:
+            raise HTTPException(422, "Podaj nazwę i wybierz prawidłowy fragment A–B.")
+        saved = store.add_fragment(project, name, fragment.start, fragment.end)
+        if saved is None:
+            raise HTTPException(404, "Brak gotowego projektu.")
+        return saved
+
+    @app.delete("/api/projects/{project}/fragments/{fragment}", status_code=204)
+    def delete_fragment(project: str, fragment: str):
+        if not store.delete_fragment(project, fragment):
+            raise HTTPException(404, "Brak zapisanego fragmentu.")
+
+    @app.put("/api/projects/{project}/lyrics", status_code=204)
+    def save_lyrics(project: str, lyrics: Lyrics):
+        row = ready_project(project)
+        try:
+            duration = project_duration(row)
+            from .lyrics import validate_lyrics
+            validate_lyrics([word.model_dump() for word in lyrics.words], duration)
+        except (ValueError, OSError, EOFError, wave.Error, ZeroDivisionError):
+            raise HTTPException(422, "Niepoprawny tekst lub znaczniki czasu.")
+        if not store.save_lyrics(project, lyrics.model_dump_json()):
+            raise HTTPException(404, "Brak gotowego projektu.")
+
+    @app.post("/api/projects/{project}/lyrics/transcribe", status_code=202)
+    def enqueue_transcription(project: str):
+        row = store.find(project)
+        if not row or row["status"] != "ready":
+            raise HTTPException(404, "Brak gotowego projektu.")
+        name = "a_vocals.wav" if row["stem_count"] == 16 else "vocals.wav"
+        if not (root / project / name).is_file():
+            raise HTTPException(409, "Brak ścieżki wokalu.")
+        if not store.enqueue_lyrics(project):
+            raise HTTPException(409, "Transkrypcja jest już w kolejce lub trwa.")
+        return {"id": project}
+
+    @app.get("/api/projects/{project}/lyrics/transcription")
+    def transcription_status(project: str):
+        project_row = store.find(project)
+        if not project_row or project_row["status"] != "ready":
+            raise HTTPException(404, "Brak gotowego projektu.")
+        row = store.find_lyrics_job(project)
+        if not row:
+            return {"status": "none", "error": None, "result": None}
+        return {"status": row["status"], "error": row["error"],
+                "result": json.loads(row["result"]) if row["result"] else None}
+
+    @app.get("/api/projects/{project}/lyrics.lrc")
+    def export_lyrics(project: str):
+        row = store.find(project)
+        if not row or row["status"] != "ready" or not row["lyrics"]:
+            raise HTTPException(404, "Brak zapisanego tekstu.")
+        from .lyrics import to_enhanced_lrc
+        words = json.loads(row["lyrics"])["words"]
+        return PlainTextResponse(to_enhanced_lrc(words), headers={
+            "Content-Disposition": 'attachment; filename="song2me-karaoke.lrc"'
+        })
+
+    @app.get("/api/projects/{project}/cover")
+    def cover_audio(project: str):
+        row = store.find(project)
+        path = root / project / "cover.jpg"
+        if not row or row["status"] in {"uploading", "deleting"} or not path.is_file():
+            raise HTTPException(404, "Brak okładki.")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.post("/api/projects/{project}/metadata-from-spotify")
+    def metadata_from_spotify(project: str, link: SpotifyLink):
+        row = store.find(project)
+        if not row or row["status"] in {"uploading", "deleting"}:
+            raise HTTPException(404, "Brak projektu.")
+        token_path = os.environ.get("SONG2ME_ACR_METADATA_TOKEN")
+        if not token_path or not Path(token_path).is_file():
+            raise HTTPException(503, "ACRCloud Metadata API nie jest skonfigurowane.")
+        try:
+            from .metadata import lookup_spotify_link
+            result = lookup_spotify_link(link.url, Path(token_path).read_text().strip())
+        except ValueError:
+            raise HTTPException(422, "Podaj prawidłowy link do utworu Spotify.")
+        except Exception:
+            raise HTTPException(502, "Nie udało się pobrać informacji z ACRCloud.")
+        if not result:
+            raise HTTPException(404, "Nie znaleziono danych dla tego utworu.")
+        return SongMetadata(**result)
+
+    @app.post("/api/projects/{project}/recognize")
+    def recognize_project(project: str):
+        row = store.find(project)
+        if not row or row["status"] in {"uploading", "deleting"}:
+            raise HTTPException(404, "Brak projektu.")
+        config = os.environ.get("SONG2ME_ACR_CONFIG")
+        if not config or not Path(config).is_file():
+            raise HTTPException(503, "Rozpoznawanie ACRCloud nie jest skonfigurowane.")
+        try:
+            from .metadata import recognize_candidates
+            credentials = json.loads(Path(config).read_text())
+            results = recognize_candidates(root / project / "original", credentials)
+        except Exception:
+            raise HTTPException(502, "Nie udało się rozpoznać utworu. Sprawdź konfigurację i spróbuj ponownie.")
+        if not results:
+            raise HTTPException(404, "Nie znaleziono pasującego utworu.")
+        enriched = []
+        for result in results:
+            token_path = os.environ.get("SONG2ME_ACR_METADATA_TOKEN")
+            if token_path and result.get("acr_id") and Path(token_path).is_file():
+                try:
+                    from .metadata import lookup_acr_metadata
+                    extra = lookup_acr_metadata(result["acr_id"], Path(token_path).read_text().strip(),
+                                                spotify_id=result.get("spotify_id", ""))
+                    for key, value in extra.items():
+                        if value and not result.get(key):
+                            result[key] = value
+                except Exception:
+                    pass  # The recognition result remains useful without enrichment.
+            spotify_path = os.environ.get("SONG2ME_SPOTIFY_CONFIG")
+            if spotify_path and not result.get("cover_url") and result.get("spotify_id") and Path(spotify_path).is_file():
+                try:
+                    from .metadata import spotify_cover
+                    spotify = json.loads(Path(spotify_path).read_text())
+                    result["cover_url"] = spotify_cover(result["spotify_id"], spotify["client_id"], spotify["client_secret"])
+                except Exception:
+                    pass
+            enriched.append(SongMetadata(**result))
+        return enriched[0] if len(enriched) == 1 else {"candidates": enriched}
+
+    def validate_mix(project, mix):
         row = store.find(project)
         expected = STEMS_16 if row and row["stem_count"] == 16 else STEMS_2 if row and row["stem_count"] == 2 else STEMS_6 if row and row["stem_count"] == 6 else STEMS
-        if set(mix.tracks) != set(expected) or mix.end < mix.start:
+        job = store.find_refinement(project) if row and row["stem_count"] == 4 else None
+        allowed = [set(expected)]
+        if job and job["status"] == "ready":
+            allowed.append(set(STEMS_6))
+        if set(mix.tracks) not in allowed or mix.end < mix.start:
             raise HTTPException(422, "Niepoprawne ustawienia miksu.")
+
+    @app.put("/api/projects/{project}/mix", status_code=204)
+    def save(project: str, mix: Mix):
+        validate_mix(project, mix)
         if not store.save_mix(project, mix.model_dump_json()):
             raise HTTPException(404, "Brak gotowego projektu.")
+
+    @app.get("/api/projects/{project}/mix-presets")
+    def list_mix_presets(project: str):
+        ready_project(project)
+        return store.list_mix_presets(project)
+
+    @app.post("/api/projects/{project}/mix-presets", status_code=201)
+    def add_mix_preset(project: str, preset: MixPreset):
+        ready_project(project)
+        name = preset.name.strip()
+        if not name:
+            raise HTTPException(422, "Podaj nazwę miksu.")
+        validate_mix(project, preset.mix)
+        identifier = store.add_mix_preset(project, name, preset.mix.model_dump_json())
+        if identifier is None:
+            ready_project(project)
+            raise HTTPException(409, "Miks o tej nazwie już istnieje.")
+        return {"id": identifier, "name": name, "mix": preset.mix.model_dump()}
+
+    @app.delete("/api/projects/{project}/mix-presets/{preset}", status_code=204)
+    def delete_mix_preset(project: str, preset: str):
+        if not store.delete_mix_preset(project, preset):
+            raise HTTPException(404, "Nie znaleziono zapisanego miksu.")
 
     @app.get("/api/projects/{project}/stems/{stem}")
     def stem_audio(project: str, stem: str):
         row = store.find(project)
-        if not row or row["status"] != "ready" or stem not in (STEMS_16 if row["stem_count"] == 16 else STEMS_2 if row["stem_count"] == 2 else STEMS_6 if row["stem_count"] == 6 else STEMS):
+        job = store.find_refinement(project) if row and row["stem_count"] == 4 else None
+        refined = bool(job and job["status"] == "ready")
+        allowed = STEMS_16 if row and row["stem_count"] == 16 else STEMS_2 if row and row["stem_count"] == 2 else STEMS_6 if row and (row["stem_count"] == 6 or refined) else STEMS
+        if not row or row["status"] != "ready" or stem not in allowed:
             raise HTTPException(404, "Ścieżka nie jest dostępna.")
-        path = root / project / f"{stem}.wav"
+        path = root / project / ("refined" if refined and stem in ("guitar", "piano", "other") else "") / f"{stem}.wav"
         if not path.is_file():
             raise HTTPException(404, "Ścieżka nie jest dostępna.")
         return FileResponse(path, media_type="audio/wav")

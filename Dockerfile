@@ -7,7 +7,9 @@ RUN npm run build
 
 FROM python:3.12-slim AS api
 WORKDIR /app
-RUN groupadd -g 10001 app && useradd -u 10001 -g app app \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 app && useradd -u 10001 -g app app \
     && mkdir /data && chown app:app /data
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -25,8 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && mkdir /data && chown app:app /data
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 \
     && pip install --no-cache-dir demucs==4.1.0 numpy==2.4.4
-RUN pip install --no-cache-dir \
-    'https://github.com/openmirlab/melband-roformer-infer/archive/02099e62325506a1a52d81a923f5f678bdc9285d.zip'
+RUN pip install --no-cache-dir faster-whisper==1.2.1 av==18.1.1
 RUN install -d -o app -g app /home/app/.cache
 COPY song2me/ song2me/
 USER 10001:10001

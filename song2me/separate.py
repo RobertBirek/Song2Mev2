@@ -6,6 +6,7 @@ import sys
 import wave
 from pathlib import Path
 
+from .demucs_progress import DemucsProgress
 from .store import MAX_SECONDS, STEMS, STEMS_6
 
 RATE = 44100
@@ -19,7 +20,9 @@ def decode(folder):
          "-of", "csv=p=0", str(source)], capture_output=True, text=True, check=True, timeout=30
     )
     duration = float(probe.stdout.strip())
-    if not math.isfinite(duration) or not 0 < duration <= MAX_SECONDS:
+    # Container durations can include encoder padding; decoded frames below
+    # remain the authoritative limit and prevent truncating longer inputs.
+    if not math.isfinite(duration) or not 0 < duration <= MAX_SECONDS + 1:
         raise ValueError("Invalid duration")
     decoded = folder / "input.wav"
     subprocess.run(
@@ -110,8 +113,12 @@ def separate(folder, decoded, stem_count=4, model="melband"):
         decoded.unlink()
         return
     selected = STEMS_6 if stem_count == 6 else STEMS
-    separator = Separator(model="htdemucs_6s" if stem_count == 6 else "htdemucs", device="cpu", shifts=0, jobs=0)
+    progress = DemucsProgress(folder / "separation-progress.json")
+    separator = Separator(model="htdemucs_6s" if stem_count == 6 else "htdemucs", device="cpu",
+                          shifts=0, jobs=0, callback=progress.chunk)
+    progress.start()
     _, tracks = separator.separate_audio_file(decoded)
+    progress.saving()
     if stem_count == 2:
         tracks = {"vocals": tracks["vocals"], "instrumental": tracks["bass"] + tracks["drums"] + tracks["other"]}
         selected = ("vocals", "instrumental")

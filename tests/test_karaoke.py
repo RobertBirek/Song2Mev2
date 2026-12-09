@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 import wave
+import subprocess
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +10,47 @@ from song2me.separate import separate_karaoke
 
 
 class KaraokeTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Wymaga ffmpeg")
+    def test_ten_minute_mp3_decodes_without_truncation(self):
+        from song2me.separate import decode
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                            "sine=frequency=440:sample_rate=44100:duration=600",
+                            "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k",
+                            "-f", "mp3", str(folder / "original")], check=True, timeout=90)
+            with wave.open(str(decode(folder))) as audio:
+                self.assertEqual(audio.getnframes(), 600 * 44100)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Wymaga ffmpeg")
+    def test_mp3_longer_than_ten_minutes_is_rejected(self):
+        from song2me.separate import decode
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                            "sine=frequency=440:sample_rate=44100:duration=600.1",
+                            "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k",
+                            "-f", "mp3", str(folder / "original")], check=True, timeout=90)
+            with self.assertRaises(ValueError):
+                decode(folder)
+
+    def test_decode_accepts_ten_minute_audio(self):
+        from types import SimpleNamespace
+        from song2me.separate import decode
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "original").touch()
+            def command(args, **kwargs):
+                if args[0] == "ffprobe":
+                    return SimpleNamespace(stdout="600")
+                with wave.open(str(folder / "input.wav"), "wb") as target:
+                    target.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+                    target.writeframes(bytes(4))
+                return SimpleNamespace()
+            with patch("song2me.separate.subprocess.run", side_effect=command):
+                self.assertEqual(decode(folder), folder / "input.wav")
+
     def test_rejects_stems_that_do_not_match_input_length(self):
         class FakeSession:
             def __init__(self, device):

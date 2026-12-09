@@ -1,18 +1,19 @@
 # Song2Me
 
-Prywatne studio do ćwiczeń: wgrywasz i odsłuchujesz utwór, a następnie wybierasz rozdzielenie na cztery lub sześć ścieżek albo tryb karaoke (wokal i podkład). W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Odtwarzanie i eksport działają w przeglądarce. Pierwsze wydanie obsługuje wspólną, prywatną bibliotekę jednego konta.
+Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, bas, perkusję i pozostałe instrumenty. W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Karaoke korzysta z tych samych ścieżek: wycisz wokal, aby śpiewać z podkładem, i przygotuj tekst w panelu Karaoke.
 
-W trybie karaoke dostępny jest szybszy Demucs (podkład to suma basu, perkusji i pozostałych instrumentów) oraz wolniejszy Mel-Band. Nie ma gwarancji, że jeden model zabrzmi lepiej dla każdego utworu.
-
-Tryb testowy porównuje trzy przebiegi Demucs: cztery ścieżki z oryginału (A), sześć z oryginału (B) oraz sześć ze ścieżki „Pozostałe” grupy A (C). Grupa C zawiera bezpośredni wynik modelu, a nie resztę wyliczoną przez odejmowanie. Mikser odtwarza i eksportuje wyłącznie aktywną grupę; pozostałe są pobierane dopiero po ich wybraniu. Wszystkie grupy mają jednakowy zapas 12 dB, aby zachować porównywalny poziom bez osobnej normalizacji ścieżek. Test może zająć do 45 minut i rezerwuje dwukrotnie więcej miejsca niż zwykły projekt.
+Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko ścieżkę „Pozostałe”. Po wczytaniu wyniku mikser zachowa wokal, bas i perkusję oraz pokaże gitarę, pianino i resztę pierwotnej ścieżki.
 
 ## VPS
 
 - Adres: `https://song2me.birek.online`. Reguła dla istniejącego Caddy jest w `deploy/Caddyfile`; API ma alias `song2me-api` w istniejącej sieci `proxy`.
 - Nazwa użytkownika to `song2me`; hasło jest w `/opt/song2me/.secrets/access`. Plik musi być czytelny dla UID `10001` w kontenerze. Nie umieszczaj go w Git ani w obrazie.
-- `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsza separacja może trwać dłużej, bo worker pobiera wagi Demucs lub Mel-Band RoFormer Kim do wolumenu `models`.
-- Licencja wag Mel-Band Kim wymaga weryfikacji przed komercyjnym lub publicznym użyciem: [karta oryginalnego modelu](https://huggingface.co/KimberleyJSN/melbandroformer) oznacza MIT, natomiast [rejestr biblioteki](https://github.com/openmirlab/melband-roformer-infer/blob/02099e62325506a1a52d81a923f5f678bdc9285d/src/mel_band_roformer/config/checkpoints.toml) podaje CC-BY-NC-SA-4.0.
-- Limit importu: 100 MiB i 5 minut; jedno zadanie na raz, maks. 15 minut dla Demucs lub 4 godziny dla karaoke. Karaoke na CPU może zajmować kolejkę wiele godzin. Biblioteka przyjmuje do 10 projektów, rezerwując 512 MiB na każdy (starsze projekty pozostają dostępne). Usuń niepotrzebne projekty w interfejsie.
+- Opcjonalne rozpoznawanie wymaga pliku `.secrets/acr/config.json`, czytelnego dla UID `10001`, z polami `host`, `access_key` i `access_secret` z ACRCloud. Po kliknięciu „Rozpoznaj utwór” wysyłane są maksymalnie trzy fragmenty po 10 sekund; każdy może zużywać limit usługi. Jeśli wyniki różnią się tytułem lub wykonawcą, wybierz właściwe wykonanie przed zapisem. Krótkie nagrania wymagają mniej prób. Bez konfiguracji odczyt tagów, edycja i separacja pozostają dostępne. Nie umieszczaj kluczy w Git.
+- Opcjonalne uzupełnianie danych z ACRCloud Metadata API wymaga tokenu Bearer zapisanego jako sam tekst w `.secrets/acr/metadata-token`, czytelnego dla UID `10001`. To oddzielne API, którego dostępność, limity, koszty oraz warunki korzystania z okładek należy sprawdzić w konsoli ACRCloud. Żądanie zawiera identyfikator utworu, a okładka jest wyświetlana z zewnętrznego serwisu; awaria metadanych nie blokuje rozpoznawania.
+- W widoku oryginału przycisk „Uzupełnij z linku Spotify” wysyła do Metadata API wyłącznie link do utworu, nie plik audio. Wynik należy sprawdzić i osobno zapisać w projekcie.
+- Opcjonalna rezerwowa okładka Spotify wymaga pliku `.secrets/acr/spotify.json` z polami `client_id` i `client_secret`. Spotify używane jest tylko, gdy ACRCloud nie zwróciło okładki, a wynik rozpoznania zawiera identyfikator Spotify.
+- `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsze zadanie może trwać dłużej ze względu na pobranie wag modelu do wolumenu `models`.
+- Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Każdy etap separacji ma limit 60 minut. Biblioteka rezerwuje 1 GiB na nowy projekt, łącznie do 5 GiB.
 - `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite; kopie wykonuj razem, najlepiej przy zatrzymanym Song2Me.
 
 ## Weryfikacja

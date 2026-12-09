@@ -6,9 +6,13 @@ services:
       target: api
     environment:
       SONG2ME_PASSWORD_FILE: /run/secrets/access
+      SONG2ME_ACR_CONFIG: /run/acr/config.json
+      SONG2ME_ACR_METADATA_TOKEN: /run/acr/metadata-token
+      SONG2ME_SPOTIFY_CONFIG: /run/acr/spotify.json
     volumes:
       - projects:/data
       - ./.secrets/access:/run/secrets/access:ro
+      - ./.secrets/acr:/run/acr:ro
     networks:
       proxy:
         aliases: [song2me-api]

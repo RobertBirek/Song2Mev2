@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Song2Me · Karaoke offline</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --stage: #14283a;
+      --edge: #456078;
+      --text: #fff7e6;
+      --secondary: #bbccdc;
+      --cue: #ffc96a;
+      background: var(--stage);
+      color: var(--text);
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: clamp(1rem, 3vw, 2.5rem);
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      gap: 1rem;
+    }
+    header, footer { display: grid; gap: .75rem; }
+    header { border-bottom: 1px solid var(--edge); padding-bottom: 1rem; }
+    footer { border-top: 1px solid var(--edge); padding-top: 1rem; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    .brand { margin: 0; color: var(--secondary); letter-spacing: .12em; font-size: .75rem; font-weight: 700; }
+    .full-screen { margin-inline-start: auto; }
+    label { flex: 1 1 14rem; min-width: 0; display: grid; gap: .2rem; color: var(--secondary); }
+    button, select {
+      max-width: 100%;
+      min-height: 44px;
+      border: 1px solid var(--edge);
+      border-radius: .45rem;
+      padding: .5rem .75rem;
+      background: var(--stage);
+      color: var(--text);
+      font: inherit;
+    }
+    button:not(:disabled) { cursor: pointer; }
+    button:disabled { opacity: .48; }
+    :focus-visible { outline: 3px solid var(--cue); outline-offset: 3px; }
+    main { align-self: center; text-align: center; overflow-wrap: anywhere; }
+    main p { margin: .55em 0; }
+    #cue { min-height: 1.5em; color: var(--cue); font: 700 1rem/1.5 ui-monospace, monospace; }
+    #current { font-size: clamp(1.7rem, 5.2vw, 5rem); font-weight: 800; line-height: 1.16; }
+    #next { color: var(--secondary); font-size: clamp(1rem, 2.6vw, 2.3rem); }
+    .active-word { color: var(--cue); text-decoration: underline; text-underline-offset: .15em; }
+    audio { display: block; width: min(100%, 56rem); margin-inline: auto; }
+    #notice { text-align: center; color: var(--cue); margin: 0; }
+    #notice:empty { display: none; }
+    .shortcuts { text-align: center; color: var(--secondary); margin: 0; font-size: .85rem; }
+    @media (max-width: 520px) { label { flex-basis: 100%; } }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="brand">SONG2ME · KARAOKE OFFLINE</p>
+    <div class="toolbar">
+      <label>Utwór w setliście <select id="songs"></select></label>
+      <button type="button" id="previous">Poprzedni</button>
+      <button type="button" id="advance">Następny</button>
+      <button type="button" id="fullscreen" class="full-screen">Pełny ekran</button>
+    </div>
+  </header>
+  <main tabindex="0" aria-label="Tekst karaoke i skróty">
+    <p id="cue"></p>
+    <p id="current" aria-label="Bieżący wers"></p>
+    <p id="next" aria-label="Następny wers"></p>
+  </main>
+  <footer>
+    <audio controls playsinline preload="metadata" aria-label="Podkład utworu"></audio>
+    <p role="status" id="notice"></p>
+    <p class="shortcuts">Kliknij tekst, aby użyć skrótów: Spacja · odtwórz / pauza &nbsp; ← / → · poprzedni / następny &nbsp; F · pełny ekran</p>
+  </footer>
+  <script type="application/json" id="setlist"><!-- SETLIST_DATA --></script>
+  <script>
+    const songs = JSON.parse(document.getElementById("setlist").textContent);
+    const selection = document.getElementById("songs");
+    const previous = document.getElementById("previous");
+    const advance = document.getElementById("advance");
+    const fullscreen = document.getElementById("fullscreen");
+    const cue = document.getElementById("cue");
+    const current = document.getElementById("current");
+    const next = document.getElementById("next");
+    const notice = document.getElementById("notice");
+    const audio = document.querySelector("audio");
+    let index = 0;
+    let frame = 0;
+    let displayedLine;
+    let highlighted;
+    let spans = new Map();
+
+    function render() {
+      const { words } = songs[index];
+      if (!words.length) return;
+      const time = audio.currentTime;
+      const active = words.find((word) => word.start <= time && time < word.end);
+      const upcoming = active ? undefined : words.find((word) => word.start > time);
+      const line = (active ?? upcoming ?? words.at(-1)).line;
+      if (line !== displayedLine) {
+        displayedLine = line;
+        const parts = document.createDocumentFragment();
+        spans = new Map();
+        for (const word of words.filter((word) => word.line === line)) {
+          const span = document.createElement("span");
+          span.textContent = word.text;
+          spans.set(word, span);
+          parts.append(span, " ");
+        }
+        current.replaceChildren(parts);
+        const nextLine = words.find((word) => word.line > line)?.line;
+        next.textContent = words.filter((word) => word.line === nextLine).map((word) => word.text).join(" ");
+      }
+      const target = spans.get(active);
+      if (target !== highlighted) {
+        highlighted?.classList.remove("active-word");
+        target?.classList.add("active-word");
+        highlighted = target;
+      }
+      const wait = upcoming ? Math.ceil(upcoming.start - time) : 0;
+      const label = wait >= 3 ? `Wejście za ${wait} s` : "";
+      if (cue.textContent !== label) cue.textContent = label;
+    }
+
+    function tick() {
+      render();
+      frame = audio.paused || audio.ended ? 0 : requestAnimationFrame(tick);
+    }
+
+    function selectSong(position) {
+      audio.pause();
+      index = position;
+      selection.value = String(position);
+      previous.disabled = position === 0;
+      advance.disabled = position === songs.length - 1;
+      displayedLine = undefined;
+      highlighted = undefined;
+      spans.clear();
+      cue.textContent = "";
+      next.textContent = "";
+      notice.textContent = "";
+      const song = songs[position];
+      current.textContent = song.words.length ? "" : "Ten utwór nie ma zapisanego tekstu.";
+      audio.src = `./${encodeURIComponent(song.audio)}`;
+      render();
+    }
+
+    songs.forEach((song, position) => selection.add(new Option(song.label, String(position))));
+    selection.addEventListener("change", () => selectSong(Number(selection.value)));
+    previous.addEventListener("click", () => selectSong(index - 1));
+    advance.addEventListener("click", () => selectSong(index + 1));
+    for (const event of ["loadedmetadata", "seeking", "seeked", "timeupdate"]) audio.addEventListener(event, render);
+    audio.addEventListener("play", () => { if (!frame) tick(); });
+    for (const event of ["pause", "ended"]) {
+      audio.addEventListener(event, () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        render();
+      });
+    }
+    audio.addEventListener("error", () => {
+      notice.textContent = "Nie można odtworzyć podkładu. Rozpakuj całą paczkę i otwórz index.html obok plików WAV.";
+    });
+    fullscreen.addEventListener("click", async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch {
+        notice.textContent = "Pełny ekran jest niedostępny w tej przeglądarce.";
+      }
+    });
+    document.addEventListener("fullscreenchange", () => {
+      fullscreen.textContent = document.fullscreenElement ? "Opuść pełny ekran" : "Pełny ekran";
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+          event.target.closest("input, select, textarea, audio, [contenteditable]")) return;
+      switch (event.key) {
+        case " ":
+          if (event.target.closest("button, a")) return;
+          if (audio.paused) void audio.play().catch(() => {
+            notice.textContent = "Nie można odtworzyć podkładu. Użyj przycisku odtwarzania lub sprawdź pliki WAV.";
+          });
+          else audio.pause();
+          break;
+        case "ArrowLeft": previous.click(); break;
+        case "ArrowRight": advance.click(); break;
+        case "F":
+        case "f": fullscreen.click(); break;
+        default: return;
+      }
+      event.preventDefault();
+    });
+    selectSong(0);
+  </script>
+</body>
+</html>
