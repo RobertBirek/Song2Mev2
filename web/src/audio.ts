@@ -1,5 +1,6 @@
 import { PracticeTimeline } from "./practice";
 import type { PracticeSettings } from "./practice";
+import type { RiffInstrument } from "./riffs";
 import type { StretchNode } from "signalsmith-stretch";
 
 export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "piano", "other"] as const;
@@ -234,13 +235,19 @@ export class Player {
     }
     const from = Math.max(0, start - 0.35);
     const to = Math.min(buffer.duration, end + 0.35, from + 4);
-    this.playVocal(buffer, from, to);
+    this.playPreview(buffer, from, to);
+  }
+
+  previewRiff(instrument: RiffInstrument, start: number, end: number) {
+    const buffer = riffBuffer(this.buffers, instrument);
+    if (!buffer || start < 0 || start >= Math.min(end, buffer.duration)) return;
+    this.playPreview(buffer, start, Math.min(end, buffer.duration));
   }
 
   startVocalTiming(): VocalTiming {
     const buffer = this.buffers.vocals ?? this.buffers.a_vocals;
     if (!buffer) throw new Error("Brak ścieżki wokalu.");
-    const { source, started } = this.playVocal(buffer, 0, buffer.duration);
+    const { source, started } = this.playPreview(buffer, 0, buffer.duration);
     return {
       position: (eventTime) => {
         if (this.previewSource !== source) return null;
@@ -254,7 +261,7 @@ export class Player {
     };
   }
 
-  private playVocal(buffer: AudioBuffer, from: number, to: number) {
+  private playPreview(buffer: AudioBuffer, from: number, to: number) {
     this.pause();
     const source = this.context.createBufferSource();
     source.buffer = buffer;
@@ -277,6 +284,11 @@ export class Player {
     source.stop();
     source.disconnect();
   }
+}
+
+export function riffBuffer(buffers: Buffers, instrument: RiffInstrument) {
+  return instrument === "guitar" ? buffers.guitar ?? buffers.b_guitar ?? buffers.c_guitar
+    : buffers.bass ?? buffers.a_bass;
 }
 
 export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, matchLevel = false) {

@@ -1,19 +1,21 @@
 import { useEffect, useState } from "react";
 
 type Bounds = { start: number; end: number };
-type Fragment = Bounds & { id: string; name: string };
+export type Fragment = Bounds & { id: string; name: string };
 type Props = {
   projectId: string;
   bounds: Bounds;
   duration: number;
   request: (path: string, init?: RequestInit) => Promise<Response>;
-  onSelect: (bounds: Bounds) => void;
+  onSelect: (fragment: Fragment) => void;
+  onSaved?: (fragment: Fragment) => void;
+  onDeleted?: (id: string) => void;
   formatTime: (seconds: number) => string;
 };
 
 const mutation = { "X-Song2Me-Request": "1" };
 
-export function SavedFragments({ projectId, bounds, duration, request, onSelect, formatTime }: Props) {
+export function SavedFragments({ projectId, bounds, duration, request, onSelect, onSaved, onDeleted, formatTime }: Props) {
   const [opened, setOpened] = useState(false);
   const [fragments, setFragments] = useState<Fragment[] | null>(null);
   const [name, setName] = useState("");
@@ -55,6 +57,7 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
         const saved: Fragment = await result.json();
         setFragments((items) => [...(items ?? []), saved].sort((a, b) => a.start - b.start));
         setName("");
+        onSaved?.(saved);
       });
     }}>
       <label>Nazwa fragmentu <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
@@ -72,6 +75,7 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
           onClick={() => void change(async () => {
             await request(`${path}/${fragment.id}`, { method: "DELETE", headers: mutation });
             setFragments((items) => items?.filter((item) => item.id !== fragment.id) ?? []);
+            onDeleted?.(fragment.id);
           })}>Usuń</button>
       </li>)}
     </ul>}

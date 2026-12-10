@@ -1,0 +1,50 @@
+import { BasicPitch, noteFramesToTime, outputToNotesPoly } from "@spotify/basic-pitch";
+import { getKernel, loadGraphModel, registerKernel, setBackend, unregisterKernel } from "@tensorflow/tfjs";
+import { setWasmPaths } from "@tensorflow/tfjs-backend-wasm";
+import wasm from "@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm.wasm?url";
+import simd from "@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-simd.wasm?url";
+import threaded from "@tensorflow/tfjs-backend-wasm/dist/tfjs-backend-wasm-threaded-simd.wasm?url";
+import model from "@spotify/basic-pitch/model/model.json?url";
+import weights from "@spotify/basic-pitch/model/group1-shard1of1.bin?url";
+import { suggestPositions } from "./riffs";
+import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
+
+self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: Bounds; instrument: RiffInstrument }>) => {
+  try {
+    const { bounds, instrument, samples } = data;
+    setWasmPaths({
+      "tfjs-backend-wasm.wasm": wasm,
+      "tfjs-backend-wasm-simd.wasm": simd,
+      "tfjs-backend-wasm-threaded-simd.wasm": threaded,
+    });
+    await setBackend("wasm");
+    // TF.js 3.21's WASM Fill requires a dtype, but signal.frame omits it for padding.
+    const fill = getKernel("Fill", "wasm");
+    unregisterKernel("Fill", "wasm");
+    registerKernel({ ...fill, kernelFunc: (args) => fill.kernelFunc({
+      ...args, attrs: { ...args.attrs, dtype: args.attrs?.dtype ?? "float32" },
+    }) });
+    const pitch = new BasicPitch(loadGraphModel(model, { weightUrlConverter: async () => weights }));
+    const frames: number[][] = [], onsets: number[][] = [];
+    await pitch.evaluateModel(samples, (f, o) => { frames.push(...f); onsets.push(...o); }, () => {});
+    const candidates = noteFramesToTime(outputToNotesPoly(frames, onsets))
+      .sort((a, b) => b.amplitude - a.amplitude);
+    const melody: typeof candidates = [];
+    for (const note of candidates) {
+      if (!melody.some((other) =>
+        Math.min(note.startTimeSeconds + note.durationSeconds, other.startTimeSeconds + other.durationSeconds) -
+        Math.max(note.startTimeSeconds, other.startTimeSeconds) > 0.045)) melody.push(note);
+    }
+    const notes: RiffNote[] = melody
+      .flatMap((note) => {
+        const time = Math.max(bounds.start, bounds.start + Math.round(note.startTimeSeconds * 1000) / 1000);
+        const duration = Math.min(Math.round(note.durationSeconds * 1000) / 1000, bounds.end - time);
+        return duration >= 0.03 ? [{ time, duration, pitch: note.pitchMidi, string: null, fret: null }] : [];
+      })
+      .sort((a, b) => a.time - b.time || a.pitch - b.pitch);
+    self.postMessage({ notes: suggestPositions(instrument, notes.slice(0, 600)) });
+  } catch (problem) {
+    console.error(problem);
+    self.postMessage({ error: "Nie udało się rozpoznać nut w tej przeglądarce." });
+  }
+};

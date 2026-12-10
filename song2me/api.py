@@ -89,6 +89,22 @@ class Harmony(BaseModel):
     changes: Annotated[list[ChordChange], Field(max_length=1200)]
 
 
+RiffInstrument = Literal["guitar", "bass"]
+RIFF_TUNING = {"guitar": (64, 59, 55, 50, 45, 40), "bass": (43, 38, 33, 28)}
+
+
+class RiffNote(BaseModel):
+    time: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+    duration: Annotated[float, Field(gt=0, le=30)]
+    pitch: Annotated[int, Field(ge=0, le=127)]
+    string: Annotated[int, Field(ge=1, le=6)] | None
+    fret: Annotated[int, Field(ge=0, le=24)] | None
+
+
+class Riff(BaseModel):
+    notes: Annotated[list[RiffNote], Field(max_length=600)]
+
+
 class SetlistContent(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=80)]
     project_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=128)]], Field(max_length=256)]
@@ -378,6 +394,35 @@ def create_app(root: Path, password: str, static: Path | None = None):
     def get_harmony(project: str):
         ready_project(project)
         return store.find_harmony(project)
+
+    @app.get("/api/projects/{project}/fragments/{fragment}/riffs/{instrument}")
+    def get_riff(project: str, fragment: str, instrument: RiffInstrument):
+        ready_project(project)
+        row = store.find_riff(project, fragment, instrument)
+        if row is None:
+            raise HTTPException(404, "Brak zapisanego fragmentu.")
+        return json.loads(row["result"]) if row["result"] else None
+
+    @app.put("/api/projects/{project}/fragments/{fragment}/riffs/{instrument}", status_code=204)
+    def save_riff(project: str, fragment: str, instrument: RiffInstrument, riff: Riff):
+        ready_project(project)
+        bounds = store.find_fragment(project, fragment)
+        if bounds is None:
+            raise HTTPException(404, "Brak zapisanego fragmentu.")
+        tuning = RIFF_TUNING[instrument]
+        if bounds["end"] - bounds["start"] > 30.000001:
+            raise HTTPException(422, "Wybierz fragment o długości do 30 sekund.")
+        for note in riff.notes:
+            if note.time < bounds["start"] or note.time + note.duration > bounds["end"] + 0.000001:
+                raise HTTPException(422, "Nuty muszą mieścić się we fragmencie A–B.")
+            if (note.string is None) != (note.fret is None) or (
+                note.string is not None and (
+                    note.string > len(tuning) or tuning[note.string - 1] + note.fret != note.pitch
+                )
+            ):
+                raise HTTPException(422, "Struna i próg muszą odpowiadać wysokości nuty.")
+        if not store.save_riff(project, fragment, instrument, riff.model_dump_json()):
+            raise HTTPException(404, "Brak gotowego projektu lub zapisanego fragmentu.")
 
     @app.put("/api/projects/{project}/harmony", status_code=204)
     def save_harmony(project: str, harmony: Harmony):

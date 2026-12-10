@@ -6,10 +6,12 @@ import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
 import { PracticePanel } from "./PracticePanel";
+import { RiffPanel } from "./RiffPanel";
 import type { PracticeSettings } from "./practice";
 import type { LyricWord } from "./KaraokePanel";
 import { KaraokeDisplay } from "./KaraokeDisplay";
 import { SavedFragments } from "./SavedFragments";
+import type { Fragment } from "./SavedFragments";
 import { Setlist } from "./Setlist";
 import type { SetlistTarget } from "./Setlist";
 import { loadProjectStems, projectTrackIds, projectTracks } from "./projectAudio";
@@ -105,6 +107,8 @@ function App() {
   const [loadingProject, setLoadingProject] = useState<{name: string; done: number; total: number; current: string} | null>(null);
   const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [harmonyOpen, setHarmonyOpen] = useState(false);
+  const [riffOpen, setRiffOpen] = useState(false);
+  const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [words, setWords] = useState<LyricWord[]>([]);
   const [channelId, setChannelId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -292,6 +296,8 @@ function App() {
     setTime(0);
     setKaraokeOpen(false);
     setHarmonyOpen(false);
+    setRiffOpen(false);
+    setSelectedFragment(null);
     setWords(project.lyrics?.words ?? []);
     const projectStems = projectTrackIds(project);
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
@@ -383,6 +389,7 @@ function App() {
       setTime(player.time);
     } else if (player.practiceProgress) {
       if (position != null) player.seek(position, updated, shouldLoop);
+      else player.update(updated);
     } else if (playing) player.play(position ?? player.time, updated, shouldLoop);
     else if (position != null) player?.pause(position);
     if (position != null) setTime(player.time);
@@ -585,7 +592,7 @@ function App() {
           {active.stem_count === 4 && (() => {
             const latest = projects.find((project) => project.id === active.id) ?? active;
             const state = latest.refinement?.status ?? "none";
-            return <div>
+             return <div id="refinement">
               {(state === "none" || state === "failed") && <button disabled={!!busy} onClick={() => void action("Dodawanie do kolejki…", async () => {
                 await request(`/api/projects/${active.id}/refinement`, { method: "POST", headers: mutation });
                 setProjects((items) => items.map((item) => item.id === active.id ? { ...item, refinement: { status: "queued", error: null } } : item));
@@ -649,9 +656,29 @@ function App() {
                   end: Math.min(saved.end, duration),
                 });
               }} />
-            <SavedFragments key={active.id} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
-             duration={duration} request={request} formatTime={formatTime}
-             onSelect={({ start, end }) => updateLoop(true, { ...mix, start, end }, start)} />
+             <SavedFragments key={active.id} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
+              duration={duration} request={request} formatTime={formatTime}
+              onSaved={setSelectedFragment}
+              onDeleted={(id) => setSelectedFragment((fragment) => fragment?.id === id ? null : fragment)}
+              onSelect={(fragment) => {
+                setSelectedFragment(fragment);
+                updateLoop(true, { ...mix, start: fragment.start, end: fragment.end }, fragment.start);
+              }} />
+             <button type="button" aria-expanded={riffOpen} onClick={() => setRiffOpen(!riffOpen)}>Nuty i tabulatura</button>
+             {riffOpen && (() => {
+               const fragmentId = selectedFragment?.start === mix.start && selectedFragment.end === mix.end
+                 ? selectedFragment.id : null;
+               return <RiffPanel key={`riff-${active.id}-${mix.start}-${mix.end}`}
+                 projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
+                 bounds={mix} buffers={engine.current!.buffers}
+                 request={request} seek={seek} download={downloadBlob} listen={(instrument, note) => {
+                   const player = engine.current;
+                   if (!player) return;
+                   player.previewRiff(instrument, note.time, note.time + note.duration);
+                   setPlaying(false);
+                   setTime(player.time);
+                 }} />;
+             })()}
         </>}
        </section>}
        {view === "setlist" && (savedSetlists.error

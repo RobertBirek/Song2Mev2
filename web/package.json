@@ -6,6 +6,10 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@spotify/basic-pitch": "1.0.1",
+    "@tensorflow/tfjs": "3.21.0",
+    "@tensorflow/tfjs-backend-wasm": "3.21.0",
+    "@tonejs/midi": "2.0.28",
     "@zip.js/zip.js": "2.25.1",
     "fft.js": "4.0.4",
     "react": "19.2.3",

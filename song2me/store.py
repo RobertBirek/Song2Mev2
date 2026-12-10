@@ -58,6 +58,12 @@ class Store:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS riffs (
+                    fragment TEXT NOT NULL, instrument TEXT NOT NULL, result TEXT NOT NULL,
+                    PRIMARY KEY(fragment, instrument)
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS setlists (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, project_ids TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 1
@@ -270,7 +276,31 @@ class Store:
 
     def delete_fragment(self, project, fragment):
         with self.connection() as db:
-            return db.execute("DELETE FROM fragments WHERE project=? AND id=?", (project, fragment)).rowcount == 1
+            deleted = db.execute("DELETE FROM fragments WHERE project=? AND id=?", (project, fragment)).rowcount
+            if deleted:
+                db.execute("DELETE FROM riffs WHERE fragment=?", (fragment,))
+            return deleted == 1
+
+    def find_fragment(self, project, fragment):
+        with self.connection() as db:
+            return db.execute("SELECT start,end FROM fragments WHERE project=? AND id=?",
+                              (project, fragment)).fetchone()
+
+    def find_riff(self, project, fragment, instrument):
+        with self.connection() as db:
+            return db.execute("""
+                SELECT r.result FROM fragments f LEFT JOIN riffs r ON r.fragment=f.id AND r.instrument=?
+                WHERE f.project=? AND f.id=?
+            """, (instrument, project, fragment)).fetchone()
+
+    def save_riff(self, project, fragment, instrument, result):
+        with self.connection() as db:
+            return db.execute("""
+                INSERT INTO riffs(fragment,instrument,result)
+                SELECT f.id,?,? FROM fragments f JOIN projects p ON p.id=f.project
+                WHERE f.project=? AND f.id=? AND p.status='ready'
+                ON CONFLICT(fragment,instrument) DO UPDATE SET result=excluded.result
+            """, (instrument, result, project, fragment)).rowcount == 1
 
     def enqueue_lyrics(self, project):
         with self.connection() as db:
@@ -369,6 +399,7 @@ class Store:
         with self.connection() as db:
             db.execute("DELETE FROM harmony WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
+            db.execute("DELETE FROM riffs WHERE fragment IN (SELECT id FROM fragments WHERE project=?)", (project,))
             db.execute("DELETE FROM fragments WHERE project=?", (project,))
             db.execute("DELETE FROM lyrics_jobs WHERE project=?", (project,))
             db.execute("DELETE FROM refinement_jobs WHERE project=?", (project,))
