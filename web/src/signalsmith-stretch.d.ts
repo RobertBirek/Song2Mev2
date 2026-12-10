@@ -1,6 +1,6 @@
 declare module "signalsmith-stretch" {
   export interface StretchNode extends AudioWorkletNode {
-    schedule(changes: { active: boolean; semitones: number; tonalityHz: number }): Promise<unknown>;
+    schedule(changes: { active: boolean; semitones: number; tonalityHz: number; outputTime?: number }): Promise<unknown>;
     latency(): Promise<number>;
   }
 

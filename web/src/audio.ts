@@ -1,3 +1,7 @@
+import { PracticeTimeline } from "./practice";
+import type { PracticeSettings } from "./practice";
+import type { StretchNode } from "signalsmith-stretch";
+
 export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "piano", "other"] as const;
 export type Stem = (typeof stems)[number];
 export type TrackId = Stem | `${"a" | "b" | "c"}_${Stem}`;
@@ -21,7 +25,15 @@ export class Player {
   private loop: [number, number] | null = null;
   private pitchCorrection: PitchCorrection | null = null;
   private pitchOutput: GainNode | null = null;
-  tempo = 1;
+  private manualTempo = 1;
+  private practice: {
+    settings: PracticeSettings;
+    correction: PitchCorrection;
+    completed: number;
+    partial: boolean;
+    timeline: PracticeTimeline | null;
+  } | null = null;
+  private countIn: OscillatorNode[] = [];
   playing = false;
 
   constructor(private context: AudioContext, readonly buffers: Buffers) {}
@@ -30,6 +42,7 @@ export class Player {
 
   get time() {
     if (!this.playing) return this.offset;
+    if (this.practice?.timeline) return this.practice.timeline.progress(this.context.currentTime).position;
     const time = this.offset + Math.max(0, this.context.currentTime - this.origin) * this.tempo;
     if (this.loop && time >= this.loop[1]) {
       const [start, end] = this.loop;
@@ -38,12 +51,28 @@ export class Player {
     return Math.min(time, this.duration);
   }
 
+  get tempo() {
+    return this.practice?.timeline?.progress(this.context.currentTime).tempo ?? (this.practice
+      ? Math.min(this.practice.settings.targetPercent, this.practice.settings.startPercent +
+        Math.floor(this.practice.completed / this.practice.settings.repetitions) * this.practice.settings.stepPercent) / 100
+      : this.manualTempo);
+  }
+
+  get practiceProgress() {
+    if (!this.practice) return null;
+    return {
+      completed: this.practice.timeline?.progress(this.context.currentTime).completed ?? this.practice.completed,
+      tempo: this.tempo,
+      countingIn: this.countIn.length > 0 && this.playbackDelay > 0.05,
+    };
+  }
+
   get playbackDelay() {
     return this.playing ? Math.max(0, this.origin - this.context.currentTime) : 0;
   }
 
-  async prepareTempo(tempo: number): Promise<PitchCorrection | null> {
-    if (tempo === 1) return null;
+  async prepareTempo(tempo: number, force = false): Promise<PitchCorrection | null> {
+    if (tempo === 1 && !force) return null;
     if (!this.context.audioWorklet) throw new Error("Ta przeglądarka nie obsługuje zmiany tempa.");
     const { default: createStretch } = await import("signalsmith-stretch");
     const node = await createStretch(this.context);
@@ -61,7 +90,7 @@ export class Player {
     const position = this.time;
     const wasPlaying = this.playing;
     this.dispose();
-    this.tempo = tempo;
+    this.manualTempo = tempo;
     this.pitchCorrection = correction;
     if (wasPlaying) this.play(position, mix, looping);
   }
@@ -72,27 +101,71 @@ export class Player {
     });
   }
 
-  play(position: number, mix: Mix, looping: boolean) {
+  async preparePractice(settings: PracticeSettings) {
+    return (await this.prepareTempo(settings.startPercent / 100, true))!;
+  }
+
+  startPractice(settings: PracticeSettings, correction: PitchCorrection, mix: Mix) {
+    this.stopPractice();
+    this.practice = { settings, correction, completed: 0, partial: false, timeline: null };
+    this.play(mix.start, mix, true, settings.bpm);
+  }
+
+  stopPractice() {
+    if (!this.practice) return;
+    this.pause();
+    this.practice.correction.node.port.close();
+    this.practice = null;
+  }
+
+  seek(position: number, mix: Mix, looping: boolean) {
+    const wasPlaying = this.playing;
+    this.pause(position);
+    if (this.practice) this.practice.partial = position > mix.start && position < mix.end;
+    if (wasPlaying) this.play(position, mix, looping);
+  }
+
+  play(position: number, mix: Mix, looping: boolean, countInBpm: number | null = null) {
     this.pause(position);
     this.loop = looping && mix.end - mix.start >= 0.05 ? [mix.start, mix.end] : null;
     if (this.loop && (position < this.loop[0] || position >= this.loop[1])) position = this.loop[0];
     this.offset = position >= this.duration ? 0 : position;
-    const start = this.context.currentTime + 0.035;
-    this.origin = start + (this.pitchCorrection?.latency ?? 0);
-    const destination = this.pitchCorrection?.node ?? this.context.destination;
-    if (this.pitchCorrection) {
+    const correction = this.practice?.correction ?? this.pitchCorrection;
+    const lead = this.context.currentTime + 0.035 + (correction?.latency ?? 0);
+    const beat = countInBpm ? 60 / countInBpm / this.tempo : 0;
+    this.origin = lead + 4 * beat;
+    const start = this.origin - (correction?.latency ?? 0);
+    if (beat) this.scheduleCountIn(lead, beat);
+    const destination = correction?.node ?? this.context.destination;
+    const tempo = this.tempo;
+    const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
+      this.practice.completed, this.practice.partial, this.practice.settings) : null;
+    if (this.practice) this.practice.timeline = timeline;
+    if (correction) {
       // Keep old processor tails inaudible while a seek or restart fills the new latency window.
       const output = this.context.createGain();
       output.gain.value = 0;
       output.gain.setValueAtTime(1, this.origin);
-      this.pitchCorrection.node.connect(output).connect(this.context.destination);
+      correction.node.connect(output).connect(this.context.destination);
       this.pitchOutput = output;
+    }
+    if (timeline && correction) {
+      // Replace any tempo events left from before a pause or seek, then schedule this run.
+      void correction.node.schedule({ outputTime: this.context.currentTime, active: true,
+        semitones: -12 * Math.log2(tempo), tonalityHz: 8000 });
+      for (const leg of timeline.legs.slice(1)) {
+        void correction.node.schedule({ outputTime: leg.at, active: true,
+          semitones: -12 * Math.log2(leg.tempo), tonalityHz: 8000 });
+      }
     }
     this.nodes = (Object.keys(this.buffers) as TrackId[]).map((stem) => {
       const source = this.context.createBufferSource();
       const gain = this.context.createGain();
       source.buffer = this.buffers[stem]!;
-      source.playbackRate.value = this.tempo;
+      source.playbackRate.value = tempo;
+      for (const leg of timeline?.legs.slice(1) ?? []) {
+        source.playbackRate.setValueAtTime(leg.tempo, leg.at - (correction?.latency ?? 0));
+      }
       gain.gain.value = volume(mix, stem);
       if (this.loop) {
         source.loop = true;
@@ -106,6 +179,15 @@ export class Player {
   }
 
   pause(position = this.time) {
+    if (this.practice?.timeline && this.playing) {
+      const { completed, partial } = this.practice.timeline.progress(this.context.currentTime);
+      Object.assign(this.practice, { completed, partial, timeline: null });
+    }
+    for (const click of this.countIn) {
+      click.stop();
+      click.disconnect();
+    }
+    this.countIn = [];
     this.stopPreview();
     this.nodes.forEach(({ source, gain }) => {
       source.stop();
@@ -114,7 +196,7 @@ export class Player {
     });
     this.nodes = [];
     if (this.pitchOutput) {
-      this.pitchCorrection?.node.disconnect();
+      (this.practice?.correction ?? this.pitchCorrection)?.node.disconnect();
       this.pitchOutput.disconnect();
       this.pitchOutput = null;
     }
@@ -123,9 +205,26 @@ export class Player {
   }
 
   dispose() {
+    this.stopPractice();
     this.pause();
     this.pitchCorrection?.node.port.close();
     this.pitchCorrection = null;
+  }
+
+  private scheduleCountIn(start: number, beat: number) {
+    this.countIn = Array.from({ length: 4 }, (_, index) => {
+      const at = start + beat * index;
+      const click = this.context.createOscillator();
+      const gain = this.context.createGain();
+      click.frequency.value = index ? 880 : 1320;
+      gain.gain.setValueAtTime(0.16, at);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + 0.045);
+      click.connect(gain).connect(this.context.destination);
+      click.onended = () => { click.disconnect(); gain.disconnect(); };
+      click.start(at);
+      click.stop(at + 0.045);
+      return click;
+    });
   }
 
   previewVocal(start: number, end: number) {
@@ -237,4 +336,3 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   }
   return new Blob([encoded.buffer], { type: "audio/wav" });
 }
-import type { StretchNode } from "signalsmith-stretch";

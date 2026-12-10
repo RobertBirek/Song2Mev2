@@ -5,6 +5,8 @@ import type { Mix, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
+import { PracticePanel } from "./PracticePanel";
+import type { PracticeSettings } from "./practice";
 import type { LyricWord } from "./KaraokePanel";
 import { KaraokeDisplay } from "./KaraokeDisplay";
 import { SavedFragments } from "./SavedFragments";
@@ -338,9 +340,34 @@ function App() {
 
   function seek(position: number) {
     if (!engine.current || !mix) return;
-    if (playing) engine.current.play(position, mix, loop);
-    else engine.current.pause(position);
+    engine.current.seek(position, mix, loop);
     setTime(engine.current.time);
+  }
+
+  async function startPractice(settings: PracticeSettings) {
+    const player = engine.current;
+    if (!player || !mix || mix.end - mix.start < 0.05) return;
+    if (settings.targetPercent < settings.startPercent) {
+      throw new Error("Tempo docelowe nie może być niższe od początkowego.");
+    }
+    const correction = await player.preparePractice(settings);
+    const current = latestKaraoke.current.mix;
+    if (engine.current !== player || !current || current.start !== mix.start || current.end !== mix.end) {
+      correction.node.port.close();
+      return;
+    }
+    player.startPractice(settings, correction, current);
+    setLoop(true);
+    setPlaying(true);
+    setTime(player.time);
+  }
+
+  function stopPractice() {
+    const player = engine.current;
+    if (!player) return;
+    player.stopPractice();
+    setTime(player.time);
+    setPlaying(false);
   }
 
   function updateLoop(enabled: boolean, updated: Mix, position?: number) {
@@ -349,9 +376,16 @@ function App() {
     setMix(updated);
     setDirty(true);
     const player = engine.current;
-    if (playing && player) player.play(position ?? player.time, updated, shouldLoop);
+    if (!player) return;
+    if (player.practiceProgress && (!shouldLoop || updated.start !== mix?.start || updated.end !== mix?.end)) {
+      stopPractice();
+      if (position != null) player.pause(position);
+      setTime(player.time);
+    } else if (player.practiceProgress) {
+      if (position != null) player.seek(position, updated, shouldLoop);
+    } else if (playing) player.play(position ?? player.time, updated, shouldLoop);
     else if (position != null) player?.pause(position);
-    if (position != null && player) setTime(player.time);
+    if (position != null) setTime(player.time);
   }
 
   function toggle() {
@@ -527,18 +561,23 @@ function App() {
            </div>
            <div className="practice-tempo">
              <label htmlFor="practice-tempo">Tempo ćwiczeń</label>
-             <select id="practice-tempo" value={engine.current.tempo} disabled={!!busy}
+              <select id="practice-tempo" value={engine.current.practiceProgress ? "" : engine.current.tempo}
+                disabled={!!busy || !!engine.current.practiceProgress}
                onChange={(event) => {
                  const tempo = Number(event.target.value);
                  void action(tempoBusy, () => changeTempo(tempo));
                }}>
-               <option value="1">100% (oryginalne)</option>
+                {engine.current.practiceProgress && <option value="">Drabinka tempa</option>}
+                <option value="1">100% (oryginalne)</option>
                <option value="0.9">90%</option>
                <option value="0.75">75%</option>
                <option value="0.6">60%</option>
              </select>
-             <small>Bez zmiany tonacji · eksport WAV zachowuje oryginalne tempo</small>
-           </div>
+              <small>Bez zmiany tonacji · eksport WAV zachowuje oryginalne tempo</small>
+            </div>
+            <PracticePanel key={`practice-${active.id}`} disabled={!!busy || mix.end - mix.start < 0.05}
+              progress={engine.current.practiceProgress} stop={stopPractice}
+              start={(settings) => void action(tempoBusy, () => startPractice(settings))} />
            <div className="under-mixer"><div className="tip"><span>✦</span><p><strong>Skup się na swojej partii</strong><br />Wycisz ścieżkę przyciskiem M lub odsłuchaj ją osobno przez S.</p></div>
             <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", async () => { await request(`/api/projects/${active.id}/mix`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify(mix) }); await refresh(); setActive({ ...active, mix }); setDirty(false); setMessage("Zapisano ustawienia miksu."); })}>Zapisz miks</button>
               <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => void action("Eksport fragmentu…", () => download(true))}>Pobierz A–B</button>
