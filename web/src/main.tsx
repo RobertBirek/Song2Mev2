@@ -4,6 +4,7 @@ import { exportWav, Player } from "./audio";
 import type { Mix, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
+import { HarmonyPanel } from "./HarmonyPanel";
 import type { LyricWord } from "./KaraokePanel";
 import { KaraokeDisplay } from "./KaraokeDisplay";
 import { SavedFragments } from "./SavedFragments";
@@ -92,8 +93,8 @@ function App() {
   const [view, setView] = useState<keyof typeof views>("studio");
   const [search, setSearch] = useState("");
   const [youtubeLink, setYoutubeLink] = useState("");
-  const [dirty, setDirty] = useState(false);
   const [youtubeImportLink, setYoutubeImportLink] = useState("");
+  const [dirty, setDirty] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SongMetadata>(emptyMetadata);
@@ -101,6 +102,7 @@ function App() {
   const [recognitionChoices, setRecognitionChoices] = useState<SongMetadata[]>([]);
   const [loadingProject, setLoadingProject] = useState<{name: string; done: number; total: number; current: string} | null>(null);
   const [karaokeOpen, setKaraokeOpen] = useState(false);
+  const [harmonyOpen, setHarmonyOpen] = useState(false);
   const [words, setWords] = useState<LyricWord[]>([]);
   const [channelId, setChannelId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -246,19 +248,17 @@ function App() {
       headers: { ...mutation, "X-Filename": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" },
       body: file,
     });
-    const { id } = await response.json();
-    setPreviewId(id);
     await showImportedProject(response);
   }
 
   async function showImportedProject(response: Response) {
+    const { id } = await response.json();
+    setPreviewId(id);
     setView("projects");
     await refresh();
     setMessage("Utwór dodany. Odsłuchaj go i rozpocznij separację.");
   }
 
-  async function fillFromYouTube(project: Project) {
-    const skipFields = youtubeFields.filter((field) => metadata[field] !== (project.metadata?.[field] ?? ""));
   async function importYouTube() {
     const response = await request("/api/projects/import-youtube", {
       method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
@@ -268,6 +268,8 @@ function App() {
     await showImportedProject(response);
   }
 
+  async function fillFromYouTube(project: Project) {
+    const skipFields = youtubeFields.filter((field) => metadata[field] !== (project.metadata?.[field] ?? ""));
     const response = await request(`/api/projects/${project.id}/metadata-from-youtube`, {
       method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
       body: JSON.stringify({ url: youtubeLink.trim(), skip_fields: skipFields }),
@@ -287,6 +289,7 @@ function App() {
     setLoop(false);
     setTime(0);
     setKaraokeOpen(false);
+    setHarmonyOpen(false);
     setWords(project.lyrics?.words ?? []);
     const projectStems = projectTrackIds(project);
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
@@ -564,7 +567,10 @@ function App() {
                <button type="button" disabled={!!busy} onClick={() => openFromSetlist(nextProject.id)}>Następny</button>
              </> : <span>Ostatni utwór</span>}
            </div>}
-           <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
+            <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
+            {harmonyOpen && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+              duration={duration} time={time} seek={seek} request={request} />}
+            <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
            {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}
              duration={duration} startVocalTiming={() => {
                const player = engine.current;

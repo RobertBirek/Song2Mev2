@@ -53,6 +53,11 @@ class Store:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS harmony (
+                    project TEXT PRIMARY KEY, result TEXT NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS setlists (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, project_ids TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 1
@@ -184,17 +189,17 @@ class Store:
             return db.execute("UPDATE projects SET mix=? WHERE id=? AND status='ready'",
                               (mix, project)).rowcount
 
-    def list_mix_presets(self, project):
-        with self.connection() as db:
-            rows = db.execute("SELECT id,name,mix FROM mix_presets WHERE project=? ORDER BY rowid", (project,))
-            return [{"id": row["id"], "name": row["name"], "mix": json.loads(row["mix"])} for row in rows]
-
     def finish_import(self, project, name, metadata):
         with self.connection() as db:
             return db.execute(
                 "UPDATE projects SET name=?,metadata=?,status='uploaded' WHERE id=? AND status='uploading'",
                 (name, metadata, project),
             ).rowcount == 1
+
+    def list_mix_presets(self, project):
+        with self.connection() as db:
+            rows = db.execute("SELECT id,name,mix FROM mix_presets WHERE project=? ORDER BY rowid", (project,))
+            return [{"id": row["id"], "name": row["name"], "mix": json.loads(row["mix"])} for row in rows]
 
     def add_mix_preset(self, project, name, mix):
         preset = uuid.uuid4().hex
@@ -233,6 +238,19 @@ class Store:
         with self.connection() as db:
             return db.execute("UPDATE projects SET lyrics=? WHERE id=? AND status='ready'",
                               (lyrics, project)).rowcount == 1
+
+    def find_harmony(self, project):
+        with self.connection() as db:
+            row = db.execute("SELECT result FROM harmony WHERE project=?", (project,)).fetchone()
+            return json.loads(row["result"]) if row else None
+
+    def save_harmony(self, project, result):
+        with self.connection() as db:
+            return db.execute("""
+                INSERT INTO harmony(project,result)
+                SELECT id,? FROM projects WHERE id=? AND status='ready'
+                ON CONFLICT(project) DO UPDATE SET result=excluded.result
+            """, (result, project)).rowcount == 1
 
     def list_fragments(self, project):
         with self.connection() as db:
@@ -349,6 +367,7 @@ class Store:
 
     def forget(self, project):
         with self.connection() as db:
+            db.execute("DELETE FROM harmony WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
             db.execute("DELETE FROM fragments WHERE project=?", (project,))
             db.execute("DELETE FROM lyrics_jobs WHERE project=?", (project,))

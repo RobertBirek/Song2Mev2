@@ -75,6 +75,20 @@ class Lyrics(BaseModel):
     words: Annotated[list[LyricWord], Field(max_length=5000)]
 
 
+ChordName = Annotated[str, Field(pattern=r"^(?:(?:C#?|D|Eb|E|F#?|G|Ab|A|Bb|B)m?)?$")]
+
+
+class ChordChange(BaseModel):
+    time: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+    chord: ChordName
+
+
+class Harmony(BaseModel):
+    key: ChordName
+    uncertain: bool
+    changes: Annotated[list[ChordChange], Field(max_length=1200)]
+
+
 class SetlistContent(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=80)]
     project_ids: Annotated[list[Annotated[str, Field(min_length=1, max_length=128)]], Field(max_length=256)]
@@ -90,6 +104,7 @@ class UpdateSetlist(SetlistContent):
 
 def create_app(root: Path, password: str, static: Path | None = None):
     store = Store(root)
+    youtube_import_lock = Lock()
     if not password:
         raise ValueError("Brak hasła Song2Me")
     expected = b"Basic " + base64.b64encode(f"song2me:{password}".encode())
@@ -104,7 +119,6 @@ def create_app(root: Path, password: str, static: Path | None = None):
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     def remove(project):
-    youtube_import_lock = Lock()
         folder = root / project
         if folder.exists():
             shutil.rmtree(folder)
@@ -222,20 +236,6 @@ def create_app(root: Path, password: str, static: Path | None = None):
             if not accepted:
                 remove(project)
 
-    class Separation(BaseModel):
-        stem_count: Literal[4] = 4
-        model: Literal["demucs"] = "demucs"
-
-    @app.post("/api/projects/{project}/separate", status_code=202)
-    def enqueue(project: str, choice: Separation):
-        if not store.enqueue(project, choice.stem_count, choice.model):
-            raise HTTPException(409, "Nie można teraz rozpocząć separacji.")
-        return {"id": project}
-
-    @app.post("/api/projects/{project}/refinement", status_code=202)
-    def enqueue_refinement(project: str):
-        row = store.find(project)
-        if not row or row["status"] != "ready":
     @app.post("/api/projects/import-youtube", status_code=201)
     def import_youtube(link: YouTubeLink):
         from .youtube import YouTubeImportError, download_mp3, song_metadata, video_id
@@ -273,6 +273,20 @@ def create_app(root: Path, password: str, static: Path | None = None):
             finally:
                 youtube_import_lock.release()
 
+    class Separation(BaseModel):
+        stem_count: Literal[4] = 4
+        model: Literal["demucs"] = "demucs"
+
+    @app.post("/api/projects/{project}/separate", status_code=202)
+    def enqueue(project: str, choice: Separation):
+        if not store.enqueue(project, choice.stem_count, choice.model):
+            raise HTTPException(409, "Nie można teraz rozpocząć separacji.")
+        return {"id": project}
+
+    @app.post("/api/projects/{project}/refinement", status_code=202)
+    def enqueue_refinement(project: str):
+        row = store.find(project)
+        if not row or row["status"] != "ready":
             raise HTTPException(404, "Brak gotowego projektu.")
         if row["stem_count"] != 4 or not (root / project / "other.wav").is_file():
             raise HTTPException(409, "Brak ścieżki Pozostałe z separacji 4s.")
@@ -359,6 +373,26 @@ def create_app(root: Path, password: str, static: Path | None = None):
     def delete_fragment(project: str, fragment: str):
         if not store.delete_fragment(project, fragment):
             raise HTTPException(404, "Brak zapisanego fragmentu.")
+
+    @app.get("/api/projects/{project}/harmony")
+    def get_harmony(project: str):
+        ready_project(project)
+        return store.find_harmony(project)
+
+    @app.put("/api/projects/{project}/harmony", status_code=204)
+    def save_harmony(project: str, harmony: Harmony):
+        row = ready_project(project)
+        try:
+            duration = project_duration(row)
+        except (ValueError, OSError, EOFError, wave.Error, ZeroDivisionError):
+            raise HTTPException(409, "Nie można odczytać długości utworu.")
+        previous = -1.0
+        for change in harmony.changes:
+            if not previous < change.time < duration:
+                raise HTTPException(422, "Czasy akordów muszą rosnąć i mieścić się w obrębie utworu.")
+            previous = change.time
+        if not store.save_harmony(project, harmony.model_dump_json()):
+            raise HTTPException(404, "Brak gotowego projektu.")
 
     @app.put("/api/projects/{project}/lyrics", status_code=204)
     def save_lyrics(project: str, lyrics: Lyrics):
