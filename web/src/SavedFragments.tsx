@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Bounds = { start: number; end: number };
 export type Fragment = Bounds & { id: string; name: string };
@@ -21,9 +21,15 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const mounted = useRef(false);
   const path = `/api/projects/${projectId}/fragments`;
   const valid = ({ start, end }: Bounds) => start >= 0 && end <= duration && end - start >= 0.05;
   const loaded = fragments !== null;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!opened || loaded) return;
@@ -57,7 +63,7 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
         const saved: Fragment = await result.json();
         setFragments((items) => [...(items ?? []), saved].sort((a, b) => a.start - b.start));
         setName("");
-        onSaved?.(saved);
+        if (mounted.current) onSaved?.(saved);
       });
     }}>
       <label>Nazwa fragmentu <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
@@ -75,7 +81,7 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
           onClick={() => void change(async () => {
             await request(`${path}/${fragment.id}`, { method: "DELETE", headers: mutation });
             setFragments((items) => items?.filter((item) => item.id !== fragment.id) ?? []);
-            onDeleted?.(fragment.id);
+            if (mounted.current) onDeleted?.(fragment.id);
           })}>Usuń</button>
       </li>)}
     </ul>}

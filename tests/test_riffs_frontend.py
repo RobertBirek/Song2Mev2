@@ -1,6 +1,8 @@
 import io
+import json
 import math
 import struct
+import subprocess
 import unittest
 import wave
 
@@ -8,6 +10,50 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffsFrontendTest(unittest.TestCase):
+    def test_slow_fragment_save_does_not_change_the_selection_in_another_project(self):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(bytes(44100 * 2 * 3))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/projects", lambda route: route.fulfill(json=[
+                {"id": identifier, "name": label, "status": "ready", "stem_count": 6,
+                 "mix": {"start": 1, "end": 2, "tracks": {}}}
+                for identifier, label in (("a", "Utwór A.wav"), ("b", "Utwór B.wav"))
+            ]))
+            page.route("**/stems/*", lambda route: route.fulfill(body=audio.getvalue(), content_type="audio/wav"))
+            pending = []
+
+            def first_fragments(route):
+                if route.request.method == "POST":
+                    pending.append(route)
+                else:
+                    route.fulfill(json=[])
+
+            page.route("**/api/projects/a/fragments", first_fragments)
+            page.route("**/api/projects/b/fragments", lambda route: route.fulfill(json=[
+                {"id": "second", "name": "Drugi fragment", "start": 1, "end": 2},
+            ]))
+            page.route("**/api/projects/b/fragments/second/riffs/guitar", lambda route: route.fulfill(
+                json={"notes": [{"time": 1.1, "duration": 0.3, "pitch": 64, "string": 1, "fret": 0}]}))
+            page.goto("http://127.0.0.1:5173/")
+            page.locator("li").filter(has_text="Utwór A.wav").get_by_role("button", name="Otwórz").click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_label("Nazwa fragmentu").fill("Pierwszy fragment")
+            page.get_by_role("button", name="Zapisz fragment A–B").click()
+            page.get_by_role("button", name="Projekty", exact=True).click()
+            page.locator("li").filter(has_text="Utwór B.wav").get_by_role("button", name="Otwórz").click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_role("button", name="Drugi fragment", exact=True).click()
+            assert pending
+            with page.expect_response("**/api/projects/a/fragments"):
+                pending[0].fulfill(json={"id": "first", "name": "Pierwszy fragment", "start": 1, "end": 2})
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            expect(page.get_by_label("MIDI nuty 1")).to_have_value("64")
+            browser.close()
+
     def test_analyzes_local_guitar_and_saves_an_edited_tab(self):
         samples = []
         for i in range(44100 * 3):
@@ -43,6 +89,8 @@ class RiffsFrontendTest(unittest.TestCase):
                     route.fulfill(json={"notes": saved} if saved else None)
 
             page.route("**/api/projects/test/fragments/part/riffs/guitar", riffs)
+            page.route("**/api/projects/test/fragments/part/riffs/bass", lambda route: route.fulfill(
+                body="null", content_type="application/json"))
             page.goto("http://127.0.0.1:5173/")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
             page.get_by_text("Zapisane fragmenty", exact=True).click()
@@ -53,6 +101,10 @@ class RiffsFrontendTest(unittest.TestCase):
             expect(page.get_by_label("MIDI nuty 1")).to_have_value("64", timeout=60000)
             expect(page.get_by_label("MIDI nuty 2")).to_have_value("67")
             page.get_by_label("Czas nuty 1").fill("1.05")
+            instrument = page.get_by_role("combobox", name="Instrument", exact=True)
+            instrument.select_option("bass")
+            instrument.select_option("guitar")
+            expect(page.get_by_label("Czas nuty 1")).to_have_value("1.05")
             page.get_by_role("button", name="Przejdź do nuty 1", exact=True).click()
             expect(page.get_by_label("Pozycja odtwarzania")).to_have_value("1.05")
             page.get_by_role("button", name="Zapisz tabulaturę", exact=True).click()
@@ -60,8 +112,19 @@ class RiffsFrontendTest(unittest.TestCase):
             self.assertEqual(saved[0]["time"], 1.05)
             with page.expect_download() as downloaded:
                 page.get_by_role("button", name="Pobierz MIDI", exact=True).click()
-            self.assertEqual(downloaded.value.path().read_bytes()[:4], b"MThd")
+            midi_notes = json.loads(subprocess.check_output([
+                "node", "-e", """
+                const { Midi } = require('@tonejs/midi');
+                const midi = new Midi(require('node:fs').readFileSync(process.argv[1]));
+                console.log(JSON.stringify(midi.tracks[0].notes.map(n => [n.midi, n.time])));
+                """, str(downloaded.value.path()),
+            ], cwd="web", text=True))
+            self.assertEqual([note[0] for note in midi_notes], [64, 67])
+            self.assertAlmostEqual(midi_notes[0][1], 0.05, delta=0.002)
+            self.assertAlmostEqual(midi_notes[1][1], saved[1]["time"] - 1, delta=0.002)
             page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
             page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
             expect(page.get_by_label("Czas nuty 1")).to_have_value("1.05")
+            page.set_viewport_size({"width": 390, "height": 844})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
             browser.close()

@@ -414,9 +414,13 @@ def create_app(root: Path, password: str, static: Path | None = None):
         tuning = RIFF_TUNING[instrument]
         if bounds["end"] - bounds["start"] > 30.000001:
             raise HTTPException(422, "Wybierz fragment o długości do 30 sekund.")
-        for note in riff.notes:
+        ends = {}
+        for note in sorted(riff.notes, key=lambda note: note.time):
             if note.time < bounds["start"] or note.time + note.duration > bounds["end"] + 0.000001:
                 raise HTTPException(422, "Nuty muszą mieścić się we fragmencie A–B.")
+            if note.time < ends.get(note.pitch, 0) - 0.000001:
+                raise HTTPException(422, "Nuty o tej samej wysokości nie mogą się nakładać.")
+            ends[note.pitch] = note.time + note.duration
             if (note.string is None) != (note.fret is None) or (
                 note.string is not None and (
                     note.string > len(tuning) or tuning[note.string - 1] + note.fret != note.pitch

@@ -8,6 +8,10 @@ export type RiffNote = {
   fret: number | null;
 };
 
+export function riffDraftKey(projectId: string, bounds: Bounds, instrument: RiffInstrument, fragmentId: string | null) {
+  return JSON.stringify([projectId, bounds.start, bounds.end, instrument, fragmentId]);
+}
+
 const tunings = { guitar: [64, 59, 55, 50, 45, 40], bass: [43, 38, 33, 28] };
 
 export function positions(instrument: RiffInstrument, pitch: number) {
@@ -36,6 +40,15 @@ export function validRiffNote(note: RiffNote, bounds: Bounds, instrument: RiffIn
     note.duration > 0 && note.time + note.duration <= bounds.end + 0.000001 &&
     ((note.string === null && note.fret === null) || positions(instrument, note.pitch)
       .some(({ string, fret }) => note.string === string && note.fret === fret));
+}
+
+export function hasOverlappingPitch(notes: RiffNote[]) {
+  const ends = new Map<number, number>();
+  for (const note of [...notes].sort((a, b) => a.time - b.time)) {
+    if (note.time < (ends.get(note.pitch) ?? 0) - 0.000001) return true;
+    ends.set(note.pitch, note.time + note.duration);
+  }
+  return false;
 }
 
 export async function riffSamples(buffer: AudioBuffer, { start, end }: Bounds) {

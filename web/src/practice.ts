@@ -6,7 +6,21 @@ export type PracticeSettings = {
   bpm: number | null;
 };
 
-type Leg = { at: number; position: number; tempo: number; completed: number; firstFullAt: number };
+type PlaybackLeg = { at: number; position: number; tempo: number };
+type Leg = PlaybackLeg & { completed: number; firstFullAt: number };
+
+export type PracticePlayback = { clock: number; start: number; end: number; legs: PlaybackLeg[] };
+
+export function legAt<T extends PlaybackLeg>(legs: T[], now: number) {
+  let index = legs.length - 1;
+  while (index > 0 && legs[index].at > now) index--;
+  return legs[index];
+}
+
+export function loopPosition(leg: PlaybackLeg, start: number, end: number, now: number) {
+  const position = leg.position + Math.max(0, now - leg.at) * leg.tempo;
+  return position < end ? position : start + (position - start) % (end - start);
+}
 
 export class PracticeTimeline {
   readonly legs: Leg[] = [];
@@ -32,15 +46,12 @@ export class PracticeTimeline {
   }
 
   progress(now: number) {
-    let index = this.legs.length - 1;
-    while (index > 0 && this.legs[index].at > now) index--;
-    const leg = this.legs[index];
+    const leg = legAt(this.legs, now);
     const length = this.end - this.start;
-    const position = leg.position + Math.max(0, now - leg.at) * leg.tempo;
     const completed = leg.completed + (now < leg.firstFullAt ? 0
       : 1 + Math.floor((now - leg.firstFullAt) * leg.tempo / length));
     return {
-      position: position < this.end ? position : this.start + (position - this.start) % length,
+      position: loopPosition(leg, this.start, this.end, now),
       tempo: leg.tempo,
       completed,
       partial: now < leg.firstFullAt - length / leg.tempo - 0.000001,

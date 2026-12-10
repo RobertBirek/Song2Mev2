@@ -7,6 +7,8 @@ import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
 import { PracticePanel } from "./PracticePanel";
 import { RiffPanel } from "./RiffPanel";
+import { riffDraftKey } from "./riffs";
+import type { RiffNote } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
 import type { PracticeSettings } from "./practice";
 import type { LyricWord } from "./KaraokePanel";
@@ -116,6 +118,8 @@ function App() {
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
   const engine = useRef<Player | null>(null);
+  const riffDrafts = useRef(new Map<string, RiffNote[]>());
+  const pendingPractice = useRef<AbortController | null>(null);
   const context = useRef<AudioContext | null>(null);
   const audienceWindow = useRef<Window | null>(null);
   const latestKaraoke = useRef({ words, active, mix, loop, loadingProject });
@@ -128,6 +132,10 @@ function App() {
   useEffect(() => {
     if (!karaokeOpen || view !== "studio") engine.current?.stopPreview();
   }, [karaokeOpen, view]);
+
+  useEffect(() => {
+    if (view !== "studio") pendingPractice.current?.abort();
+  }, [view]);
 
   useEffect(() => {
     if (!channelId) return;
@@ -146,6 +154,7 @@ function App() {
         words, title: active.name, position: player.time, playing: player.playing,
         sentAt: Date.now() + player.playbackDelay * 1000, duration: player.duration, tempo: player.tempo,
         loop: loop && mix ? [mix.start, mix.end] : null,
+        practice: player.practicePlayback,
       });
     };
     broadcast();
@@ -370,19 +379,28 @@ function App() {
     if (settings.targetPercent < settings.startPercent) {
       throw new Error("Tempo docelowe nie może być niższe od początkowego.");
     }
-    const correction = await player.preparePractice(settings);
-    const current = latestKaraoke.current.mix;
-    if (engine.current !== player || !current || current.start !== mix.start || current.end !== mix.end) {
-      correction.node.port.close();
-      return;
+    pendingPractice.current?.abort();
+    const start = new AbortController();
+    pendingPractice.current = start;
+    try {
+      const correction = await player.preparePractice(settings);
+      const current = latestKaraoke.current.mix;
+      if (start.signal.aborted || engine.current !== player || !current ||
+        current.start !== mix.start || current.end !== mix.end) {
+        correction.node.port.close();
+        return;
+      }
+      player.startPractice(settings, correction, current);
+      setLoop(true);
+      setPlaying(true);
+      setTime(player.time);
+    } finally {
+      if (pendingPractice.current === start) pendingPractice.current = null;
     }
-    player.startPractice(settings, correction, current);
-    setLoop(true);
-    setPlaying(true);
-    setTime(player.time);
   }
 
   function stopPractice() {
+    pendingPractice.current?.abort();
     const player = engine.current;
     if (!player) return;
     player.stopPractice();
@@ -392,12 +410,14 @@ function App() {
 
   function updateLoop(enabled: boolean, updated: Mix, position?: number) {
     const shouldLoop = enabled && updated.end - updated.start >= 0.05;
+    const changed = !shouldLoop || updated.start !== mix?.start || updated.end !== mix?.end;
+    if (changed) pendingPractice.current?.abort();
     setLoop(shouldLoop);
     setMix(updated);
     setDirty(true);
     const player = engine.current;
     if (!player) return;
-    if (player.practiceProgress && (!shouldLoop || updated.start !== mix?.start || updated.end !== mix?.end)) {
+    if (player.practiceProgress && changed) {
       stopPractice();
       if (position != null) player.pause(position);
       setTime(player.time);
@@ -681,7 +701,20 @@ function App() {
               }} />
              <SavedFragments key={active.id} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
               duration={duration} request={request} formatTime={formatTime}
-              onSaved={setSelectedFragment}
+              onSaved={(fragment) => {
+                const current = latestKaraoke.current.mix;
+                if (!current || current.start !== fragment.start || current.end !== fragment.end) return;
+                for (const instrument of ["guitar", "bass"] as const) {
+                  const key = riffDraftKey(active.id, fragment, instrument, null);
+                  const draft = riffDrafts.current.get(key);
+                  if (draft) {
+                    riffDrafts.current.set(riffDraftKey(active.id, fragment, instrument, fragment.id), draft);
+                    riffDrafts.current.delete(key);
+                  }
+                }
+                setSelectedFragment((selected) => selected?.start === fragment.start && selected.end === fragment.end
+                  ? selected : fragment);
+              }}
               onDeleted={(id) => setSelectedFragment((fragment) => fragment?.id === id ? null : fragment)}
               onSelect={(fragment) => {
                 setSelectedFragment(fragment);
@@ -691,9 +724,9 @@ function App() {
              {riffOpen && (() => {
                const fragmentId = selectedFragment?.start === mix.start && selectedFragment.end === mix.end
                  ? selectedFragment.id : null;
-               return <RiffPanel key={`riff-${active.id}-${mix.start}-${mix.end}`}
+               return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}`}
                  projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
-                 bounds={mix} buffers={engine.current!.buffers}
+                 bounds={mix} buffers={engine.current!.buffers} drafts={riffDrafts.current}
                  request={request} seek={seek} download={downloadBlob} listen={(instrument, note) => {
                    const player = engine.current;
                    if (!player) return;

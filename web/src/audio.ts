@@ -1,5 +1,5 @@
 import { PracticeTimeline } from "./practice";
-import type { PracticeSettings } from "./practice";
+import type { PracticePlayback, PracticeSettings } from "./practice";
 import type { RiffInstrument } from "./riffs";
 import type { StretchNode } from "signalsmith-stretch";
 
@@ -66,6 +66,16 @@ export class Player {
       completed: this.practice.timeline?.progress(this.context.currentTime).completed ?? this.practice.completed,
       tempo: this.tempo,
       countingIn: this.countIn.length > 0 && this.playbackDelay > 0.05,
+    };
+  }
+
+  get practicePlayback(): PracticePlayback | undefined {
+    if (!this.playing || !this.loop || !this.practice?.timeline) return;
+    return {
+      clock: Date.now() - this.context.currentTime * 1000,
+      start: this.loop[0],
+      end: this.loop[1],
+      legs: this.practice.timeline.legs,
     };
   }
 

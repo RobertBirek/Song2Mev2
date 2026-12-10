@@ -33,12 +33,13 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
     for (const note of candidates) {
       if (!melody.some((other) =>
         Math.min(note.startTimeSeconds + note.durationSeconds, other.startTimeSeconds + other.durationSeconds) -
-        Math.max(note.startTimeSeconds, other.startTimeSeconds) > 0.045)) melody.push(note);
+        Math.max(note.startTimeSeconds, other.startTimeSeconds) > (note.pitchMidi === other.pitchMidi ? 0 : 0.045))) melody.push(note);
     }
     const notes: RiffNote[] = melody
       .flatMap((note) => {
         const time = Math.max(bounds.start, bounds.start + Math.round(note.startTimeSeconds * 1000) / 1000);
-        const duration = Math.min(Math.round(note.durationSeconds * 1000) / 1000, bounds.end - time);
+        const end = Math.min(bounds.end, bounds.start + Math.round((note.startTimeSeconds + note.durationSeconds) * 1000) / 1000);
+        const duration = Number((end - time).toFixed(6));
         return duration >= 0.03 ? [{ time, duration, pitch: note.pitchMidi, string: null, fret: null }] : [];
       })
       .sort((a, b) => a.time - b.time || a.pitch - b.pitch);

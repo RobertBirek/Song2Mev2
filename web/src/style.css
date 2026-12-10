@@ -45,14 +45,25 @@
 .setlist-entries .setlist-controls { display: inline-flex; margin-top: 4px; }
 .studio-view > .setlist-controls { margin: 12px 0; }
 .practice-tempo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.practice-tempo select {
+.practice-tempo select, .practice-tempo input:not([type="checkbox"]),
+.riff-panel select, .riff-panel input[type="number"] {
   min-height: 36px;
   color: inherit;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 6px;
+  padding: 4px 8px;
 }
+.practice-tempo input[type="number"] { width: 7ch; }
+.riff-panel input[type="number"] { width: 10ch; }
 .practice-tempo small { color: var(--muted); }
+.riff-editor { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.riff-editor > button { margin: 0 6px 6px 0; }
+.riff-table { overflow-x: auto; margin-block: 8px; }
+.riff-table table { border-collapse: collapse; }
+.riff-table caption { text-align: left; color: var(--muted); padding-bottom: 6px; }
+.riff-table th, .riff-table td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; }
+.riff-table td:last-child { white-space: nowrap; }
 .setlist-checks {
   display: flex;
   flex-wrap: wrap;

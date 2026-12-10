@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { LyricWord } from "./KaraokePanel";
+import { legAt, loopPosition } from "./practice";
+import type { PracticePlayback } from "./practice";
 
 export type KaraokeFrame = {
   words: LyricWord[];
@@ -11,9 +13,15 @@ export type KaraokeFrame = {
   duration: number;
   tempo?: number;
   loop: [number, number] | null;
+  practice?: PracticePlayback;
 };
 
 function frameTime(frame: KaraokeFrame, now: number) {
+  if (frame.playing && frame.practice?.legs.length) {
+    const { clock, start, end, legs } = frame.practice;
+    const audioTime = (now - clock) / 1000;
+    return loopPosition(legAt(legs, audioTime), start, end, audioTime);
+  }
   let time = frame.position + (frame.playing ? Math.max(0, now - frame.sentAt) / 1000 * (frame.tempo ?? 1) : 0);
   if (frame.playing && frame.loop && time >= frame.loop[1]) {
     const [start, end] = frame.loop;
