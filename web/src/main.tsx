@@ -7,6 +7,7 @@ import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
 import { PracticePanel } from "./PracticePanel";
 import { RiffPanel } from "./RiffPanel";
+import { BackingPanel } from "./BackingPanel";
 import type { PracticeSettings } from "./practice";
 import type { LyricWord } from "./KaraokePanel";
 import { KaraokeDisplay } from "./KaraokeDisplay";
@@ -802,12 +803,13 @@ function App() {
           </div></div>
           <div className="library-card"><div className="library-heading"><div><span className="section-label">BIBLIOTEKA</span><h3>Ostatnie projekty <span>{projects.length}</span></h3></div><label className="search"><span>⌕</span><input aria-label="Szukaj projektów" placeholder="Szukaj utworu" value={search} onChange={(event) => setSearch(event.target.value)} /></label></div>
           {projectList.length ? list : <div className="library-empty">{projects.length ? "Nie znaleziono pasujących projektów." : "Nie masz jeszcze żadnych projektów. Dodaj pierwszy utwór."}</div>}</div></div></section>}
-      {view === "practice" && <section className="practice-view"><div className="page-intro"><span className="section-kicker">ĆWICZ PO SWOJEMU</span><h2>Więcej miejsca na Twój rozwój.</h2><p>Pomysły na narzędzia, które pomogą Ci wykorzystać każdą próbę. Wszystkie poniższe widoki są przykładowe.</p></div>
-        <div className="preview-grid"><article className="preview-card feature-preview"><span className="preview-badge">W planach</span><div className="preview-visual tempo-visual"><span>75%</span><strong>90%</strong><span>100%</span></div><h3>Tempo bez zmiany tonacji</h3><p>Zwolnij trudny fragment, zachowując oryginalną wysokość dźwięku.</p></article>
-          <article className="preview-card"><span className="preview-badge">W planach</span><div className="preview-visual marker-visual"><span>0:42 — 1:08 <strong>Refren</strong></span><span>1:34 — 1:48 <strong>Przejście</strong></span></div><h3>Zapisane pętle i markery</h3><p>Zachowuj fragmenty i wracaj do nich podczas kolejnej próby.</p></article>
+       {view === "practice" && <section className="practice-view"><div className="page-intro"><span className="section-kicker">ĆWICZ PO SWOJEMU</span><h2>Więcej miejsca na Twój rozwój.</h2><p>Przygotuj podkład z własnych akordów albo otwórz utwór w mikserze i przećwicz wybraną partię.</p></div>
+         <BackingPanel download={downloadBlob} />
+         <div className="preview-grid"><article className="preview-card feature-preview"><div className="preview-visual tempo-visual"><span>60%</span><strong>75%</strong><span>90%</span></div><h3>Tempo bez zmiany tonacji</h3><p>Ustaw pętlę A–B i otwórz drabinkę tempa w mikserze.</p></article>
+           <article className="preview-card"><div className="preview-visual marker-visual"><span>0:42 — 1:08 <strong>Refren</strong></span><span>1:34 — 1:48 <strong>Przejście</strong></span></div><h3>Zapisane pętle i markery</h3><p>Zachowuj fragmenty i wracaj do nich podczas kolejnej próby.</p></article>
           <article className="preview-card"><span className="preview-badge">W planach</span><div className="preview-visual modes-visual"><span>♪<small>Bas</small></span><span>♬<small>Wokal</small></span><span>◉<small>Perkusja</small></span></div><h3>Tryby ćwiczeń</h3><p>Ćwicz bas, zaśpiewaj z podkładem lub zagraj z perkusją.</p></article>
           <article className="preview-card"><span className="preview-badge">W planach</span><div className="preview-visual record-visual"><span>●</span><i>▂▃▅▆▃▂▅▇▅▃▂▅▆▃▂▅</i><small>PRZYKŁAD</small></div><h3>Nagraj własną partię</h3><p>Porównaj swoją grę lub śpiew z oryginalną ścieżką.</p></article>
-          <article className="preview-card"><span className="preview-badge">W planach</span><div className="preview-visual lyrics-visual"><span>Am &nbsp;&nbsp;&nbsp; F &nbsp;&nbsp;&nbsp; C &nbsp;&nbsp;&nbsp; G</span><i>Tekst zsynchronizowany z muzyką</i><i>Akordy zawsze pod ręką</i></div><h3>Tekst i akordy</h3><p>Śledź tekst oraz akordy razem z odtwarzanym utworem.</p></article></div>
+           <article className="preview-card"><div className="preview-visual lyrics-visual"><span>Am &nbsp;&nbsp;&nbsp; F &nbsp;&nbsp;&nbsp; C &nbsp;&nbsp;&nbsp; G</span><i>Tekst zsynchronizowany z muzyką</i><i>Akordy zawsze pod ręką</i></div><h3>Tekst i akordy</h3><p>Śledź tekst oraz akordy razem z odtwarzanym utworem.</p></article></div>
       </section>}
       {view !== "projects" && <div className="global-feedback"><p role="status" className="feedback">{busy || message}</p>{error && <p role="alert" className="error">{error}</p>}</div>}
       <footer className="footer"><span>SONG2ME <span> / </span> TWOJA PRZESTRZEŃ DO ĆWICZEŃ</span><span>Stworzone z myślą o muzyce ♫</span></footer>
