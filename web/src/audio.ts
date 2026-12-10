@@ -27,6 +27,7 @@ export class Player {
   private pitchCorrection: PitchCorrection | null = null;
   private pitchOutput: GainNode | null = null;
   private manualTempo = 1;
+  semitones = 0;
   private practice: {
     settings: PracticeSettings;
     correction: PitchCorrection;
@@ -72,14 +73,14 @@ export class Player {
     return this.playing ? Math.max(0, this.origin - this.context.currentTime) : 0;
   }
 
-  async prepareTempo(tempo: number, force = false): Promise<PitchCorrection | null> {
-    if (tempo === 1 && !force) return null;
+  async prepareTempo(tempo: number, semitones = this.semitones, force = false): Promise<PitchCorrection | null> {
+    if (tempo === 1 && !semitones && !force) return null;
     if (!this.context.audioWorklet) throw new Error("Ta przeglądarka nie obsługuje zmiany tempa.");
     const { default: createStretch } = await import("signalsmith-stretch");
     const node = await createStretch(this.context);
     try {
       // The buffer sources slow down together; one stereo processor restores the pitch of their sum.
-      await node.schedule({ active: true, semitones: -12 * Math.log2(tempo), tonalityHz: 8000 });
+      await node.schedule({ active: true, semitones: semitones - 12 * Math.log2(tempo), tonalityHz: 8000 });
       return { node, latency: await node.latency() };
     } catch (problem) {
       node.port.close();
@@ -103,7 +104,21 @@ export class Player {
   }
 
   async preparePractice(settings: PracticeSettings) {
-    return (await this.prepareTempo(settings.startPercent / 100, true))!;
+    return (await this.prepareTempo(settings.startPercent / 100, this.semitones, true))!;
+  }
+
+  prepareTransposition(semitones: number) {
+    return this.prepareTempo(this.manualTempo, semitones);
+  }
+
+  setTransposition(semitones: number, correction: PitchCorrection | null, mix: Mix, looping: boolean) {
+    const position = this.time;
+    const wasPlaying = this.playing;
+    this.pause(position);
+    this.pitchCorrection?.node.port.close();
+    this.pitchCorrection = correction;
+    this.semitones = semitones;
+    if (wasPlaying) this.play(position, mix, looping);
   }
 
   startPractice(settings: PracticeSettings, correction: PitchCorrection, mix: Mix) {
@@ -153,10 +168,10 @@ export class Player {
     if (timeline && correction) {
       // Replace any tempo events left from before a pause or seek, then schedule this run.
       void correction.node.schedule({ outputTime: this.context.currentTime, active: true,
-        semitones: -12 * Math.log2(tempo), tonalityHz: 8000 });
+        semitones: this.semitones - 12 * Math.log2(tempo), tonalityHz: 8000 });
       for (const leg of timeline.legs.slice(1)) {
         void correction.node.schedule({ outputTime: leg.at, active: true,
-          semitones: -12 * Math.log2(leg.tempo), tonalityHz: 8000 });
+          semitones: this.semitones - 12 * Math.log2(leg.tempo), tonalityHz: 8000 });
       }
     }
     this.nodes = (Object.keys(this.buffers) as TrackId[]).map((stem) => {

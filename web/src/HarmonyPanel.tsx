@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Buffers, TrackId } from "./audio";
-import { chordNames, pitchNames } from "./harmony";
+import { chordNames, chordParts, editableChords, pitchNames } from "./harmony";
 import type { Harmony } from "./harmony";
 
 type Props = {
@@ -8,6 +8,7 @@ type Props = {
   buffers: Buffers;
   duration: number;
   time: number;
+  semitones: number;
   seek: (time: number) => void;
   request: (path: string, init?: RequestInit) => Promise<Response>;
 };
@@ -21,12 +22,18 @@ const openShapes: Record<string, (number | null)[]> = {
 
 function guitarShape(chord: string) {
   if (openShapes[chord]) return openShapes[chord];
-  const minor = chord.endsWith("m");
-  const pitch = pitchNames.indexOf(minor ? chord.slice(0, -1) : chord);
+  const { pitch, quality } = chordParts(chord);
+  const minor = quality.startsWith("m") && quality !== "maj7";
+  const seventh = quality.endsWith("7");
   const fretE = (pitch + 8) % 12, fretA = (pitch + 3) % 12;
   return fretE <= fretA
-    ? [fretE, fretE + 2, fretE + 2, fretE + (minor ? 0 : 1), fretE, fretE]
-    : [null, fretA, fretA + 2, fretA + 2, fretA + (minor ? 1 : 2), fretA];
+    ? [fretE, fretE + 2, fretE + (seventh ? Number(quality === "maj7") : 2), fretE + (minor ? 0 : 1), fretE, fretE]
+    : [null, fretA, fretA + 2, fretA + (seventh ? Number(quality === "maj7") : 2), fretA + (minor ? 1 : 2), fretA];
+}
+
+function transpose(chord: string, semitones: number) {
+  const { pitch, quality } = chordParts(chord);
+  return pitch < 0 ? "" : pitchNames[(pitch + semitones + 12) % 12] + quality;
 }
 
 function chordBox(chord: string) {
@@ -54,7 +61,7 @@ function analysisInput(buffers: Buffers) {
   return { samples, sampleRate: rate / stride };
 }
 
-export function HarmonyPanel({ projectId, buffers, duration, time, seek, request }: Props) {
+export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request }: Props) {
   const [draft, setDraft] = useState<Harmony | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -113,7 +120,7 @@ export function HarmonyPanel({ projectId, buffers, duration, time, seek, request
 
   const changes = draft?.changes ?? [];
   const current = changes.reduce((index, item, i) => item.time <= time ? i : index, -1);
-  const chord = changes[current]?.chord;
+  const chord = transpose(changes[current]?.chord ?? "", semitones);
   const valid = changes.every(({ time }, index) => time >= 0 && time < duration && (!index || time > changes[index - 1].time));
   const position = Math.floor(time * 100) / 100;
   const options = <><option value="">—</option>{chordNames.map((name) => <option key={name}>{name}</option>)}</>;
@@ -129,9 +136,10 @@ export function HarmonyPanel({ projectId, buffers, duration, time, seek, request
       {draft && <label>Tonacja <select aria-label="Tonacja" disabled={busy} value={draft.key}
         onChange={(event) => setDraft({ ...draft, key: event.target.value, uncertain: false })}>{options}</select></label>}
       {draft?.key && draft.uncertain && <small>Tonacja niepewna</small>}
+      {draft?.key && semitones !== 0 && <small>Tonacja odsłuchu: {transpose(draft.key, semitones)}</small>}
     </div>
     {chord && chordBox(chord)}
-    {changes[current + 1] && <p>Następny akord: {changes[current + 1].chord || "—"}</p>}
+    {changes[current + 1] && <p>Następny akord: {transpose(changes[current + 1].chord, semitones) || "—"}</p>}
     <div className="karaoke-actions">
       <button disabled={!draft || busy || changes.length >= 1200 || position >= duration || changes.some((item) => item.time === position)}
         onClick={() => draft && setDraft({ ...draft, changes: [...changes, { time: position, chord: "" }].sort((a, b) => a.time - b.time) })}>Dodaj znacznik tutaj</button>
@@ -148,7 +156,10 @@ export function HarmonyPanel({ projectId, buffers, duration, time, seek, request
         <label>Czas <input type="number" step="0.01" min="0" max={duration} aria-label={`Czas akordu ${index + 1}`}
           value={item.time} disabled={busy} onChange={(event) => change(index, { time: Number(event.target.value) })} /></label>
         <label>Akord <select aria-label={`Akord ${index + 1}`} value={item.chord} disabled={busy}
-          onChange={(event) => change(index, { chord: event.target.value })}>{options}</select></label>
+           onChange={(event) => change(index, { chord: event.target.value })}>
+          <option value="">—</option>{editableChords.map((name) => <option key={name}>{name}</option>)}
+         </select></label>
+         {semitones !== 0 && <span>Odsłuch: {transpose(item.chord, semitones) || "—"}</span>}
         <button aria-label={`Usuń akord ${index + 1}`} disabled={busy}
           onClick={() => draft && setDraft({ ...draft, changes: changes.filter((_, i) => i !== index) })}>Usuń</button>
       </div>)}</div>

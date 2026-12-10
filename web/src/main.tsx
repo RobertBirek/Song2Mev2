@@ -344,6 +344,19 @@ function App() {
     setTime(player.time);
   }
 
+  async function changeTransposition(semitones: number) {
+    const player = engine.current;
+    if (!player || player.semitones === semitones) return;
+    const correction = await player.prepareTransposition(semitones);
+    const { mix, loop } = latestKaraoke.current;
+    if (engine.current !== player || !mix) {
+      correction?.node.port.close();
+      return;
+    }
+    player.setTransposition(semitones, correction, mix, loop);
+    setTime(player.time);
+  }
+
   function seek(position: number) {
     if (!engine.current || !mix) return;
     engine.current.seek(position, mix, loop);
@@ -580,7 +593,16 @@ function App() {
                <option value="0.75">75%</option>
                <option value="0.6">60%</option>
              </select>
-              <small>Bez zmiany tonacji · eksport WAV zachowuje oryginalne tempo</small>
+              <label>Transpozycja odsłuchu <select aria-label="Transpozycja odsłuchu" value={engine.current.semitones}
+                disabled={!!busy || engine.current.practiceProgress?.countingIn}
+                onChange={(event) => {
+                  const semitones = Number(event.target.value);
+                  void action(tempoBusy, () => changeTransposition(semitones));
+                }}>
+                {Array.from({ length: 13 }, (_, index) => index - 6).map((value) =>
+                  <option value={value} key={value}>{value === 0 ? "0 (oryginalna)" : `${value > 0 ? "+" : ""}${value}`}</option>)}
+              </select> półtonów</label>
+              <small>Eksport WAV zachowuje oryginalne tempo i tonację</small>
             </div>
             <PracticePanel key={`practice-${active.id}`} disabled={!!busy || mix.end - mix.start < 0.05}
               progress={engine.current.practiceProgress} stop={stopPractice}
@@ -615,7 +637,7 @@ function App() {
            </div>}
             <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
             {harmonyOpen && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
-              duration={duration} time={time} seek={seek} request={request} />}
+               duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
             <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
            {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}
              duration={duration} startVocalTiming={() => {

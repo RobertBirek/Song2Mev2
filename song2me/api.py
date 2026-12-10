@@ -75,7 +75,9 @@ class Lyrics(BaseModel):
     words: Annotated[list[LyricWord], Field(max_length=5000)]
 
 
-ChordName = Annotated[str, Field(pattern=r"^(?:(?:C#?|D|Eb|E|F#?|G|Ab|A|Bb|B)m?)?$")]
+PitchName = r"(?:C#?|D|Eb|E|F#?|G|Ab|A|Bb|B)"
+KeyName = Annotated[str, Field(pattern=rf"^(?:{PitchName}m?)?$")]
+ChordName = Annotated[str, Field(pattern=rf"^(?:{PitchName}(?:m|7|maj7|m7)?)?$")]
 
 
 class ChordChange(BaseModel):
@@ -84,7 +86,7 @@ class ChordChange(BaseModel):
 
 
 class Harmony(BaseModel):
-    key: ChordName
+    key: KeyName
     uncertain: bool
     changes: Annotated[list[ChordChange], Field(max_length=1200)]
 

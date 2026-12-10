@@ -4,10 +4,66 @@ import struct
 import unittest
 import wave
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 class HarmonyTest(unittest.TestCase):
+    def test_transposes_sound_and_chord_symbols_without_rewriting_the_project(self):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(b"".join(struct.pack("<h", round(5000 * math.sin(math.tau * 440 * i / 44100)))
+                                        for i in range(44100 * 4)))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.add_init_script("""
+                const connect = AudioNode.prototype.connect;
+                AudioNode.prototype.connect = function (...args) {
+                    if (this instanceof AudioWorkletNode) {
+                        const analyser = this.context.createAnalyser();
+                        analyser.fftSize = 8192;
+                        connect.call(this, analyser);
+                        window.peakFrequency = () => {
+                            const bins = new Float32Array(analyser.frequencyBinCount);
+                            analyser.getFloatFrequencyData(bins);
+                            let peak = 1;
+                            for (let i = 2; i < bins.length; i++) if (bins[i] > bins[peak]) peak = i;
+                            return bins[peak] > -60 ? peak * this.context.sampleRate / analyser.fftSize : 0;
+                        };
+                    }
+                    return connect.apply(this, args);
+                };
+            """)
+            page.route("**/api/projects", lambda route: route.fulfill(json=[{
+                "id": "test", "name": "Test.wav", "status": "ready", "stem_count": 2,
+                "mix": {"start": 0.1, "end": 1.5, "tracks": {}},
+            }]))
+            page.route("**/api/projects/test/stems/*", lambda route: route.fulfill(
+                body=audio.getvalue(), content_type="audio/wav"))
+            page.route("**/api/projects/test/harmony", lambda route: route.fulfill(json={
+                "key": "Am", "uncertain": False, "changes": [{"time": 0, "chord": "Am"}],
+            }))
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("button", name="Tonacja i akordy", exact=True).click()
+            expect(page.get_by_role("table", name="Chwyt Am")).to_be_visible(timeout=5000)
+            transpose = page.get_by_label("Transpozycja odsłuchu", exact=True)
+            expect(transpose).to_be_visible(timeout=1500)
+            transpose.select_option("2")
+            expect(page.get_by_role("table", name="Chwyt Bm")).to_be_visible()
+            expect(page.get_by_label("Akord 1", exact=True)).to_have_value("Am")
+            page.get_by_role("button", name="Odtwórz", exact=True).click()
+            page.wait_for_function("window.peakFrequency?.() > 480 && window.peakFrequency?.() < 505")
+            page.get_by_text("Drabinka tempa", exact=True).click()
+            page.get_by_role("button", name="Rozpocznij ćwiczenie", exact=True).click()
+            expect(page.get_by_role("status", name="Postęp ćwiczenia")).to_contain_text("60%")
+            page.wait_for_function("window.peakFrequency?.() > 480 && window.peakFrequency?.() < 505")
+            transpose.select_option("0")
+            expect(page.get_by_role("table", name="Chwyt Am")).to_be_visible()
+            page.wait_for_function("window.peakFrequency?.() > 425 && window.peakFrequency?.() < 455")
+            browser.close()
+
     def test_detects_chord_changes_and_saves_corrected_timing(self):
         pcm = bytearray()
         for chord in ((48, 52, 55), (53, 57, 60), (55, 59, 62), (48, 52, 55)):

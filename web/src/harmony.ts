@@ -2,6 +2,13 @@ import FFT from "fft.js";
 
 export const pitchNames = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 export const chordNames = pitchNames.flatMap((name) => [name, `${name}m`]);
+export const editableChords = pitchNames.flatMap((pitch) => ["", "m", "7", "maj7", "m7"].map((quality) => pitch + quality));
+
+export function chordParts(chord: string) {
+  const root = /^[A-G][#b]?/.exec(chord)?.[0] ?? "";
+  return { pitch: pitchNames.indexOf(root), quality: chord.slice(root.length) };
+}
+
 export type Harmony = {
   key: string;
   uncertain: boolean;
