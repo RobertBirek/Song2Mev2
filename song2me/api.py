@@ -122,6 +122,7 @@ class UpdateSetlist(SetlistContent):
 
 def create_app(root: Path, password: str, static: Path | None = None):
     store = Store(root)
+    extended_harmony = os.environ.get("SONG2ME_EXTENDED_HARMONY") == "1"
     youtube_import_lock = Lock()
     if not password:
         raise ValueError("Brak hasła Song2Me")
@@ -396,6 +397,26 @@ def create_app(root: Path, password: str, static: Path | None = None):
     def get_harmony(project: str):
         ready_project(project)
         return store.find_harmony(project)
+
+    @app.get("/api/projects/{project}/harmony/analysis")
+    def harmony_analysis_status(project: str):
+        ready_project(project)
+        row = store.find_harmony_job(project)
+        return {
+            "available": extended_harmony,
+            "status": row["status"] if row else "none",
+            "error": row["error"] if row else None,
+            "result": json.loads(row["result"]) if row and row["result"] else None,
+        }
+
+    @app.post("/api/projects/{project}/harmony/analysis", status_code=202)
+    def enqueue_harmony_analysis(project: str):
+        ready_project(project)
+        if not extended_harmony:
+            raise HTTPException(503, "Rozszerzona analiza akordów jest wyłączona.")
+        if not store.enqueue_harmony(project):
+            raise HTTPException(409, "Analiza tego utworu już czeka w kolejce lub trwa.")
+        return {"id": project}
 
     @app.get("/api/projects/{project}/fragments/{fragment}/riffs/{instrument}")
     def get_riff(project: str, fragment: str, instrument: RiffInstrument):

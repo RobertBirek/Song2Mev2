@@ -9,6 +9,7 @@ services:
       SONG2ME_ACR_CONFIG: /run/acr/config.json
       SONG2ME_ACR_METADATA_TOKEN: /run/acr/metadata-token
       SONG2ME_SPOTIFY_CONFIG: /run/acr/spotify.json
+      SONG2ME_EXTENDED_HARMONY: ${SONG2ME_EXTENDED_HARMONY:-0}
     volumes:
       - projects:/data
       - ./.secrets/access:/run/secrets/access:ro

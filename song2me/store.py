@@ -58,6 +58,12 @@ class Store:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS harmony_jobs (
+                    project TEXT PRIMARY KEY, status TEXT NOT NULL, error TEXT, result TEXT,
+                    created TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS riffs (
                     fragment TEXT NOT NULL, instrument TEXT NOT NULL, result TEXT NOT NULL,
                     PRIMARY KEY(fragment, instrument)
@@ -131,7 +137,8 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             if (db.execute("SELECT 1 FROM projects WHERE status='running'").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status='running'").fetchone() or
-                    db.execute("SELECT 1 FROM refinement_jobs WHERE status='running'").fetchone()):
+                    db.execute("SELECT 1 FROM refinement_jobs WHERE status='running'").fetchone() or
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute(
                 "SELECT id FROM projects WHERE status='queued' ORDER BY created,rowid LIMIT 1"
@@ -258,6 +265,43 @@ class Store:
                 ON CONFLICT(project) DO UPDATE SET result=excluded.result
             """, (result, project)).rowcount == 1
 
+    def enqueue_harmony(self, project):
+        with self.connection() as db:
+            return db.execute("""
+                INSERT INTO harmony_jobs(project,status,error,result)
+                SELECT id,'queued',NULL,NULL FROM projects WHERE id=? AND status='ready'
+                ON CONFLICT(project) DO UPDATE SET status='queued',error=NULL,result=NULL,created=CURRENT_TIMESTAMP
+                WHERE harmony_jobs.status NOT IN ('queued','running')
+            """, (project,)).rowcount == 1
+
+    def find_harmony_job(self, project):
+        with self.connection() as db:
+            return db.execute("SELECT status,error,result FROM harmony_jobs WHERE project=?", (project,)).fetchone()
+
+    def claim_harmony(self):
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if (db.execute("SELECT 1 FROM projects WHERE status IN ('queued','running')").fetchone() or
+                    db.execute("SELECT 1 FROM lyrics_jobs WHERE status IN ('queued','running')").fetchone() or
+                    db.execute("SELECT 1 FROM refinement_jobs WHERE status IN ('queued','running')").fetchone() or
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
+                return None
+            row = db.execute("SELECT project FROM harmony_jobs WHERE status='queued' ORDER BY created,rowid LIMIT 1").fetchone()
+            if row:
+                db.execute("UPDATE harmony_jobs SET status='running' WHERE project=?", (row["project"],))
+                return row["project"]
+        return None
+
+    def finish_harmony(self, project, status, error=None, result=None):
+        with self.connection() as db:
+            return db.execute("UPDATE harmony_jobs SET status=?,error=?,result=? WHERE project=? AND status='running'",
+                              (status, error, result, project)).rowcount == 1
+
+    def interrupt_harmony_jobs(self):
+        with self.connection() as db:
+            db.execute("UPDATE harmony_jobs SET status='failed',error=? WHERE status='running'",
+                       ("Analizę akordów przerwano przez restart serwera.",))
+
     def list_fragments(self, project):
         with self.connection() as db:
             return [dict(row) for row in db.execute(
@@ -320,7 +364,8 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             if (db.execute("SELECT 1 FROM projects WHERE status IN ('queued','running')").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status='running'").fetchone() or
-                    db.execute("SELECT 1 FROM refinement_jobs WHERE status IN ('queued','running')").fetchone()):
+                    db.execute("SELECT 1 FROM refinement_jobs WHERE status IN ('queued','running')").fetchone() or
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute("SELECT project FROM lyrics_jobs WHERE status='queued' ORDER BY created,rowid LIMIT 1").fetchone()
             if not row:
@@ -362,7 +407,8 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             if (db.execute("SELECT 1 FROM projects WHERE status IN ('queued','running')").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status='running'").fetchone() or
-                    db.execute("SELECT 1 FROM refinement_jobs WHERE status='running'").fetchone()):
+                    db.execute("SELECT 1 FROM refinement_jobs WHERE status='running'").fetchone() or
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute("SELECT project FROM refinement_jobs WHERE status='queued' ORDER BY created,rowid LIMIT 1").fetchone()
             if row:
@@ -393,11 +439,13 @@ class Store:
                 WHERE id=? AND status IN ('uploaded','queued','ready','failed')
                   AND NOT EXISTS (SELECT 1 FROM lyrics_jobs WHERE project=? AND status IN ('queued','running'))
                   AND NOT EXISTS (SELECT 1 FROM refinement_jobs WHERE project=? AND status IN ('queued','running'))
-            """, (project, project, project)).rowcount
+                  AND NOT EXISTS (SELECT 1 FROM harmony_jobs WHERE project=? AND status IN ('queued','running'))
+            """, (project, project, project, project)).rowcount
 
     def forget(self, project):
         with self.connection() as db:
             db.execute("DELETE FROM harmony WHERE project=?", (project,))
+            db.execute("DELETE FROM harmony_jobs WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
             db.execute("DELETE FROM riffs WHERE fragment IN (SELECT id FROM fragments WHERE project=?)", (project,))
             db.execute("DELETE FROM fragments WHERE project=?", (project,))

@@ -4,6 +4,8 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 
 Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko ścieżkę „Pozostałe”. Po wczytaniu wyniku mikser zachowa wokal, bas i perkusję oraz pokaże gitarę, pianino i resztę pierwotnej ścieżki.
 
+W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.
+
 ## VPS
 
 - Adres: `https://song2me.birek.online`. Reguła dla istniejącego Caddy jest w `deploy/Caddyfile`; API ma alias `song2me-api` w istniejącej sieci `proxy`.
@@ -13,6 +15,7 @@ Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko 
 - W widoku oryginału przycisk „Uzupełnij z linku Spotify” wysyła do Metadata API wyłącznie link do utworu, nie plik audio. Wynik należy sprawdzić i osobno zapisać w projekcie.
 - Opcjonalna rezerwowa okładka Spotify wymaga pliku `.secrets/acr/spotify.json` z polami `client_id` i `client_secret`. Spotify używane jest tylko, gdy ACRCloud nie zwróciło okładki, a wynik rozpoznania zawiera identyfikator Spotify.
 - `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsze zadanie może trwać dłużej ze względu na pobranie wag modelu do wolumenu `models`.
+- `SONG2ME_EXTENDED_HARMONY=1` w środowisku Compose udostępnia rozszerzone rozpoznawanie akordów. Najpierw zaktualizuj obraz workera, gdy kolejka jest pusta. LV Chordia korzysta z tej samej kolejki i analizuje ścieżki lokalnie, bez wysyłania nagrania. Po analizie trzeba wczytać propozycję do edytora i jawnie ją zapisać.
 - Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Każdy etap separacji ma limit 60 minut. Biblioteka rezerwuje 1 GiB na nowy projekt, łącznie do 5 GiB.
 - `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite; kopie wykonuj razem, najlepiej przy zatrzymanym Song2Me.
 

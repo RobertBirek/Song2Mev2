@@ -14,6 +14,12 @@ type Props = {
 };
 
 const empty: Harmony = { key: "", uncertain: true, changes: [] };
+type Analysis = {
+  available: boolean;
+  status: "none" | "queued" | "running" | "ready" | "failed";
+  error: string | null;
+  result: Harmony["changes"] | null;
+};
 const openShapes: Record<string, (number | null)[]> = {
   C: [null, 3, 2, 0, 1, 0], D: [null, null, 0, 2, 3, 2], Dm: [null, null, 0, 2, 3, 1],
   E: [0, 2, 2, 1, 0, 0], Em: [0, 2, 2, 0, 0, 0], G: [3, 2, 0, 0, 0, 3],
@@ -66,8 +72,10 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const activeWorker = useRef<Worker | null>(null);
   const path = `/api/projects/${projectId}/harmony`;
+  const waiting = analysis?.status === "queued" || analysis?.status === "running";
   useEffect(() => {
     const controller = new AbortController();
     void request(path, { signal: controller.signal }).then((response) => response.json())
@@ -75,6 +83,35 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
       .catch(() => { if (!controller.signal.aborted) setError("Nie udało się odczytać zapisanych akordów."); });
     return () => { controller.abort(); activeWorker.current?.terminate(); };
   }, [path, request]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const next: Analysis = await (await request(`${path}/analysis`, { signal: controller.signal })).json();
+        if (!controller.signal.aborted) setAnalysis(next);
+      } catch {
+        if (!controller.signal.aborted && waiting) setError("Nie udało się odczytać postępu analizy akordów.");
+      }
+    };
+    if (!waiting) void refresh();
+    else {
+      const interval = window.setInterval(() => void refresh(), 2500);
+      return () => { controller.abort(); window.clearInterval(interval); };
+    }
+    return () => controller.abort();
+  }, [path, request, waiting]);
+
+  async function enqueueAnalysis() {
+    setBusy(true);
+    setError("");
+    try {
+      await request(`${path}/analysis`, { method: "POST", headers: { "X-Song2Me-Request": "1" } });
+      setAnalysis({ available: true, status: "queued", error: null, result: null });
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "Nie udało się zlecić analizy.");
+    } finally { setBusy(false); }
+  }
 
   function analyze() {
     if (draft && (draft.changes.length || draft.key) &&
@@ -138,6 +175,17 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
       {draft?.key && draft.uncertain && <small>Tonacja niepewna</small>}
       {draft?.key && semitones !== 0 && <small>Tonacja odsłuchu: {transpose(draft.key, semitones)}</small>}
     </div>
+    {analysis?.available && <div className="karaoke-actions">
+      <button disabled={busy || waiting} onClick={() => void enqueueAnalysis()}>Rozpoznaj rozszerzone akordy</button>
+      {waiting && <span role="status">{analysis.status === "queued" ? "Analiza akordów czeka w kolejce." : "Trwa rozszerzona analiza akordów."}</span>}
+      {analysis.error && <span role="alert">{analysis.error}</span>}
+      {analysis.result?.length ? <button disabled={busy || !draft} onClick={() => {
+        if (!draft || !analysis.result) return;
+        if (draft.changes.length && !window.confirm("Wczytać propozycję do edytora? Zapisane akordy zmienią się dopiero po zapisie.")) return;
+        setDraft({ ...draft, changes: analysis.result });
+        setMessage("Wczytano propozycję akordów. Sprawdź ją przed zapisaniem.");
+      }}>Wczytaj propozycję akordów</button> : null}
+    </div>}
     {chord && chordBox(chord)}
     {changes[current + 1] && <p>Następny akord: {transpose(changes[current + 1].chord, semitones) || "—"}</p>}
     <div className="karaoke-actions">

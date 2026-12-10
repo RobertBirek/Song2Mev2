@@ -15,6 +15,7 @@ JOB_TIMEOUT = 15 * 60
 KARAOKE_TIMEOUT = 4 * 60 * 60
 TRANSCRIPTION_TIMEOUT = 30 * 60
 REFINEMENT_TIMEOUT = 60 * 60
+HARMONY_TIMEOUT = 15 * 60
 
 
 def job_timeout(stem_count, model="melband"):
@@ -57,6 +58,27 @@ def run_lyrics_job(store, project):
         store.finish_lyrics(project, "ready", result=json.dumps(data, ensure_ascii=False))
     except (ValueError, subprocess.SubprocessError, OSError):
         store.finish_lyrics(project, "failed", "Transkrycja nie powiodła się lub przekroczyła limit czasu.")
+
+
+def run_harmony_job(store, project):
+    row = store.find(project)
+    if not row or row["status"] != "ready":
+        store.finish_harmony(project, "failed", "Projekt nie jest dostępny.")
+        return
+    refinement = store.find_refinement(project) if row["stem_count"] == 4 else None
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "song2me.harmony_analysis", str(store.root / project), str(row["stem_count"]),
+             "1" if refinement and refinement["status"] == "ready" else "0"],
+            timeout=HARMONY_TIMEOUT, capture_output=True, text=True, check=True,
+        )
+        changes = json.loads(result.stdout)
+        if not isinstance(changes, list) or not 1 <= len(changes) <= 1200:
+            store.finish_harmony(project, "failed", "Nie udało się przygotować użytecznej propozycji akordów.")
+            return
+        store.finish_harmony(project, "ready", result=json.dumps(changes))
+    except (ValueError, subprocess.SubprocessError, OSError):
+        store.finish_harmony(project, "failed", "Analiza akordów nie powiodła się lub przekroczyła limit czasu.")
 
 
 def validate_refinement(folder, output):
@@ -114,6 +136,7 @@ def run_refinement_job(store, project):
 
 def run(store):
     store.interrupt_lyrics_jobs()
+    store.interrupt_harmony_jobs()
     recover_refinement_jobs(store)
     for row in store.list():
         for task in ("separation", "refinement"):
@@ -131,6 +154,10 @@ def run(store):
             lyrics_project = store.claim_lyrics()
             if lyrics_project is not None:
                 run_lyrics_job(store, lyrics_project)
+                continue
+            harmony_project = store.claim_harmony()
+            if harmony_project is not None:
+                run_harmony_job(store, harmony_project)
                 continue
             time.sleep(2)
             continue

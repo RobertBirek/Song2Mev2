@@ -28,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 \
     && pip install --no-cache-dir demucs==4.1.0 numpy==2.4.4
 RUN pip install --no-cache-dir faster-whisper==1.2.1 av==18.1.1
+RUN pip install --no-cache-dir lv-chordia==1.1.0
 RUN install -d -o app -g app /home/app/.cache
 COPY song2me/ song2me/
 USER 10001:10001

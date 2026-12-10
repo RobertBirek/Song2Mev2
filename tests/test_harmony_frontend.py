@@ -8,6 +8,58 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class HarmonyTest(unittest.TestCase):
+    def test_extended_suggestion_only_replaces_the_editor_after_clicking(self):
+        pcm = io.BytesIO()
+        with wave.open(pcm, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(bytes(44100 * 2))
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/projects", lambda route: route.fulfill(json=[{
+                "id": "test", "name": "Test.wav", "status": "ready", "stem_count": 2, "mix": None,
+            }]))
+            page.route("**/api/projects/test/stems/*", lambda route: route.fulfill(
+                body=pcm.getvalue(), content_type="audio/wav"))
+            harmony = {"key": "Am", "uncertain": False, "changes": [{"time": 0, "chord": "Am"}]}
+            writes = []
+
+            def saved_harmony(route):
+                if route.request.method == "PUT":
+                    writes.append(route.request.post_data_json)
+                    route.fulfill(status=204)
+                else:
+                    route.fulfill(json=harmony)
+
+            page.route("**/api/projects/test/harmony", saved_harmony)
+            submitted = []
+
+            def analysis(route):
+                if route.request.method == "POST":
+                    submitted.append(True)
+                    route.fulfill(status=202, json={"id": "test"})
+                else:
+                    route.fulfill(json={"available": True, "error": None,
+                                        "status": "ready" if submitted else "none",
+                                        "result": [{"time": 0, "chord": "Am7"}] if submitted else None})
+
+            page.route("**/api/projects/test/harmony/analysis", analysis)
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("button", name="Tonacja i akordy", exact=True).click()
+            page.get_by_role("button", name="Rozpoznaj rozszerzone akordy", exact=True).click()
+            apply = page.get_by_role("button", name="Wczytaj propozycję akordów", exact=True)
+            expect(apply).to_be_visible(timeout=12000)
+            expect(page.get_by_label("Akord 1", exact=True)).to_have_value("Am")
+            page.once("dialog", lambda dialog: dialog.accept())
+            apply.click()
+            expect(page.get_by_label("Akord 1", exact=True)).to_have_value("Am7")
+            self.assertEqual(writes, [])
+            page.get_by_role("button", name="Zapisz akordy", exact=True).click()
+            expect(page.get_by_text("Zapisano tonację i akordy.", exact=True)).to_be_visible()
+            self.assertEqual(writes[0]["changes"][0]["chord"], "Am7")
+            browser.close()
+
     def test_transposes_sound_and_chord_symbols_without_rewriting_the_project(self):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as target:
