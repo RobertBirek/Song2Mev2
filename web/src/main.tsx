@@ -4,6 +4,7 @@ import { exportWav, Player } from "./audio";
 import type { Mix, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
+import { HarmonyPanel } from "./HarmonyPanel";
 import type { LyricWord } from "./KaraokePanel";
 import { KaraokeDisplay } from "./KaraokeDisplay";
 import { SavedFragments } from "./SavedFragments";
@@ -101,6 +102,7 @@ function App() {
   const [recognitionChoices, setRecognitionChoices] = useState<SongMetadata[]>([]);
   const [loadingProject, setLoadingProject] = useState<{name: string; done: number; total: number; current: string} | null>(null);
   const [karaokeOpen, setKaraokeOpen] = useState(false);
+  const [harmonyOpen, setHarmonyOpen] = useState(false);
   const [words, setWords] = useState<LyricWord[]>([]);
   const [channelId, setChannelId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -287,6 +289,7 @@ function App() {
     setLoop(false);
     setTime(0);
     setKaraokeOpen(false);
+    setHarmonyOpen(false);
     setWords(project.lyrics?.words ?? []);
     const projectStems = projectTrackIds(project);
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
@@ -564,7 +567,10 @@ function App() {
                <button type="button" disabled={!!busy} onClick={() => openFromSetlist(nextProject.id)}>Następny</button>
              </> : <span>Ostatni utwór</span>}
            </div>}
-           <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
+            <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
+            {harmonyOpen && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+              duration={duration} time={time} seek={seek} request={request} />}
+            <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
            {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}
              duration={duration} startVocalTiming={() => {
                const player = engine.current;

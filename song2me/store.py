@@ -53,6 +53,11 @@ class Store:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS harmony (
+                    project TEXT PRIMARY KEY, result TEXT NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS setlists (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, project_ids TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 1
@@ -234,6 +239,19 @@ class Store:
             return db.execute("UPDATE projects SET lyrics=? WHERE id=? AND status='ready'",
                               (lyrics, project)).rowcount == 1
 
+    def find_harmony(self, project):
+        with self.connection() as db:
+            row = db.execute("SELECT result FROM harmony WHERE project=?", (project,)).fetchone()
+            return json.loads(row["result"]) if row else None
+
+    def save_harmony(self, project, result):
+        with self.connection() as db:
+            return db.execute("""
+                INSERT INTO harmony(project,result)
+                SELECT id,? FROM projects WHERE id=? AND status='ready'
+                ON CONFLICT(project) DO UPDATE SET result=excluded.result
+            """, (result, project)).rowcount == 1
+
     def list_fragments(self, project):
         with self.connection() as db:
             return [dict(row) for row in db.execute(
@@ -349,6 +367,7 @@ class Store:
 
     def forget(self, project):
         with self.connection() as db:
+            db.execute("DELETE FROM harmony WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
             db.execute("DELETE FROM fragments WHERE project=?", (project,))
             db.execute("DELETE FROM lyrics_jobs WHERE project=?", (project,))
