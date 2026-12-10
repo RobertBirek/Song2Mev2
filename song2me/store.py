@@ -184,6 +184,13 @@ class Store:
             return db.execute("UPDATE projects SET mix=? WHERE id=? AND status='ready'",
                               (mix, project)).rowcount
 
+    def finish_import(self, project, name, metadata):
+        with self.connection() as db:
+            return db.execute(
+                "UPDATE projects SET name=?,metadata=?,status='uploaded' WHERE id=? AND status='uploading'",
+                (name, metadata, project),
+            ).rowcount == 1
+
     def list_mix_presets(self, project):
         with self.connection() as db:
             rows = db.execute("SELECT id,name,mix FROM mix_presets WHERE project=? ORDER BY rowid", (project,))
