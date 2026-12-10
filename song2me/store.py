@@ -189,6 +189,13 @@ class Store:
             rows = db.execute("SELECT id,name,mix FROM mix_presets WHERE project=? ORDER BY rowid", (project,))
             return [{"id": row["id"], "name": row["name"], "mix": json.loads(row["mix"])} for row in rows]
 
+    def finish_import(self, project, name, metadata):
+        with self.connection() as db:
+            return db.execute(
+                "UPDATE projects SET name=?,metadata=?,status='uploaded' WHERE id=? AND status='uploading'",
+                (name, metadata, project),
+            ).rowcount == 1
+
     def add_mix_preset(self, project, name, mix):
         preset = uuid.uuid4().hex
         with self.connection() as db:

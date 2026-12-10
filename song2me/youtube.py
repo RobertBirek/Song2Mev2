@@ -2,9 +2,14 @@ import json
 import re
 import time
 import unicodedata
+from http.client import HTTPSConnection, HTTPException
+from subprocess import SubprocessError
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from urllib.request import Request, urlopen
+
+from .metadata import audio_duration
+from .store import MAX_SECONDS, UPLOAD_BYTES
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
@@ -40,6 +45,60 @@ def metadata_from_video(identifier):
     if not title:
         raise ValueError("Brak tytułu filmu.")
     return song_metadata(title)
+
+
+class YouTubeImportError(ValueError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def download_mp3(identifier, destination):
+    if not VIDEO_ID.fullmatch(identifier):
+        raise ValueError("Niepoprawny identyfikator filmu.")
+    body = json.dumps({
+        "url": f"https://www.youtube.com/watch?v={identifier}", "format": "mp3", "response": "file",
+    })
+    connection = HTTPSConnection("api.samplecut.app", timeout=210)
+    deadline = time.monotonic() + 220
+    try:
+        connection.request("POST", "/v1/downloads", body, {
+            "Content-Type": "application/json", "X-Client-Name": "Song2Me", "Accept": "audio/mpeg",
+        })
+        with connection.getresponse() as response:
+            if response.status == 429:
+                raise YouTubeImportError(429, "Usługa importu osiągnęła limit. Spróbuj później.")
+            if response.status == 422:
+                raise YouTubeImportError(422, "Usługa nie może pobrać audio z tego filmu.")
+            if response.status != 200 or response.headers.get_content_type() != "audio/mpeg":
+                raise YouTubeImportError(502, "Usługa importu jest niedostępna. Spróbuj później.")
+            if float(response.getheader("X-Samplecut-Track-Duration-Sec", "0")) > MAX_SECONDS:
+                raise YouTubeImportError(422, "Film przekracza limit 10 minut.")
+            title = clean(unquote(response.getheader("X-Samplecut-Title", "")))
+            size = 0
+            with destination.open("xb") as target:
+                while True:
+                    chunk = response.read1(128 * 1024)
+                    if not chunk:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    size += len(chunk)
+                    if size > UPLOAD_BYTES:
+                        raise YouTubeImportError(413, "Plik przekracza limit 100 MiB.")
+                    target.write(chunk)
+            declared = response.getheader("Content-Length")
+            if not size or (declared and int(declared) != size):
+                raise YouTubeImportError(502, "Usługa zwróciła niekompletny plik MP3.")
+        if audio_duration(destination, formats="mp3") > MAX_SECONDS + 0.1:  # MP3 encoder padding
+            raise YouTubeImportError(422, "Film przekracza limit 10 minut.")
+        return title or f"YouTube {identifier}"
+    except YouTubeImportError:
+        raise
+    except (OSError, ValueError, HTTPException, SubprocessError) as error:
+        raise YouTubeImportError(502, "Nie udało się pobrać kompletnego pliku MP3. Spróbuj później.") from error
+    finally:
+        connection.close()
 
 
 def clean(value, limit=255):

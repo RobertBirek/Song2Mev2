@@ -93,6 +93,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [youtubeLink, setYoutubeLink] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [youtubeImportLink, setYoutubeImportLink] = useState("");
   const [dragging, setDragging] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SongMetadata>(emptyMetadata);
@@ -247,6 +248,10 @@ function App() {
     });
     const { id } = await response.json();
     setPreviewId(id);
+    await showImportedProject(response);
+  }
+
+  async function showImportedProject(response: Response) {
     setView("projects");
     await refresh();
     setMessage("Utwór dodany. Odsłuchaj go i rozpocznij separację.");
@@ -254,6 +259,15 @@ function App() {
 
   async function fillFromYouTube(project: Project) {
     const skipFields = youtubeFields.filter((field) => metadata[field] !== (project.metadata?.[field] ?? ""));
+  async function importYouTube() {
+    const response = await request("/api/projects/import-youtube", {
+      method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
+      body: JSON.stringify({ url: youtubeImportLink.trim() }),
+    });
+    setYoutubeImportLink("");
+    await showImportedProject(response);
+  }
+
     const response = await request(`/api/projects/${project.id}/metadata-from-youtube`, {
       method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
       body: JSON.stringify({ url: youtubeLink.trim(), skip_fields: skipFields }),
@@ -607,9 +621,20 @@ function App() {
            onOpen={openFromSetlist} onExport={downloadSetlist} />
         : <p role="status">Wczytywanie projektów…</p>)}
       {view === "projects" && <section className="projects-view"><div className="page-intro"><span className="section-kicker">TWOJA BIBLIOTEKA</span><h2>Każda próba zaczyna się tutaj.</h2><p>Dodaj utwór, a przygotujemy ścieżki do Twojego miksu.</p></div>
-         <div className="library-grid"><div>{uploadControl}<div role="status" className="feedback">{busy || message}</div>{error && <p role="alert" className="error">{error}</p>}
+          <div className="library-grid"><div>{uploadControl}
+            <form className="upload-note" onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy && youtubeImportLink.trim()) void action("Pobieranie MP3 z YouTube…", importYouTube);
+            }}>
+              <label>Link do importu z YouTube <input type="url" required maxLength={2048} value={youtubeImportLink}
+                placeholder="https://youtu.be/…" onChange={(event) => setYoutubeImportLink(event.target.value)} /></label>
+              <button disabled={!!busy || !youtubeImportLink.trim()}>Importuj MP3</button>
+              <p>Jeden film do 10 minut. Link trafia do Samplecut, a MP3 zapisuje się w bibliotece.</p>
+            </form>
+            <div role="status" className="feedback">{busy || message}</div>{error && <p role="alert" className="error">{error}</p>}
           {preview && <section className="preview-original"><span className="section-label">ORYGINALNY UTWÓR</span><h3>{preview.name}</h3>
-             <audio key={preview.id} controls preload="metadata" src={`/api/projects/${preview.id}/original`}>Twoja przeglądarka nie obsługuje odtwarzania tego pliku.</audio>
+              <audio key={preview.id} controls preload="metadata" src={`/api/projects/${preview.id}/original`}>Twoja przeglądarka nie obsługuje odtwarzania tego pliku.</audio>
+              {/\.mp3$/i.test(preview.name) && <a href={`/api/projects/${preview.id}/original`} download={preview.name}>Pobierz MP3</a>}
             <p>Jeśli przeglądarka nie odtwarza tego formatu, spróbuj pliku MP3 lub WAV.</p>
             <fieldset><legend>Informacje o utworze</legend>
               {preview.has_cover && <img src={`/api/projects/${preview.id}/cover`} alt="Okładka albumu z pliku" style={{ maxWidth: 160, maxHeight: 160 }} />}

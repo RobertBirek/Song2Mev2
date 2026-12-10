@@ -160,10 +160,10 @@ def spotify_cover(track_id, client_id, client_secret):
     return ""
 
 
-def audio_duration(path):
+def audio_duration(path, *, formats="wav,mp3,flac,mov"):
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
-         "-format_whitelist", "wav,mp3,flac,mov", "-show_entries", "format=duration",
+         "-format_whitelist", formats, "-show_entries", "format=duration",
          "-of", "csv=p=0", str(path)], check=True, capture_output=True, timeout=15,
     )
     duration = float(probe.stdout.strip())

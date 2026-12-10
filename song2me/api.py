@@ -7,6 +7,7 @@ import time
 import wave
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -103,6 +104,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     def remove(project):
+    youtube_import_lock = Lock()
         folder = root / project
         if folder.exists():
             shutil.rmtree(folder)
@@ -234,6 +236,43 @@ def create_app(root: Path, password: str, static: Path | None = None):
     def enqueue_refinement(project: str):
         row = store.find(project)
         if not row or row["status"] != "ready":
+    @app.post("/api/projects/import-youtube", status_code=201)
+    def import_youtube(link: YouTubeLink):
+        from .youtube import YouTubeImportError, download_mp3, song_metadata, video_id
+
+        try:
+            identifier = video_id(link.url)
+        except ValueError:
+            raise HTTPException(422, "Wklej adres HTTPS pojedynczego filmu z YouTube.")
+        if not youtube_import_lock.acquire(blocking=False):
+            raise HTTPException(409, "Trwa import innego filmu. Poczekaj na jego zakończenie.")
+        project = None
+        accepted = False
+        try:
+            project = store.reserve("Import z YouTube.mp3")
+            if project is None:
+                raise HTTPException(507, "Brak miejsca w bibliotece. Usuń niepotrzebny projekt.")
+            folder = root / project
+            folder.mkdir(mode=0o700)
+            info = SongMetadata(**song_metadata(download_mp3(identifier, folder / "original")))
+            title = "".join("_" if c in '/\\<>:"|?*' or ord(c) < 32 else c for c in info.title).strip(" .")
+            title = title.encode()[:240].decode(errors="ignore").rstrip(" .")
+            name = f"{title or 'Import z YouTube'}.mp3"
+            accepted = store.finish_import(project, name, info.model_dump_json())
+            if not accepted:
+                raise HTTPException(409, "Nie udało się zapisać projektu.")
+            return {"id": project}
+        except YouTubeImportError as error:
+            raise HTTPException(error.status, str(error)) from error
+        except OSError as error:
+            raise HTTPException(502, "Nie udało się zapisać pliku MP3.") from error
+        finally:
+            try:
+                if project and not accepted:
+                    remove(project)
+            finally:
+                youtube_import_lock.release()
+
             raise HTTPException(404, "Brak gotowego projektu.")
         if row["stem_count"] != 4 or not (root / project / "other.wav").is_file():
             raise HTTPException(409, "Brak ścieżki Pozostałe z separacji 4s.")
