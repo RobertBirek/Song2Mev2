@@ -9,6 +9,10 @@ import weights from "@spotify/basic-pitch/model/group1-shard1of1.bin?url";
 import { suggestPositions } from "./riffs";
 import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
 
+const firstModelPitch = 21;
+const shortBassNoteFrames = 8;
+const clearBassAttack = 0.65;
+
 self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: Bounds; instrument: RiffInstrument }>) => {
   try {
     const { bounds, instrument, samples } = data;
@@ -27,8 +31,14 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
     const pitch = new BasicPitch(loadGraphModel(model, { weightUrlConverter: async () => weights }));
     const frames: number[][] = [], onsets: number[][] = [];
     await pitch.evaluateModel(samples, (f, o) => { frames.push(...f); onsets.push(...o); }, () => {});
-    const candidates = noteFramesToTime(outputToNotesPoly(frames, onsets))
-      .sort((a, b) => b.amplitude - a.amplitude);
+    const detected = outputToNotesPoly(frames, onsets);
+    // Keep short bass notes when the model also hears a distinct attack.
+    // Otherwise an estimated onset can split a single ringing note into several.
+    const playable = instrument === "bass" ? detected.filter((note) =>
+      note.durationFrames > shortBassNoteFrames ||
+      onsets.slice(Math.max(0, note.startFrame - 1), note.startFrame + 2)
+        .some((frame) => frame[note.pitchMidi - firstModelPitch] >= clearBassAttack)) : detected;
+    const candidates = noteFramesToTime(playable).sort((a, b) => b.amplitude - a.amplitude);
     const melody: typeof candidates = [];
     for (const note of candidates) {
       if (!melody.some((other) =>

@@ -10,6 +10,51 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffsFrontendTest(unittest.TestCase):
+    def test_bass_sustains_do_not_generate_extra_attacks(self):
+        phrase = list(zip(
+            (0.35, 0.60, 0.90, 1.65, 1.95, 2.40, 2.70, 3.30, 3.60, 4.20),
+            (28, 31, 33, 35, 38, 40, 35, 33, 31, 28),
+            (0.19, 0.19, 0.55, 0.19, 0.32, 0.19, 0.44, 0.19, 0.44, 0.46),
+        ))
+        rate = 44100
+        samples = [0] * (5 * rate)
+        for start, pitch, length in phrase:
+            frequency = 440 * 2 ** ((pitch - 69) / 12)
+            for index in range(round(length * rate)):
+                time = index / rate
+                envelope = min(1, time / 0.005, (length - time) / 0.035) * math.exp(-time * 3)
+                tone = sum(math.sin(math.tau * frequency * harmonic * time) / harmonic**1.4
+                           for harmonic in range(1, 7))
+                samples[round(start * rate) + index] = round(10000 * envelope * tone)
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+            target.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/projects", lambda route: route.fulfill(json=[{
+                "id": "test", "name": "Bas.wav", "status": "ready", "stem_count": 4,
+                "mix": {"start": 0, "end": 5, "tracks": {}},
+            }]))
+            page.route("**/api/projects/test/stems/*", lambda route: route.fulfill(
+                body=audio.getvalue(), content_type="audio/wav"))
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_role("button", name="Rozpoznaj nuty", exact=True).click()
+            expect(page.get_by_text("Sprawdź szkic nut i proponowane struny oraz progi.")).to_be_visible(timeout=60000)
+            detected = page.locator(".riff-table tbody tr").evaluate_all("""rows => rows.map(row => {
+                const [time, , pitch] = row.querySelectorAll('input');
+                return [time.valueAsNumber, pitch.valueAsNumber];
+            })""")
+            for start, pitch, _ in phrase:
+                self.assertTrue(any(note == pitch and abs(time - start) <= 0.1 for time, note in detected),
+                                (start, pitch, detected))
+            self.assertLessEqual(len(detected), len(phrase) + 2, detected)
+            browser.close()
+
     def test_slow_fragment_save_does_not_change_the_selection_in_another_project(self):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as target:
