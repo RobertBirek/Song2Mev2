@@ -8,6 +8,16 @@ export type RiffNote = {
   fret: number | null;
 };
 
+export type RhythmCorrection = { start: number; length: number };
+export type RiffRhythmSettings = {
+  bpm: number;
+  beats: number;
+  division: number;
+  firstBar: number;
+  corrections: (RhythmCorrection | null)[];
+};
+export type RiffDraft = { notes: RiffNote[]; rhythm?: RiffRhythmSettings };
+
 export function riffDraftKey(projectId: string, bounds: Bounds, instrument: RiffInstrument, fragmentId: string | null) {
   return JSON.stringify([projectId, bounds.start, bounds.end, instrument, fragmentId]);
 }

@@ -6,6 +6,7 @@ import shutil
 import time
 import wave
 from contextlib import asynccontextmanager
+from math import ceil, floor
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Literal
@@ -103,8 +104,22 @@ class RiffNote(BaseModel):
     fret: Annotated[int, Field(ge=0, le=24)] | None
 
 
+class RiffCorrection(BaseModel):
+    start: int
+    length: Annotated[int, Field(gt=0)]
+
+
+class RiffRhythm(BaseModel):
+    bpm: Annotated[float, Field(ge=30, le=300)]
+    beats: Literal[2, 3, 4]
+    division: Literal[2, 4]
+    firstBar: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+    corrections: Annotated[list[RiffCorrection | None], Field(max_length=600)]
+
+
 class Riff(BaseModel):
     notes: Annotated[list[RiffNote], Field(max_length=600)]
+    rhythm: RiffRhythm | None = None
 
 
 class SetlistContent(BaseModel):
@@ -448,7 +463,19 @@ def create_app(root: Path, password: str, static: Path | None = None):
                 )
             ):
                 raise HTTPException(422, "Struna i próg muszą odpowiadać wysokości nuty.")
-        if not store.save_riff(project, fragment, instrument, riff.model_dump_json()):
+        rhythm = riff.rhythm
+        if rhythm is not None:
+            if not bounds["start"] <= rhythm.firstBar < bounds["end"] or len(rhythm.corrections) != len(riff.notes):
+                raise HTTPException(422, "Siatka rytmiczna musi odpowiadać fragmentowi i zapisanym nutom.")
+            step = 60 / rhythm.bpm / rhythm.division
+            first = ceil((bounds["start"] - rhythm.firstBar) / step - 1e-8)
+            last = floor((bounds["end"] - rhythm.firstBar) / step + 1e-8)
+            if first >= last or any(correction is not None and
+                                    (correction.start < first or correction.start + correction.length > last)
+                                    for correction in rhythm.corrections):
+                raise HTTPException(422, "Korekty rytmu muszą mieścić się na siatce fragmentu.")
+        omitted = {"rhythm"} if rhythm is None else set()
+        if not store.save_riff(project, fragment, instrument, riff.model_dump_json(exclude=omitted)):
             raise HTTPException(404, "Brak gotowego projektu lub zapisanego fragmentu.")
 
     @app.put("/api/projects/{project}/harmony", status_code=204)

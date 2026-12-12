@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, validRiffNote } from "./riffs";
-import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
+import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
 import type { Buffers } from "./audio";
-import { RiffRhythm } from "./RiffRhythm";
+import { gridFor, RiffRhythm } from "./RiffRhythm";
 
 type Props = {
   projectId: string;
@@ -11,7 +11,7 @@ type Props = {
   canRefine: boolean;
   bounds: Bounds;
   buffers: Buffers;
-  drafts: Map<string, RiffNote[]>;
+  drafts: Map<string, RiffDraft>;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   seek: (time: number) => void;
   listen: (instrument: RiffInstrument, note: RiffNote) => void;
@@ -37,7 +37,8 @@ export function RiffPanel(props: Props) {
 function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts, request, seek, listen, download }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
-  const [notes, setNotes] = useState<RiffNote[]>(() => drafts.get(draftKey) ?? []);
+  const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
+  const { notes, rhythm } = draft;
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(fragmentId));
   const [error, setError] = useState("");
@@ -54,8 +55,8 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     const controller = new AbortController();
     if (path) {
       void request(path, { signal: controller.signal }).then((response) => response.json())
-        .then((saved: { notes: RiffNote[] } | null) => {
-          if (!controller.signal.aborted && saved && !drafts.has(draftKey)) setNotes(saved.notes);
+        .then((saved: RiffDraft | null) => {
+          if (!controller.signal.aborted && saved && !drafts.has(draftKey)) setDraft(saved);
         }).catch(() => {
           if (!controller.signal.aborted) setError("Nie udało się odczytać zapisanej tabulatury.");
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -68,10 +69,15 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     };
   }, [path, request, drafts, draftKey]);
 
-  function edit(value: RiffNote[]) {
+  const edit = useCallback((value: RiffDraft) => {
     drafts.set(draftKey, value);
-    setNotes(value);
-  }
+    setDraft(value);
+  }, [drafts, draftKey]);
+
+  const editRhythm = useCallback((value: RiffRhythmSettings | undefined) => {
+    edit({ notes, rhythm: value });
+    setMessage("");
+  }, [edit, notes]);
 
   function finishAnalysis(errorText?: string, proposed?: RiffNote[]) {
     workerRef.current?.terminate();
@@ -79,14 +85,14 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     setBusy(false);
     if (errorText) setError(errorText);
     else if (proposed) {
-      edit(proposed);
+      edit({ notes: proposed, rhythm: rhythm && { ...rhythm, corrections: proposed.map(() => null) } });
       setMessage(proposed.length ? "Sprawdź szkic nut i proponowane struny oraz progi."
         : "Nie wykryto nut. Spróbuj krótszego fragmentu lub dodaj je ręcznie.");
     }
   }
 
   async function analyze() {
-    if (notes.length && !window.confirm("Zastąpić szkic w edytorze? Zapisana tabulatura zmieni się dopiero po zapisie.")) return;
+    if (notes.length && !window.confirm("Zastąpić nuty i ich korekty rytmu w edytorze? Zapisana tabulatura zmieni się dopiero po zapisie.")) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -106,7 +112,14 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
 
   function update(index: number, patch: Partial<RiffNote>) {
     setMessage("");
-    edit(notes.map((note, i) => i === index ? { ...note, ...patch } : note));
+    const resetCorrection = ("time" in patch && patch.time !== notes[index].time) ||
+      ("duration" in patch && patch.duration !== notes[index].duration);
+    edit({
+      notes: notes.map((note, i) => i === index ? { ...note, ...patch } : note),
+      rhythm: rhythm && resetCorrection ? {
+        ...rhythm, corrections: rhythm.corrections.map((item, i) => i === index ? null : item),
+      } : rhythm,
+    });
   }
 
   async function save() {
@@ -114,12 +127,17 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     setBusy(true);
     setError("");
     try {
-      const sorted = [...notes].sort((a, b) => a.time - b.time || a.pitch - b.pitch);
+      const sorted = notes.map((note, index) => ({ note, correction: rhythm?.corrections[index] ?? null }))
+        .sort((a, b) => a.note.time - b.note.time || a.note.pitch - b.note.pitch);
+      const saved = {
+        notes: sorted.map(({ note }) => note),
+        rhythm: rhythm && { ...rhythm, corrections: sorted.map(({ correction }) => correction) },
+      };
       await request(path, { method: "PUT", headers: { "X-Song2Me-Request": "1", "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: sorted }) });
-      if (drafts.get(draftKey) === notes) drafts.delete(draftKey);
+        body: JSON.stringify(saved) });
+      if (drafts.get(draftKey) === draft) drafts.delete(draftKey);
       if (!active.current) return;
-      setNotes(sorted);
+      setDraft(saved);
       setMessage("Zapisano tabulaturę.");
     } catch (problem) {
       if (active.current) {
@@ -136,11 +154,13 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     <fieldset className="riff-editor" disabled={busy || loading || !rangeValid}>
       <button type="button" onClick={() => void analyze()}>Rozpoznaj nuty</button>
       <button type="button" disabled={notes.length >= 600} onClick={() => {
-        edit([...notes, { time: bounds.start, duration: Math.min(0.25, bounds.end - bounds.start),
-          pitch: instrument === "guitar" ? 64 : 43, string: 1, fret: 0 }]);
+        const note = { time: bounds.start, duration: Math.min(0.25, bounds.end - bounds.start),
+          pitch: instrument === "guitar" ? 64 : 43, string: 1, fret: 0 };
+        edit({ notes: [...notes, note], rhythm: rhythm && { ...rhythm, corrections: [...rhythm.corrections, null] } });
         setMessage("");
       }}>Dodaj nutę</button>
-      <button type="button" disabled={!path || !valid || overlap} onClick={() => void save()}>Zapisz tabulaturę</button>
+      <button type="button" disabled={!path || !valid || overlap || Boolean(rhythm && !gridFor(rhythm, bounds))}
+        onClick={() => void save()}>Zapisz tabulaturę</button>
       <button type="button" disabled={!notes.length || !valid || overlap}
         onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, "fragment.mid"))
           .catch(() => setError("Nie udało się zapisać pliku MIDI."))}>Pobierz MIDI</button>
@@ -181,14 +201,19 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
               <button type="button" aria-label={`Odsłuchaj nutę ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
                 onClick={() => listen(instrument, note)}>Odsłuchaj</button>
               <button type="button" aria-label={`Usuń nutę ${number}`}
-                onClick={() => { edit(notes.filter((_, i) => i !== index)); setMessage(""); }}>Usuń</button>
+                onClick={() => {
+                  edit({ notes: notes.filter((_, i) => i !== index),
+                    rhythm: rhythm && { ...rhythm, corrections: rhythm.corrections.filter((_, i) => i !== index) } });
+                  setMessage("");
+                }}>Usuń</button>
             </td>
           </tr>;
         })}</tbody>
       </table></div>}
     </fieldset>
     {rangeValid && <RiffRhythm notes={notes} bounds={bounds} instrument={instrument}
-      seek={seek} download={download} disabled={busy || loading} valid={valid} />}
+      seek={seek} download={download} disabled={busy || loading} valid={valid} rhythm={rhythm}
+      onChange={editRhythm} />}
     {!valid && <p>Popraw czasy nut i pozycje na gryfie przed zapisem.</p>}
     {overlap && <p>Nuty o tej samej wysokości nie mogą się nakładać. Popraw ich czas lub długość.</p>}
     {(busy || loading || message) && <p role="status">{busy ? "Przetwarzanie nut…" : loading ? "Wczytywanie tabulatury…" : message}</p>}

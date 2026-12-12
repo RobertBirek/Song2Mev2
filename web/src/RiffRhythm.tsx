@@ -1,11 +1,10 @@
 import { memo, useState } from "react";
 import { positions } from "./riffs";
-import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
+import type { Bounds, RiffInstrument, RiffNote, RiffRhythmSettings, RhythmCorrection } from "./riffs";
 import { riffMusicXml } from "./riffMusicXml";
 import type { ScoreNote } from "./riffMusicXml";
 
-type Settings = { bpm: number; beats: number; division: number; firstBar: number };
-type RhythmNote = { start: number; length: number };
+type Settings = Omit<RiffRhythmSettings, "corrections">;
 type Props = {
   notes: RiffNote[];
   bounds: Bounds;
@@ -14,9 +13,11 @@ type Props = {
   download: (blob: Blob, name: string) => void;
   disabled: boolean;
   valid: boolean;
+  rhythm?: RiffRhythmSettings;
+  onChange: (value: RiffRhythmSettings | undefined) => void;
 };
 
-function gridFor({ bpm, division, firstBar }: Settings, { start, end }: Bounds) {
+export function gridFor({ bpm, division, firstBar }: Settings, { start, end }: Bounds) {
   if (!(bpm >= 30 && bpm <= 300 && firstBar >= start && firstBar < end)) return null;
   const step = 60 / bpm / division;
   // Treat boundaries exactly on the grid as belonging to the fragment.
@@ -35,10 +36,9 @@ function positionLabel(position: number, { beats, division }: Settings) {
   return `${label} · ${beat}${subdivision ? ` + ${subdivision}/${division}` : ""}`;
 }
 
-export const RiffRhythm = memo(function RiffRhythm({ notes, bounds, instrument, seek, download, disabled, valid }: Props) {
-  const [settings, setSettings] = useState<Settings>({ bpm: 120, beats: 4, division: 2, firstBar: bounds.start });
+export const RiffRhythm = memo(function RiffRhythm({ notes, bounds, instrument, seek, download, disabled, valid, rhythm, onChange }: Props) {
+  const settings = rhythm ?? { bpm: 120, beats: 4, division: 2, firstBar: bounds.start };
   const [opened, setOpened] = useState(false);
-  const [adjustments, setAdjustments] = useState<ReadonlyMap<RiffNote, RhythmNote>>(new Map());
   const grid = gridFor(settings, bounds);
   const rows = opened && grid ? notes.flatMap((note, index) => {
     if (!Number.isFinite(note.time) || note.time < bounds.start || note.time >= bounds.end ||
@@ -46,32 +46,31 @@ export const RiffRhythm = memo(function RiffRhythm({ notes, bounds, instrument, 
     const toStep = (seconds: number) => Math.round((seconds - settings.firstBar) / grid.step);
     const start = Math.max(grid.first, Math.min(grid.last - 1, toStep(note.time)));
     const end = Math.min(grid.last, toStep(note.time + note.duration));
-    const rhythm = adjustments.get(note) ?? { start, length: Math.max(1, end - start) };
-    return [{ note, number: index + 1, rhythm }];
+    const timing = rhythm?.corrections[index] ?? { start, length: Math.max(1, end - start) };
+    return [{ note, number: index + 1, timing }];
   }) : [];
-  const score = rows.flatMap(({ note, rhythm }): ScoreNote[] => {
+  const score = rows.flatMap(({ note, timing }): ScoreNote[] => {
     const fingering = note.string !== null && note.fret !== null
       ? { string: note.string, fret: note.fret } : positions(instrument, note.pitch)[0];
-    return fingering ? [{ ...rhythm, pitch: note.pitch, ...fingering }] : [];
+    return fingering ? [{ ...timing, pitch: note.pitch, ...fingering }] : [];
   }).sort((a, b) => a.start - b.start);
   const missing = !valid || score.length !== notes.length;
   const overlap = score.some((note, index) => index > 0 && score[index - 1].start + score[index - 1].length > note.start);
 
   function change(key: keyof Settings, value: number) {
-    setSettings((current) => ({ ...current, [key]: value }));
-    setAdjustments(new Map());
+    onChange({ ...settings, [key]: value, corrections: notes.map(() => null) });
   }
 
-  function adjust(note: RiffNote, rhythm: RhythmNote) {
-    setAdjustments((current) => new Map(current).set(note, rhythm));
+  function adjust(index: number, timing: RhythmCorrection) {
+    onChange({ ...settings, corrections: notes.map((_, i) => i === index ? timing : rhythm?.corrections[i] ?? null) });
   }
 
   return <details onToggle={(event) => setOpened(event.currentTarget.open)}>
     <summary>Siatka rytmiczna</summary>
     {opened && <>
       <p>Ustaw tempo, metrum i początek pierwszego taktu na osi utworu. Podgląd zaokrągla wejścia i końce nut do siatki.
-        MusicXML korzysta z siatki; zapis tabulatury i eksport MIDI nadal używają czasów z edytora nut.
-        Zmiana ustawień przelicza podgląd od nowa.</p>
+        Przycisk „Zapisz tabulaturę” zachowuje siatkę i korekty razem z nutami. MusicXML używa poprawionej siatki,
+        a MIDI nadal korzysta z oryginalnych czasów. Zmiana ustawień siatki usuwa ręczne korekty rytmu z edytora.</p>
       <fieldset className="riff-editor" disabled={disabled}>
         <div className="practice-tempo">
           <label>BPM siatki <input aria-label="BPM siatki" type="number" min="30" max="300" step="any"
@@ -104,23 +103,23 @@ export const RiffRhythm = memo(function RiffRhythm({ notes, bounds, instrument, 
           <caption>Położenie w taktach · 1 krok to {settings.division === 2 ? "ósemka" : "szesnastka"}</caption>
           <thead><tr>{["Nuta / MIDI", "Oryginał (s)", "Na siatce", "Czas na siatce (s)", "Długość (kroki)", "Porównaj w nagraniu"]
             .map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-          <tbody>{rows.map(({ note, number, rhythm }) => {
-            const snapped = Math.max(bounds.start, settings.firstBar + rhythm.start * grid.step);
+          <tbody>{rows.map(({ note, number, timing }) => {
+            const snapped = Math.max(bounds.start, settings.firstBar + timing.start * grid.step);
             return <tr key={number}>
               <th scope="row">{number} / {Number.isFinite(note.pitch) ? note.pitch : "—"}</th>
               <td>{note.time.toFixed(3)}</td>
-              <td>{positionLabel(rhythm.start, settings)}{" "}
-                <button type="button" aria-label={`Przesuń nutę ${number} wcześniej`} disabled={rhythm.start <= grid.first}
-                  onClick={() => adjust(note, { ...rhythm, start: rhythm.start - 1 })}>←</button>{" "}
-                <button type="button" aria-label={`Przesuń nutę ${number} później`} disabled={rhythm.start + rhythm.length >= grid.last}
-                  onClick={() => adjust(note, { ...rhythm, start: rhythm.start + 1 })}>→</button>
+              <td>{positionLabel(timing.start, settings)}{" "}
+                <button type="button" aria-label={`Przesuń nutę ${number} wcześniej`} disabled={timing.start <= grid.first}
+                  onClick={() => adjust(number - 1, { ...timing, start: timing.start - 1 })}>←</button>{" "}
+                <button type="button" aria-label={`Przesuń nutę ${number} później`} disabled={timing.start + timing.length >= grid.last}
+                  onClick={() => adjust(number - 1, { ...timing, start: timing.start + 1 })}>→</button>
               </td>
               <td>{snapped.toFixed(3)}</td>
               <td><input aria-label={`Długość na siatce nuty ${number}`} type="number" step="1" min="1"
-                max={grid.last - rhythm.start} value={rhythm.length} onChange={(event) => {
+                max={grid.last - timing.start} value={timing.length} onChange={(event) => {
                   const length = event.target.valueAsNumber;
-                  if (Number.isInteger(length) && length >= 1 && rhythm.start + length <= grid.last) {
-                    adjust(note, { ...rhythm, length });
+                  if (Number.isInteger(length) && length >= 1 && timing.start + length <= grid.last) {
+                    adjust(number - 1, { ...timing, length });
                   }
                 }} /></td>
               <td>
@@ -130,7 +129,9 @@ export const RiffRhythm = memo(function RiffRhythm({ notes, bounds, instrument, 
             </tr>;
           })}</tbody>
         </table></div>}
-        {adjustments.size > 0 && <button type="button" onClick={() => setAdjustments(new Map())}>Skasuj korekty siatki</button>}
+        {rhythm?.corrections.some(Boolean) && <button type="button"
+          onClick={() => onChange({ ...rhythm, corrections: notes.map(() => null) })}>Skasuj korekty siatki</button>}
+        {rhythm && <button type="button" onClick={() => onChange(undefined)}>Przywróć domyślną siatkę</button>}
       </fieldset>
     </>}
   </details>;

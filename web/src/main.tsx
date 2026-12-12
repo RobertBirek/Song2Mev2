@@ -8,7 +8,7 @@ import { HarmonyPanel } from "./HarmonyPanel";
 import { PracticePanel } from "./PracticePanel";
 import { RiffPanel } from "./RiffPanel";
 import { riffDraftKey } from "./riffs";
-import type { RiffNote } from "./riffs";
+import type { RiffDraft } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
 import type { PracticeSettings } from "./practice";
 import type { LyricWord } from "./KaraokePanel";
@@ -118,7 +118,7 @@ function App() {
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
   const engine = useRef<Player | null>(null);
-  const riffDrafts = useRef(new Map<string, RiffNote[]>());
+  const riffDrafts = useRef(new Map<string, RiffDraft>());
   const pendingPractice = useRef<AbortController | null>(null);
   const context = useRef<AudioContext | null>(null);
   const audienceWindow = useRef<Window | null>(null);

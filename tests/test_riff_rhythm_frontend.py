@@ -36,7 +36,7 @@ class RiffRhythmTest(unittest.TestCase):
                     saves.append(route.request.post_data_json)
                     route.fulfill(status=204)
                 else:
-                    route.fulfill(json={"notes": notes})
+                    route.fulfill(json=saves[-1] if saves else {"notes": notes})
 
             page.route("**/api/projects/test/fragments/riff/riffs/bass", riffs)
             page.goto("http://127.0.0.1:5173/")
@@ -95,10 +95,35 @@ class RiffRhythmTest(unittest.TestCase):
                               for m in measures], [2, 12, 6])
             page.get_by_role("button", name="Zapisz tabulaturę", exact=True).click()
             expect(page.get_by_text("Zapisano tabulaturę.", exact=True)).to_be_visible()
-            self.assertEqual(saves, [{"notes": notes}])
+            self.assertEqual(saves[0]["notes"], notes)
+            self.assertEqual(saves[0].get("rhythm"), {
+                "bpm": 120, "beats": 3, "division": 4, "firstBar": 1.25,
+                "corrections": [{"start": -1, "length": 2}, {"start": 6, "length": 1},
+                                {"start": 7, "length": 6}, {"start": 13, "length": 2}],
+            })
+            page.reload()
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_role("button", name="Fragment próbny", exact=True).click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_text("Siatka rytmiczna", exact=True).click()
+            expect(length).to_have_value("1")
+            expect(page.get_by_label("Początek pierwszego taktu", exact=True)).to_have_value("1.25")
+            with page.expect_download() as reopened:
+                page.get_by_role("button", name="Pobierz MusicXML", exact=True).click()
+            self.assertEqual(downloaded.value.path().read_bytes(), reopened.value.path().read_bytes())
             page.get_by_label("Podział siatki", exact=True).select_option("2")
             page.get_by_label("Początek pierwszego taktu", exact=True).fill("1.5")
             expect(preview.locator("tbody tr").first).to_contain_text("Przedtakt · 3 + 1/2")
             page.set_viewport_size({"width": 390, "height": 844})
             self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+            analyze = page.get_by_role("button", name="Rozpoznaj nuty", exact=True)
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            analyze.click()
+            expect(page.get_by_label("Czas nuty 2", exact=True)).to_have_value("1.87")
+            page.once("dialog", lambda dialog: dialog.accept())
+            analyze.click()
+            expect(page.get_by_text("Nie wykryto nut.", exact=False)).to_be_visible(timeout=60000)
+            self.assertEqual(len(saves), 1)
+            self.assertEqual(saves[0]["rhythm"]["corrections"][1], {"start": 6, "length": 1})
             browser.close()

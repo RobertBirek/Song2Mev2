@@ -36,5 +36,14 @@ class RiffsApiTest(unittest.TestCase):
             overlap = [notes[0], {**notes[0], "time": 10.2}]
             self.assertEqual(client.put(guitar, json={"notes": overlap}, headers=headers).status_code, 422)
             self.assertEqual(client.get(guitar).json(), {"notes": notes})
+            rhythm = {"bpm": 120, "beats": 3, "division": 4, "firstBar": 10.25,
+                      "corrections": [{"start": -1, "length": 2}]}
+            result = {"notes": notes, "rhythm": rhythm}
+            self.assertEqual(client.put(guitar, json=result).status_code, 204)
+            self.assertEqual(TestClient(create_app(root, "secret"), headers=headers).get(guitar).json(), result)
+            for bad in ({"corrections": []}, {"firstBar": 11.99},
+                        {"corrections": [{"start": -4, "length": 1}]}):
+                self.assertEqual(client.put(guitar, json={**result, "rhythm": {**rhythm, **bad}}).status_code, 422)
+            self.assertEqual(client.get(guitar).json(), result)
             self.assertEqual(client.delete(f"{base}/{fragment['id']}", headers=headers).status_code, 204)
             self.assertEqual(client.get(guitar).status_code, 404)
