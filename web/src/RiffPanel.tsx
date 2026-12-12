@@ -14,6 +14,7 @@ type Props = {
   drafts: Map<string, RiffDraft>;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   seek: (time: number) => void;
+  readPlayhead: () => number;
   listen: (instrument: RiffInstrument, note: RiffNote) => void;
   download: (blob: Blob, name: string) => void;
 };
@@ -34,7 +35,7 @@ export function RiffPanel(props: Props) {
   </section>;
 }
 
-function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts, request, seek, listen, download }:
+function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts, request, seek, readPlayhead, listen, download }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
@@ -148,13 +149,19 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
 
   return <>
     <p>Zakres {bounds.start.toFixed(2)}–{bounds.end.toFixed(2)} s · strój standardowy. Struny i progi to propozycja zagrania.</p>
-    <p>Rozpoznawanie najlepiej działa na pojedynczej linii melodycznej, np. riffie, solówce lub partii basu.</p>
+    <p>Rozpoznawanie najlepiej działa na pojedynczej linii melodycznej, np. riffie, solówce lub partii basu.
+      Nowa nuta zaczyna się w miejscu odsłuchu, a poza fragmentem — w punkcie A.</p>
     {!rangeValid && <p>Zaznacz fragment A–B o długości do 30 sekund.</p>}
     {!fragmentId && <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w sekcji „Zapisane fragmenty”.</p>}
     <fieldset className="riff-editor" disabled={busy || loading || !rangeValid}>
       <button type="button" onClick={() => void analyze()}>Rozpoznaj nuty</button>
       <button type="button" disabled={notes.length >= 600} onClick={() => {
-        const note = { time: bounds.start, duration: Math.min(0.25, bounds.end - bounds.start),
+        const playhead = readPlayhead();
+        const rounded = Math.round(playhead * 1000) / 1000;
+        const time = playhead >= bounds.start && playhead < bounds.end
+          ? (rounded >= bounds.start && rounded < bounds.end ? rounded : playhead)
+          : bounds.start;
+        const note = { time, duration: Math.min(0.25, bounds.end - time),
           pitch: instrument === "guitar" ? 64 : 43, string: 1, fret: 0 };
         edit({ notes: [...notes, note], rhythm: rhythm && { ...rhythm, corrections: [...rhythm.corrections, null] } });
         setMessage("");
