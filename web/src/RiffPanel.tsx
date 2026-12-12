@@ -3,6 +3,7 @@ import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSampl
 import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
 import { riffBuffer } from "./audio";
 import type { Buffers } from "./audio";
+import { RiffRhythm } from "./RiffRhythm";
 
 type Props = {
   projectId: string;
@@ -186,6 +187,7 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
         })}</tbody>
       </table></div>}
     </fieldset>
+    {rangeValid && <RiffRhythm notes={notes} bounds={bounds} seek={seek} disabled={busy || loading} />}
     {!valid && <p>Popraw czasy nut i pozycje na gryfie przed zapisem.</p>}
     {overlap && <p>Nuty o tej samej wysokości nie mogą się nakładać. Popraw ich czas lub długość.</p>}
     {(busy || loading || message) && <p role="status">{busy ? "Przetwarzanie nut…" : loading ? "Wczytywanie tabulatury…" : message}</p>}

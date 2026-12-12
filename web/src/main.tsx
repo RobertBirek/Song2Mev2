@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { exportWav, Player } from "./audio";
 import type { Mix, Stem, Track, TrackId } from "./audio";
@@ -367,11 +367,11 @@ function App() {
     setTime(player.time);
   }
 
-  function seek(position: number) {
+  const seek = useCallback((position: number) => {
     if (!engine.current || !mix) return;
     engine.current.seek(position, mix, loop);
     setTime(engine.current.time);
-  }
+  }, [mix, loop]);
 
   async function startPractice(settings: PracticeSettings) {
     const player = engine.current;

@@ -1,0 +1,75 @@
+import io
+import unittest
+import wave
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class RiffRhythmTest(unittest.TestCase):
+    def test_previews_and_corrects_rhythm_without_changing_original_note_times(self):
+        source = io.BytesIO()
+        with wave.open(source, "wb") as audio:
+            audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            audio.writeframes(bytes(44100 * 2 * 4))
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/projects", lambda route: route.fulfill(json=[{
+                "id": "test", "name": "Synkopa.wav", "status": "ready", "stem_count": 4,
+                "mix": {"start": 1, "end": 3.5, "tracks": {}},
+            }]))
+            page.route("**/stems/*", lambda route: route.fulfill(body=source.getvalue(), content_type="audio/wav"))
+            page.route("**/api/projects/test/fragments", lambda route: route.fulfill(json=[
+                {"id": "riff", "name": "Fragment próbny", "start": 1, "end": 3.5},
+            ]))
+            notes = [
+                {"time": time, "duration": duration, "pitch": pitch, "string": None, "fret": None}
+                for time, duration, pitch in [(1.26, 0.21, 40), (1.87, 0.24, 43), (2.12, 0.20, 43), (2.78, 0.21, 45)]
+            ]
+            saves = []
+
+            def riffs(route):
+                if route.request.method == "PUT":
+                    saves.append(route.request.post_data_json)
+                    route.fulfill(status=204)
+                else:
+                    route.fulfill(json={"notes": notes})
+
+            page.route("**/api/projects/test/fragments/riff/riffs/bass", riffs)
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_role("button", name="Fragment próbny", exact=True).click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            expect(page.get_by_label("Czas nuty 2", exact=True)).to_have_value("1.87")
+            panel = page.get_by_text("Siatka rytmiczna", exact=True)
+            expect(panel).to_be_visible(timeout=2000)
+            panel.click()
+            page.get_by_label("BPM siatki", exact=True).fill("120")
+            page.get_by_label("Metrum siatki", exact=True).select_option("3")
+            page.get_by_label("Początek pierwszego taktu", exact=True).fill("1.25")
+            page.get_by_label("Podział siatki", exact=True).select_option("4")
+            preview = page.get_by_role("table", name="Podgląd rytmu")
+            expect(preview.locator("tbody tr").nth(1)).to_contain_text("Takt 1 · 2 + 1/4")
+            expect(preview.locator("tbody tr").nth(2)).to_contain_text("Takt 1 · 2 + 3/4")
+            expect(preview.locator("tbody tr").nth(3)).to_contain_text("Takt 2 · 1")
+            page.get_by_role("button", name="Przesuń nutę 2 później", exact=True).click()
+            expect(preview.locator("tbody tr").nth(1)).to_contain_text("Takt 1 · 2 + 2/4")
+            length = page.get_by_label("Długość na siatce nuty 2", exact=True)
+            expect(length).to_have_value("2")
+            length.fill("1")
+            expect(length).to_have_value("1")
+            page.get_by_role("button", name="Przejdź do nuty 2 na siatce", exact=True).click()
+            expect(page.get_by_label("Pozycja odtwarzania")).to_have_value("2")
+            page.get_by_role("button", name="Przejdź do oryginału nuty 2", exact=True).click()
+            expect(page.get_by_label("Pozycja odtwarzania")).to_have_value("1.87")
+            page.get_by_role("button", name="Zapisz tabulaturę", exact=True).click()
+            expect(page.get_by_text("Zapisano tabulaturę.", exact=True)).to_be_visible()
+            self.assertEqual(saves, [{"notes": notes}])
+            page.get_by_label("Podział siatki", exact=True).select_option("2")
+            page.get_by_label("Początek pierwszego taktu", exact=True).fill("1.5")
+            expect(preview.locator("tbody tr").first).to_contain_text("Przedtakt · 3 + 1/2")
+            page.set_viewport_size({"width": 390, "height": 844})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+            browser.close()
