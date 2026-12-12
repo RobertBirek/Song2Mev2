@@ -12,10 +12,10 @@ export function riffDraftKey(projectId: string, bounds: Bounds, instrument: Riff
   return JSON.stringify([projectId, bounds.start, bounds.end, instrument, fragmentId]);
 }
 
-const tunings = { guitar: [64, 59, 55, 50, 45, 40], bass: [43, 38, 33, 28] };
+export const riffTunings = { guitar: [64, 59, 55, 50, 45, 40], bass: [43, 38, 33, 28] };
 
 export function positions(instrument: RiffInstrument, pitch: number) {
-  return tunings[instrument].map((open, index) => ({ string: index + 1, fret: pitch - open }))
+  return riffTunings[instrument].map((open, index) => ({ string: index + 1, fret: pitch - open }))
     .filter(({ fret }) => Number.isInteger(fret) && fret >= 0 && fret <= 24);
 }
 

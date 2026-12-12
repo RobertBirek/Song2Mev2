@@ -1,6 +1,7 @@
 import io
 import unittest
 import wave
+from xml.etree import ElementTree
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -27,6 +28,7 @@ class RiffRhythmTest(unittest.TestCase):
                 {"time": time, "duration": duration, "pitch": pitch, "string": None, "fret": None}
                 for time, duration, pitch in [(1.26, 0.21, 40), (1.87, 0.24, 43), (2.12, 0.20, 43), (2.78, 0.21, 45)]
             ]
+            notes[0].update(string=3, fret=7)
             saves = []
 
             def riffs(route):
@@ -64,6 +66,33 @@ class RiffRhythmTest(unittest.TestCase):
             expect(page.get_by_label("Pozycja odtwarzania")).to_have_value("2")
             page.get_by_role("button", name="Przejdź do oryginału nuty 2", exact=True).click()
             expect(page.get_by_label("Pozycja odtwarzania")).to_have_value("1.87")
+            page.get_by_role("button", name="Przesuń nutę 1 wcześniej", exact=True).click()
+            page.get_by_label("Długość na siatce nuty 3", exact=True).fill("6")
+            export = page.get_by_role("button", name="Pobierz MusicXML", exact=True)
+            expect(export).to_be_disabled(timeout=2000)
+            page.get_by_role("button", name="Przesuń nutę 4 później", exact=True).click()
+            with page.expect_download() as downloaded:
+                export.click()
+            self.assertTrue(downloaded.value.suggested_filename.endswith(".musicxml"))
+            score = ElementTree.parse(downloaded.value.path()).getroot()
+            measures = score.findall("./part/measure")
+            pickup, first, second = measures
+            self.assertEqual(pickup.get("implicit"), "yes")
+            self.assertEqual(first.get("number"), "1")
+            self.assertEqual(second.get("number"), "2")
+            self.assertEqual(pickup.findtext("./attributes/staff-details/staff-lines"), "4")
+            self.assertEqual(pickup.findtext("./attributes/time/beats"), "3")
+            self.assertEqual(pickup.findtext("./direction/sound[@tempo='120']"), "")
+            opening_rest = pickup.find("./note[staff='1']")
+            self.assertIsNotNone(opening_rest.find("rest"))
+            self.assertEqual(opening_rest.findtext("duration"), "1")
+            self.assertEqual(pickup.findtext("./note[staff='2']/notations/technical/string"), "3")
+            self.assertEqual(pickup.findtext("./note[staff='2']/notations/technical/fret"), "7")
+            self.assertEqual(pickup.find("./note[staff='1']/tie").get("type"), "start")
+            self.assertEqual(first.find("./note[staff='1']/tie").get("type"), "stop")
+            self.assertEqual(second.find("./note[staff='1']/tie").get("type"), "stop")
+            self.assertEqual([sum(int(note.findtext("duration")) for note in m.findall("./note[staff='1']"))
+                              for m in measures], [2, 12, 6])
             page.get_by_role("button", name="Zapisz tabulaturę", exact=True).click()
             expect(page.get_by_text("Zapisano tabulaturę.", exact=True)).to_be_visible()
             self.assertEqual(saves, [{"notes": notes}])

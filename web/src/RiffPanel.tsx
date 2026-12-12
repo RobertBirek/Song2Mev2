@@ -187,7 +187,8 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
         })}</tbody>
       </table></div>}
     </fieldset>
-    {rangeValid && <RiffRhythm notes={notes} bounds={bounds} seek={seek} disabled={busy || loading} />}
+    {rangeValid && <RiffRhythm notes={notes} bounds={bounds} instrument={instrument}
+      seek={seek} download={download} disabled={busy || loading} valid={valid} />}
     {!valid && <p>Popraw czasy nut i pozycje na gryfie przed zapisem.</p>}
     {overlap && <p>Nuty o tej samej wysokości nie mogą się nakładać. Popraw ich czas lub długość.</p>}
     {(busy || loading || message) && <p role="status">{busy ? "Przetwarzanie nut…" : loading ? "Wczytywanie tabulatury…" : message}</p>}
