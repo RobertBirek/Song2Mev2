@@ -12,15 +12,40 @@ class RiffRhythmTest(unittest.TestCase):
         with wave.open(source, "wb") as audio:
             audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
             audio.writeframes(bytes(44100 * 2 * 4))
+        bass = io.BytesIO()
+        with wave.open(bass, "wb") as audio:
+            audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            audio.writeframes(b"\0\x40" + bytes(44100 * 2 * 4 - 2))
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page()
+            page.add_init_script("""(() => {
+                window.previews = [];
+                const start = AudioBufferSourceNode.prototype.start;
+                AudioBufferSourceNode.prototype.start = function (...args) {
+                    if (args.length === 3 && this.buffer) {
+                        const { sampleRate } = this.buffer;
+                        const samples = this.buffer.getChannelData(0);
+                        const crossings = [];
+                        if (args[1] === 0) {
+                            for (let i = Math.floor(sampleRate * 0.05); i < sampleRate * 0.35; i++) {
+                                if (samples[i - 1] < 0 && samples[i] >= 0) crossings.push(i);
+                            }
+                        }
+                        const hz = crossings.length > 1
+                            ? sampleRate * (crossings.length - 1) / (crossings.at(-1) - crossings[0]) : 0;
+                        window.previews.push({ offset: args[1], duration: args[2], firstSample: samples[0], hz });
+                    }
+                    return start.apply(this, args);
+                };
+            })();""")
             page.route("**/api/projects", lambda route: route.fulfill(json=[{
                 "id": "test", "name": "Synkopa.wav", "status": "ready", "stem_count": 4,
                 "mix": {"start": 1, "end": 3.5, "tracks": {}},
             }]))
-            page.route("**/stems/*", lambda route: route.fulfill(body=source.getvalue(), content_type="audio/wav"))
+            page.route("**/stems/*", lambda route: route.fulfill(
+                body=(bass if route.request.url.endswith("/bass") else source).getvalue(), content_type="audio/wav"))
             page.route("**/api/projects/test/fragments", lambda route: route.fulfill(json=[
                 {"id": "riff", "name": "Fragment próbny", "start": 1, "end": 3.5},
             ]))
@@ -62,6 +87,24 @@ class RiffRhythmTest(unittest.TestCase):
             expect(length).to_have_value("2")
             length.fill("1")
             expect(length).to_have_value("1")
+            page.get_by_role("button", name="Porównaj wysokość nuty 2", exact=True).click(timeout=3000)
+            compare = page.get_by_role("group", name="Porównanie nuty 2", exact=True)
+            compare.get_by_role("button", name="Odsłuchaj nagranie", exact=True).click()
+            compare.get_by_role("button", name="Odsłuchaj wysokość", exact=True).click()
+            compare.get_by_role("button", name="− półton", exact=True).click()
+            previews = page.evaluate("window.previews")
+            self.assertEqual(previews[0]["offset"], 1.87)
+            self.assertAlmostEqual(previews[0]["duration"], 0.24)
+            self.assertAlmostEqual(previews[0]["firstSample"], 0.5, delta=0.001)
+            self.assertAlmostEqual(previews[1]["hz"], 98.0, delta=0.1)
+            self.assertAlmostEqual(previews[2]["hz"], 92.5, delta=0.1)
+            expect(page.get_by_label("MIDI nuty 2", exact=True)).to_have_value("43")
+            self.assertEqual(len(saves), 0)
+            compare.get_by_role("button", name="Zastosuj wysokość", exact=True).click()
+            expect(page.get_by_label("MIDI nuty 2", exact=True)).to_have_value("42")
+            expect(page.get_by_label("Struna nuty 2", exact=True)).to_have_value("2")
+            expect(page.get_by_label("Próg nuty 2", exact=True)).to_have_value("4")
+            expect(length).to_have_value("1")
             page.get_by_role("button", name="Przejdź do nuty 2 na siatce", exact=True).click()
             expect(page.get_by_label("Pozycja odtwarzania")).to_have_value("2")
             page.get_by_role("button", name="Przejdź do oryginału nuty 2", exact=True).click()
@@ -95,7 +138,9 @@ class RiffRhythmTest(unittest.TestCase):
                               for m in measures], [2, 12, 6])
             page.get_by_role("button", name="Zapisz tabulaturę", exact=True).click()
             expect(page.get_by_text("Zapisano tabulaturę.", exact=True)).to_be_visible()
-            self.assertEqual(saves[0]["notes"], notes)
+            expected_notes = [note.copy() for note in notes]
+            expected_notes[1].update(pitch=42, string=2, fret=4)
+            self.assertEqual(saves[0]["notes"], expected_notes)
             self.assertEqual(saves[0].get("rhythm"), {
                 "bpm": 120, "beats": 3, "division": 4, "firstBar": 1.25,
                 "corrections": [{"start": -1, "length": 2}, {"start": 6, "length": 1},

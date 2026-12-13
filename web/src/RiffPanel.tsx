@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, validRiffNote } from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
@@ -16,6 +16,7 @@ type Props = {
   seek: (time: number) => void;
   readPlayhead: () => number;
   listen: (instrument: RiffInstrument, note: RiffNote) => void;
+  listenPitch: (pitch: number) => void;
   download: (blob: Blob, name: string) => void;
 };
 
@@ -35,11 +36,12 @@ export function RiffPanel(props: Props) {
   </section>;
 }
 
-function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts, request, seek, readPlayhead, listen, download }:
+function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts, request, seek, readPlayhead, listen, listenPitch, download }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
   const { notes, rhythm } = draft;
+  const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(fragmentId));
   const [error, setError] = useState("");
@@ -113,14 +115,16 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
 
   function update(index: number, patch: Partial<RiffNote>) {
     setMessage("");
+    const updated = { ...notes[index], ...patch };
     const resetCorrection = ("time" in patch && patch.time !== notes[index].time) ||
       ("duration" in patch && patch.duration !== notes[index].duration);
     edit({
-      notes: notes.map((note, i) => i === index ? { ...note, ...patch } : note),
+      notes: notes.map((note, i) => i === index ? updated : note),
       rhythm: rhythm && resetCorrection ? {
         ...rhythm, corrections: rhythm.corrections.map((item, i) => i === index ? null : item),
       } : rhythm,
     });
+    return updated;
   }
 
   async function save() {
@@ -182,7 +186,7 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
             { label: "Długość", key: "duration", min: 0.001, max: 30, step: 0.001 },
             { label: "MIDI", key: "pitch", min: 0, max: 127, step: 1 },
           ] as const;
-          return <tr key={index}>
+          return <Fragment key={index}><tr>
             {editable.map(({ label, key, min, max, step }) => <td key={key}>
               <input aria-label={`${label} nuty ${number}`} type="number" min={min} max={max} step={step}
                 value={Number.isFinite(note[key]) ? note[key] : ""} onChange={(event) => {
@@ -207,6 +211,9 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
                 onClick={() => seek(note.time)}>Przejdź</button>
               <button type="button" aria-label={`Odsłuchaj nutę ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
                 onClick={() => listen(instrument, note)}>Odsłuchaj</button>
+              <button type="button" aria-label={`Porównaj wysokość nuty ${number}`} aria-expanded={comparedNote === note}
+                disabled={!validRiffNote(note, bounds, instrument)}
+                onClick={() => setComparedNote(comparedNote === note ? null : note)}>Porównaj</button>
               <button type="button" aria-label={`Usuń nutę ${number}`}
                 onClick={() => {
                   edit({ notes: notes.filter((_, i) => i !== index),
@@ -214,7 +221,11 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
                   setMessage("");
                 }}>Usuń</button>
             </td>
-          </tr>;
+          </tr>
+            {comparedNote === note && <PitchComparison note={note} number={number} instrument={instrument}
+              listen={() => listen(instrument, note)} listenPitch={listenPitch}
+              apply={(patch) => setComparedNote(update(index, patch))} />}
+          </Fragment>;
         })}</tbody>
       </table></div>}
     </fieldset>
@@ -226,4 +237,29 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     {(busy || loading || message) && <p role="status">{busy ? "Przetwarzanie nut…" : loading ? "Wczytywanie tabulatury…" : message}</p>}
     {error && <p role="alert">{error}</p>}
   </>;
+}
+
+function PitchComparison({ note, number, instrument, listen, listenPitch, apply }: {
+  note: RiffNote;
+  number: number;
+  instrument: RiffInstrument;
+  listen: () => void;
+  listenPitch: (pitch: number) => void;
+  apply: (patch: Pick<RiffNote, "pitch" | "string" | "fret">) => void;
+}) {
+  const [pitch, setPitch] = useState(note.pitch);
+  const choices = positions(instrument, pitch);
+  const position = choices.find(({ string }) => string === note.string) ?? choices[0];
+  return <tr><td colSpan={6}>
+    <div className="pitch-comparison" role="group" aria-label={`Porównanie nuty ${number}`}>
+      <button type="button" onClick={listen}>Odsłuchaj nagranie</button>
+      <button type="button" onClick={() => listenPitch(pitch)}>Odsłuchaj wysokość</button>
+      {[-1, 1].map((step) => <button key={step} type="button" disabled={pitch + step < 0 || pitch + step > 127}
+        onClick={() => { setPitch(pitch + step); listenPitch(pitch + step); }}>{step < 0 ? "−" : "+"} półton</button>)}
+      <span aria-live="polite">MIDI: {note.pitch === pitch ? pitch : `${note.pitch} → ${pitch}`}
+        {!position && " · poza zakresem gryfu"}</span>
+      <button type="button" disabled={!position || pitch === note.pitch}
+        onClick={() => apply({ pitch, ...position! })}>Zastosuj wysokość</button>
+    </div>
+  </td></tr>;
 }

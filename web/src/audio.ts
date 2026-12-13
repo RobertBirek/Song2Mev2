@@ -269,6 +269,22 @@ export class Player {
     this.playPreview(buffer, start, Math.min(end, buffer.duration));
   }
 
+  previewRiffPitch(pitch: number) {
+    const duration = 0.45;
+    const rate = this.context.sampleRate;
+    const buffer = this.context.createBuffer(1, Math.round(duration * rate), rate);
+    const samples = buffer.getChannelData(0);
+    const frequency = 440 * 2 ** ((pitch - 69) / 12);
+    const harmonic = 2 * frequency < rate / 2 ? 0.22 : 0;
+    for (let i = 0; i < samples.length; i++) {
+      const time = i / rate;
+      const phase = 2 * Math.PI * frequency * time;
+      const envelope = Math.min(1, time / 0.015, (duration - time) / 0.08);
+      samples[i] = 0.22 * envelope * (Math.sin(phase) + harmonic * Math.sin(2 * phase));
+    }
+    this.playPreview(buffer, 0, buffer.duration);
+  }
+
   startVocalTiming(): VocalTiming {
     const buffer = this.buffers.vocals ?? this.buffers.a_vocals;
     if (!buffer) throw new Error("Brak ścieżki wokalu.");

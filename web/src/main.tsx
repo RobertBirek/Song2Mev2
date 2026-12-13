@@ -734,6 +734,12 @@ function App() {
                    player.previewRiff(instrument, note.time, note.time + note.duration);
                    setPlaying(false);
                    setTime(player.time);
+                 }} listenPitch={(pitch) => {
+                   const player = engine.current;
+                   if (!player) return;
+                   player.previewRiffPitch(pitch);
+                   setPlaying(false);
+                   setTime(player.time);
                  }} />;
              })()}
         </>}

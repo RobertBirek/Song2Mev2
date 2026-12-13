@@ -64,6 +64,16 @@
 .riff-table caption { text-align: left; color: var(--muted); padding-bottom: 6px; }
 .riff-table th, .riff-table td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; }
 .riff-table td:last-child { white-space: nowrap; }
+.pitch-comparison {
+  position: sticky;
+  inset-inline-start: 8px;
+  width: min(100%, 38rem, calc(100vw - 5rem));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+}
 .setlist-checks {
   display: flex;
   flex-wrap: wrap;
