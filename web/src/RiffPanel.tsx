@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, validRiffNote } from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
@@ -10,6 +10,8 @@ type Props = {
   fragmentId: string | null;
   canRefine: boolean;
   bounds: Bounds;
+  position: number;
+  looping: boolean;
   buffers: Buffers;
   drafts: Map<string, RiffDraft>;
   request: (path: string, init?: RequestInit) => Promise<Response>;
@@ -36,7 +38,8 @@ export function RiffPanel(props: Props) {
   </section>;
 }
 
-function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts, request, seek, readPlayhead, listen, listenPitch, download }:
+function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
+  readPlayhead, listen, listenPitch, download }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
@@ -52,6 +55,23 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
   const rangeValid = bounds.end - bounds.start >= 0.05 && bounds.end - bounds.start <= 30.000001;
   const valid = notes.every((note) => validRiffNote(note, bounds, instrument));
   const overlap = valid && hasOverlappingPitch(notes);
+  const { start, end } = bounds;
+  const timeline = useMemo(() => notes
+    .filter((note) => validRiffNote(note, { start, end }, instrument))
+    .sort((a, b) => a.time - b.time), [notes, start, end, instrument]);
+  let current: RiffNote | undefined;
+  let next: RiffNote | undefined;
+  for (const note of timeline) {
+    if (note.time > position) {
+      next = note;
+      break;
+    }
+    if (position < end && position < note.time + note.duration && (!current || current.time < note.time)) {
+      current = note;
+    }
+  }
+  const wraps = !next && looping && position >= start;
+  if (wraps) next = timeline[0];
 
   useEffect(() => {
     active.current = true;
@@ -175,6 +195,10 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
       <button type="button" disabled={!notes.length || !valid || overlap}
         onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, "fragment.mid"))
           .catch(() => setError("Nie udało się zapisać pliku MIDI."))}>Pobierz MIDI</button>
+      {timeline.length > 0 && <div className="riff-follow" role="group" aria-label="Nuty podczas odtwarzania">
+        <strong>Teraz: {current ? fingeringLabel(current) : "pauza"}</strong>
+        <span>{wraps ? "Po powrocie do A" : "Następna"}: {next ? fingeringLabel(next) : "—"}</span>
+      </div>}
       {notes.length > 0 && <div className="riff-table"><table>
         <caption>Tabulatura · struna 1 jest najwyższa</caption>
         <thead><tr>{["Czas (s)", "Długość (s)", "Nuta MIDI", "Struna", "Próg", "Odsłuch i edycja"]
@@ -186,7 +210,8 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
             { label: "Długość", key: "duration", min: 0.001, max: 30, step: 0.001 },
             { label: "MIDI", key: "pitch", min: 0, max: 127, step: 1 },
           ] as const;
-          return <Fragment key={index}><tr>
+          return <Fragment key={index}><tr aria-current={note === current ? true : undefined}
+            className={note === next && note !== current ? "riff-next" : undefined}>
             {editable.map(({ label, key, min, max, step }) => <td key={key}>
               <input aria-label={`${label} nuty ${number}`} type="number" min={min} max={max} step={step}
                 value={Number.isFinite(note[key]) ? note[key] : ""} onChange={(event) => {
@@ -237,6 +262,12 @@ function RiffEditor({ projectId, fragmentId, bounds, instrument, buffer, drafts,
     {(busy || loading || message) && <p role="status">{busy ? "Przetwarzanie nut…" : loading ? "Wczytywanie tabulatury…" : message}</p>}
     {error && <p role="alert">{error}</p>}
   </>;
+}
+
+function fingeringLabel(note: RiffNote) {
+  return note.string === null || note.fret === null
+    ? `MIDI ${note.pitch} · bez palcowania`
+    : `struna ${note.string} · próg ${note.fret}`;
 }
 
 function PitchComparison({ note, number, instrument, listen, listenPitch, apply }: {

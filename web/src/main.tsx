@@ -726,7 +726,7 @@ function App() {
                  ? selectedFragment.id : null;
                return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}`}
                  projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
-                 bounds={mix} buffers={engine.current!.buffers} drafts={riffDrafts.current}
+                 bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
                   request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                   download={downloadBlob} listen={(instrument, note) => {
                    const player = engine.current;
