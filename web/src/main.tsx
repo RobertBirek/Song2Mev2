@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { exportWav, Player } from "./audio";
-import type { Mix, Stem, Track, TrackId } from "./audio";
+import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
@@ -373,6 +373,8 @@ function App() {
     setTime(engine.current.time);
   }, [mix, loop]);
 
+  const setRiffGuide = useCallback((guide: RiffGuide | null) => engine.current?.setRiffGuide(guide), []);
+
   async function startPractice(settings: PracticeSettings) {
     const player = engine.current;
     if (!player || !mix || mix.end - mix.start < 0.05) return;
@@ -727,7 +729,8 @@ function App() {
                return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}`}
                  projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
                  bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
-                  request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
+                   request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
+                   setGuide={setRiffGuide}
                   download={downloadBlob} listen={(instrument, note) => {
                    const player = engine.current;
                    if (!player) return;

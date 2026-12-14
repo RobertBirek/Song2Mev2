@@ -90,7 +90,9 @@ class RiffRhythmTest(unittest.TestCase):
             page.wait_for_function(
                 """() => Number(document.querySelector('[aria-label="Pozycja odtwarzania"]').value) < 1.2"""
             )
-            expect(table.locator("tbody tr").nth(0)).to_have_attribute("aria-current", "true")
+            page.wait_for_function(
+                """() => document.querySelector('.riff-table tbody tr')?.getAttribute('aria-current') === 'true'"""
+            )
             page.get_by_role("button", name="Pauza", exact=True).click()
             seek.press("End")
             seek.press("PageDown")

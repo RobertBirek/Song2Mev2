@@ -1,6 +1,6 @@
 import { PracticeTimeline } from "./practice";
 import type { PracticePlayback, PracticeSettings } from "./practice";
-import type { RiffInstrument } from "./riffs";
+import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
 import type { StretchNode } from "signalsmith-stretch";
 
 export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "piano", "other"] as const;
@@ -11,6 +11,18 @@ export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end:
 export type Buffers = Partial<Record<TrackId, AudioBuffer>>;
 type PitchCorrection = { node: StretchNode; latency: number };
 export type VocalTiming = { position: (eventTime: number) => number | null; stop: () => void };
+export type RiffGuide = Bounds & { notes: readonly RiffNote[] };
+
+function addRiffTone(samples: Float32Array, from: number, to: number, rate: number, pitch: number) {
+  const frequency = 440 * 2 ** ((pitch - 69) / 12);
+  const harmonic = 2 * frequency < rate / 2 ? 0.22 : 0;
+  for (let i = from; i < to; i++) {
+    const time = (i - from) / rate;
+    const phase = 2 * Math.PI * frequency * time;
+    const envelope = Math.min(1, time / 0.015, (to - i) / rate / 0.08);
+    samples[i] += 0.22 * envelope * (Math.sin(phase) + harmonic * Math.sin(2 * phase));
+  }
+}
 
 export function volume(mix: Mix, stem: TrackId) {
   const track = mix.tracks[stem]!;
@@ -21,6 +33,8 @@ export function volume(mix: Mix, stem: TrackId) {
 export class Player {
   private nodes: { source: AudioBufferSourceNode; gain: GainNode; stem: TrackId }[] = [];
   private previewSource: AudioBufferSourceNode | null = null;
+  private riffGuide: (Bounds & { buffer: AudioBuffer }) | null = null;
+  private riffVoice: AudioBufferSourceNode | null = null;
   private origin = 0;
   private offset = 0;
   private loop: [number, number] | null = null;
@@ -43,9 +57,12 @@ export class Player {
   get duration() { return Object.values(this.buffers)[0]!.duration; }
 
   get time() {
-    if (!this.playing) return this.offset;
-    if (this.practice?.timeline) return this.practice.timeline.progress(this.context.currentTime).position;
-    const time = this.offset + Math.max(0, this.context.currentTime - this.origin) * this.tempo;
+    return this.playing ? this.positionAt(this.context.currentTime) : this.offset;
+  }
+
+  private positionAt(at: number) {
+    if (this.practice?.timeline) return this.practice.timeline.progress(at).position;
+    const time = this.offset + Math.max(0, at - this.origin) * this.tempo;
     if (this.loop && time >= this.loop[1]) {
       const [start, end] = this.loop;
       return start + (time - start) % (end - start);
@@ -202,6 +219,7 @@ export class Player {
       return { source, gain, stem };
     });
     this.playing = true;
+    if (this.riffGuide?.start === mix.start && this.riffGuide.end === mix.end) this.startRiffVoice();
   }
 
   pause(position = this.time) {
@@ -215,6 +233,7 @@ export class Player {
     }
     this.countIn = [];
     this.stopPreview();
+    this.stopRiffVoice();
     this.nodes.forEach(({ source, gain }) => {
       source.stop();
       source.disconnect();
@@ -273,16 +292,70 @@ export class Player {
     const duration = 0.45;
     const rate = this.context.sampleRate;
     const buffer = this.context.createBuffer(1, Math.round(duration * rate), rate);
-    const samples = buffer.getChannelData(0);
-    const frequency = 440 * 2 ** ((pitch - 69) / 12);
-    const harmonic = 2 * frequency < rate / 2 ? 0.22 : 0;
-    for (let i = 0; i < samples.length; i++) {
-      const time = i / rate;
-      const phase = 2 * Math.PI * frequency * time;
-      const envelope = Math.min(1, time / 0.015, (duration - time) / 0.08);
-      samples[i] = 0.22 * envelope * (Math.sin(phase) + harmonic * Math.sin(2 * phase));
-    }
+    addRiffTone(buffer.getChannelData(0), 0, buffer.length, rate, pitch);
     this.playPreview(buffer, 0, buffer.duration);
+  }
+
+  setRiffGuide(guide: RiffGuide | null) {
+    this.stopRiffVoice();
+    this.riffGuide = null;
+    if (!guide) return;
+    const { start, end, notes } = guide;
+    const rate = this.context.sampleRate;
+    const buffer = this.context.createBuffer(1, Math.ceil((end - start) * rate), rate);
+    const samples = buffer.getChannelData(0);
+    for (const note of notes) {
+      const from = Math.round((note.time - start) * rate);
+      const to = Math.min(buffer.length, Math.round((note.time + note.duration - start) * rate));
+      addRiffTone(samples, from, to, rate, note.pitch);
+    }
+    let peak = 0.35;
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+    if (peak > 0.35) {
+      for (let i = 0; i < samples.length; i++) samples[i] *= 0.35 / peak;
+    }
+    this.riffGuide = { start, end, buffer };
+    if (this.playing) this.startRiffVoice();
+  }
+
+  private startRiffVoice() {
+    const guide = this.riffGuide;
+    if (!guide || (this.loop && (this.loop[0] !== guide.start || this.loop[1] !== guide.end))) return;
+    const correction = this.practice?.correction ?? this.pitchCorrection;
+    const latency = correction?.latency ?? 0;
+    // All sources feed the stretch processor on its input clock, including a guide enabled mid-play.
+    const at = Math.max(this.context.currentTime, this.origin - latency);
+    const heardAt = at + latency;
+    const position = this.positionAt(heardAt);
+    if (position >= guide.end) return;
+    const timeline = this.practice?.timeline;
+    const tempo = timeline?.progress(heardAt).tempo ?? this.tempo;
+    const source = this.context.createBufferSource();
+    source.buffer = guide.buffer;
+    source.playbackRate.value = tempo;
+    for (const leg of timeline?.legs ?? []) {
+      if (leg.at > heardAt) source.playbackRate.setValueAtTime(leg.tempo, leg.at - latency);
+    }
+    if (this.loop) {
+      source.loop = true;
+      source.loopEnd = guide.end - guide.start;
+    }
+    source.connect(correction?.node ?? this.context.destination);
+    source.onended = () => {
+      source.disconnect();
+      if (this.riffVoice === source) this.riffVoice = null;
+    };
+    this.riffVoice = source;
+    source.start(at + Math.max(0, guide.start - position) / tempo, Math.max(0, position - guide.start));
+  }
+
+  private stopRiffVoice() {
+    const source = this.riffVoice;
+    if (!source) return;
+    this.riffVoice = null;
+    source.onended = null;
+    source.stop();
+    source.disconnect();
   }
 
   startVocalTiming(): VocalTiming {

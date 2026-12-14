@@ -1,0 +1,111 @@
+import io
+import unittest
+import wave
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class RiffGuideTest(unittest.TestCase):
+    def test_tab_guide_shares_backing_clock_and_can_be_switched_during_playback(self):
+        source = io.BytesIO()
+        with wave.open(source, "wb") as audio:
+            audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            audio.writeframes(bytes(44100 * 2 * 4))
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.add_init_script("""(() => {
+                window.sources = [];
+                const start = AudioBufferSourceNode.prototype.start;
+                const stop = AudioBufferSourceNode.prototype.stop;
+                const instances = new WeakMap();
+                AudioBufferSourceNode.prototype.start = function (when, offset, ...args) {
+                    if (this.context instanceof AudioContext && this.loop) {
+                        const { sampleRate, duration } = this.buffer;
+                        const samples = this.buffer.getChannelData(0);
+                        const audible = (seconds) => {
+                            const i = Math.round(seconds * sampleRate);
+                            return samples.slice(i, i + 32).some(s => Math.abs(s) > 0.005);
+                        };
+                        const entry = {
+                            when, offset, duration, rate: this.playbackRate.value,
+                            a: this.loopStart, b: this.loopEnd, stopped: false,
+                            signal: [0.1, 0.3, 0.5, 0.95, 1.2].map(audible),
+                        };
+                        window.sources.push(entry);
+                        instances.set(this, entry);
+                    }
+                    return start.call(this, when, offset, ...args);
+                };
+                AudioBufferSourceNode.prototype.stop = function (...args) {
+                    const entry = instances.get(this);
+                    if (entry) entry.stopped = true;
+                    return stop.apply(this, args);
+                };
+            })();""")
+            page.route("**/api/projects", lambda route: route.fulfill(json=[{
+                "id": "test", "name": "Bas.wav", "status": "ready", "stem_count": 4,
+            }]))
+            page.route("**/stems/*", lambda route: route.fulfill(body=source.getvalue(), content_type="audio/wav"))
+            page.route("**/api/projects/test/fragments", lambda route: route.fulfill(json=[
+                {"id": "part", "name": "Ćwiczenie", "start": 1, "end": 2.4},
+            ]))
+            page.route("**/api/projects/test/fragments/part/riffs/bass", lambda route: route.fulfill(json={"notes": [
+                {"time": 1.25, "duration": 0.14, "pitch": 33, "string": 3, "fret": 0},
+                {"time": 1.85, "duration": 0.20, "pitch": 36, "string": 3, "fret": 3},
+            ]}))
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_role("button", name="Ćwiczenie", exact=True).click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            guide = page.get_by_role("checkbox", name="Odtwarzaj nuty z tabulatury", exact=True)
+            expect(guide).to_be_enabled(timeout=2500)
+            page.get_by_role("button", name="Wycisz: Bas", exact=True).click()
+            page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
+            guide.check()
+            page.get_by_role("button", name="Odtwórz", exact=True).click()
+
+            def running():
+                return page.evaluate("window.sources.filter(note => !note.stopped)")
+
+            def assert_synchronized(project_position):
+                active = running()
+                self.assertEqual(len(active), 5, active)
+                synthetic = next(entry for entry in active if entry["duration"] < 2)
+                backing = [entry for entry in active if entry["duration"] == 4]
+                self.assertAlmostEqual(synthetic["duration"], 1.4)
+                self.assertEqual(synthetic["signal"], [False, True, False, True, False])
+                self.assertEqual(synthetic["rate"], 0.75)
+                self.assertAlmostEqual(synthetic["a"], 0)
+                self.assertAlmostEqual(synthetic["b"], 1.4)
+                for track in backing:
+                    self.assertAlmostEqual(track["offset"], project_position, delta=0.005)
+                    phase = (track["offset"] - 1 + (synthetic["when"] - track["when"]) * 0.75) % 1.4
+                    self.assertAlmostEqual(synthetic["offset"], phase, delta=0.005)
+                    self.assertAlmostEqual(track["b"] - track["a"], synthetic["b"] - synthetic["a"])
+
+            assert_synchronized(1)
+            page.get_by_role("button", name="Przejdź do nuty 2", exact=True).click()
+            assert_synchronized(1.85)
+            page.wait_for_function(
+                """() => Number(document.querySelector('[aria-label="Pozycja odtwarzania"]').value) < 1.2"""
+            )
+            page.wait_for_function(
+                """() => document.querySelector('.riff-table tbody tr')?.getAttribute('aria-current') === 'true'"""
+            )
+            assert_synchronized(1.85)
+            guide.uncheck()
+            expect(page.get_by_role("button", name="Pauza", exact=True)).to_be_visible()
+            sources = running()
+            self.assertEqual(len(sources), 4)
+            self.assertTrue(all(entry["duration"] == 4 for entry in sources))
+            guide.check()
+            self.assertEqual([entry for entry in running() if entry["duration"] == 4], sources)
+            self.assertEqual(len(running()), 5)
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            self.assertEqual(running(), sources)
+            page.get_by_role("button", name="Pauza", exact=True).click()
+            self.assertEqual(running(), [])
+            browser.close()

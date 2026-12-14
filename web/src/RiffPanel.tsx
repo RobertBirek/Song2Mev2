@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, validRiffNote } from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
-import type { Buffers } from "./audio";
+import type { Buffers, RiffGuide } from "./audio";
 import { gridFor, RiffRhythm } from "./RiffRhythm";
 
 type Props = {
@@ -17,6 +17,7 @@ type Props = {
   request: (path: string, init?: RequestInit) => Promise<Response>;
   seek: (time: number) => void;
   readPlayhead: () => number;
+  setGuide: (guide: RiffGuide | null) => void;
   listen: (instrument: RiffInstrument, note: RiffNote) => void;
   listenPitch: (pitch: number) => void;
   download: (blob: Blob, name: string) => void;
@@ -39,12 +40,13 @@ export function RiffPanel(props: Props) {
 }
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
-  readPlayhead, listen, listenPitch, download }:
+  readPlayhead, setGuide, listen, listenPitch, download }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
   const { notes, rhythm } = draft;
   const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
+  const [guideEnabled, setGuideEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(fragmentId));
   const [error, setError] = useState("");
@@ -72,6 +74,13 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   }
   const wraps = !next && looping && position >= start;
   if (wraps) next = timeline[0];
+
+  const hasGuide = rangeValid && timeline.length > 0;
+  useEffect(() => {
+    if (!guideEnabled || !hasGuide) return;
+    setGuide({ start, end, notes: timeline });
+    return () => setGuide(null);
+  }, [guideEnabled, hasGuide, setGuide, start, end, timeline]);
 
   useEffect(() => {
     active.current = true;
@@ -198,6 +207,9 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       {timeline.length > 0 && <div className="riff-follow" role="group" aria-label="Nuty podczas odtwarzania">
         <strong>Teraz: {current ? fingeringLabel(current) : "pauza"}</strong>
         <span>{wraps ? "Po powrocie do A" : "Następna"}: {next ? fingeringLabel(next) : "—"}</span>
+        <label><input type="checkbox" checked={guideEnabled} onChange={(event) => setGuideEnabled(event.target.checked)} />
+          Odtwarzaj nuty z tabulatury</label>
+        {guideEnabled && <small>Aby ćwiczyć z samą tabulaturą i podkładem, wycisz oryginalną partię przyciskiem M.</small>}
       </div>}
       {notes.length > 0 && <div className="riff-table"><table>
         <caption>Tabulatura · struna 1 jest najwyższa</caption>
