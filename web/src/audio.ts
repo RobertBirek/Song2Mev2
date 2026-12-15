@@ -116,6 +116,10 @@ export class Player {
     return this.playing ? Math.max(0, this.origin - this.context.currentTime) : 0;
   }
 
+  get processingLatency() {
+    return (this.practice?.correction ?? this.pitchCorrection)?.latency ?? 0;
+  }
+
   async prepareTempo(tempo: number, semitones = this.semitones, force = false): Promise<PitchCorrection | null> {
     if (tempo === 1 && !semitones && !force) return null;
     if (!this.context.audioWorklet) throw new Error("Ta przeglądarka nie obsługuje zmiany tempa.");
@@ -209,7 +213,7 @@ export class Player {
     if (wasPlaying) this.play(position, mix, looping);
   }
 
-  play(position: number, mix: Mix, looping: boolean, countInBpm: number | null = null) {
+  play(position: number, mix: Mix, looping: boolean, countInBpm: number | null = null, stopAfter?: number) {
     this.pause(position);
     this.loop = looping && mix.end - mix.start >= 0.05 ? [mix.start, mix.end] : null;
     if (this.loop && (position < this.loop[0] || position >= this.loop[1])) position = this.loop[0];
@@ -221,6 +225,7 @@ export class Player {
     const start = this.origin - (correction?.latency ?? 0);
     if (beat) this.scheduleCountIn(lead, beat);
     const bus = this.connectOutput();
+    if (stopAfter !== undefined) bus.gain.setValueAtTime(0, this.origin + stopAfter);
     const destination = correction?.node ?? bus;
     const tempo = this.tempo;
     const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
@@ -261,6 +266,7 @@ export class Player {
     this.playing = true;
     this.startClicks();
     if (this.riffGuide?.start === mix.start && this.riffGuide.end === mix.end) this.startRiffVoice();
+    return this.origin;
   }
 
   pause(position = this.time) {

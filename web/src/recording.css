@@ -1,0 +1,16 @@
+.recording{color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:16px;width:min(680px,94vw);max-height:90dvh;padding:clamp(14px,3vw,26px)}
+.recording::backdrop{background:#080b13cf}
+.recording header,.recording .take-row,.recording label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.recording header{justify-content:space-between}
+.recording h2,.recording h3{margin:0;font-family:"Space Grotesk",sans-serif}
+.recording section{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+.recording .take-row{margin:12px 0}
+.recording p,.recording small{color:var(--muted);font-size:.87rem}
+.recording label{font-size:.88rem;min-width:0}
+.recording button{max-width:100%;overflow-wrap:anywhere}
+.recording input,.recording select{max-width:100%;background:#121927;border:1px solid var(--line);color:inherit;padding:8px;border-radius:6px;accent-color:var(--teal)}
+.recording .take-record{color:#ffb4ad;border-color:#a65760}
+.recording .take-record::before{content:"";display:inline-block;width:10px;height:10px;background:#fa867e;border-radius:50%;margin-right:8px}
+.recording [aria-pressed=true]{border-color:var(--teal);color:var(--teal);opacity:1}
+.recording [role=alert]{color:#ffb4ad}
+.recording progress{width:100%;accent-color:var(--teal)}

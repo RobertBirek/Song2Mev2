@@ -9,6 +9,14 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 3. Dostosuj **Transpozycję odsłuchu** do głosu. Wybierz próg kapodastra, aby zmienić tylko pokazywane chwyty. Dla brzmiącego D z kapodastrem na II progu zagraj C. Diagram pokazuje struny od najgrubszej do najcieńszej, progi od kapodastra. Pianino zawsze pokazuje dźwięki odsłuchu.
 4. **Pobierz PDF** zapisuje tekst i symbole akordów z bieżącymi ustawieniami. Plik powstaje w przeglądarce z osadzoną czcionką Lato (SIL OFL 1.1, `web/public/Lato-LICENSE.txt`).
 
+### Nagrywanie wokalu i gitary
+
+W mikserze ustaw tempo, tonację i proporcje podkładu. Zakończ drabinkę tempa, załóż słuchawki i wybierz **Nagraj partię**. Wybierz wokal lub gitarę oraz cały utwór albo jeden przebieg A–B. Po kliknięciu **Rozpocznij nagrywanie** udziel przeglądarce dostępu do mikrofonu. Własny sygnał usłyszysz dopiero w odsłuchu. Jeśli gitara jest w podkładzie, najpierw wydziel ją osobno. W projekcie 16-ścieżkowym mikser nagrań zastępuje słyszalne „A · Pozostałe” jego składowymi z grupy C.
+
+Kliknij **Odsłuchaj podejście** i przełączaj **Moja partia** / **Partia oryginalna** bez zatrzymywania podkładu. Odsłuch używa tempa i tonacji z chwili nagrywania. Kompensacja opóźnienia jest szacowana na podstawie danych przeglądarki. Jeśli partia brzmi za późno, wpisz ujemną korektę w milisekundach, a jeśli za wcześnie — dodatnią. Przesunięcie zachowuje długość nagrania i przycina dźwięk wychodzący poza jego granice.
+
+**Zapisz podejście** tworzy lokalną kopię w pamięci tej przeglądarki (IndexedDB). Nagrania nie trafiają na serwer ani do kopii zapasowej projektów. Usunięcie projektu w tej przeglądarce lub wyczyszczenie jej danych usuwa lokalne podejścia. **Pobierz nagranie WAV** zapisuje samą partię z korektą i ustawioną głośnością, bez podkładu.
+
 Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko ścieżkę „Pozostałe”. Po wczytaniu wyniku mikser zachowa wokal, bas i perkusję oraz pokaże gitarę, pianino i resztę pierwotnej ścieżki.
 
 Suwak **Głośność miksu** pod ścieżkami reguluje cały podkład bez zmiany proporcji instrumentów. Ustawienie trafia do zapisanego miksu i jego wariantów. Starsze miksy otwierają się z wartością 100%. Eksport WAV uwzględnia głośność miksu i zachowuje oryginalną tonację i tempo. Opcja wyrównywania głośności setlisty dodatkowo dopasowuje poziom każdego utworu. Eksport mierzy i koduje dźwięk w blokach po 0,4 s; źródłowe ścieżki nadal są dekodowane w całości.

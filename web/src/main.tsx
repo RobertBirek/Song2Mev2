@@ -8,6 +8,8 @@ import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
 import { PracticePanel } from "./PracticePanel";
+import { RecordingPanel } from "./RecordingPanel";
+import { clearTakes } from "./takeStorage";
 import { RiffPanel } from "./RiffPanel";
 import { riffDraftKey } from "./riffs";
 import type { RiffDraft } from "./riffs";
@@ -117,6 +119,7 @@ function App() {
   const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [harmonyOpen, setHarmonyOpen] = useState(false);
   const [bookOpen, setBookOpen] = useState(false);
+  const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [words, setWords] = useState<LyricWord[]>([]);
@@ -213,11 +216,13 @@ function App() {
       });
       notice.onclick = () => {
         window.focus();
+        notice.close();
+        // A notification can outlive the render that created it.
+        if (document.querySelector("dialog.recording[open]")) return;
         engine.current?.pause();
         setPlaying(false);
         setPreviewId(project.id);
         setView("projects");
-        notice.close();
       };
     }
 
@@ -384,6 +389,7 @@ function App() {
       setKaraokeOpen(target === "lyrics");
       setHarmonyOpen(false);
       setBookOpen(false);
+      setRecordOpen(false);
       setRiffOpen(false);
       setSelectedFragment(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
@@ -572,6 +578,7 @@ function App() {
   async function remove(project: Project) {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
     await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
+    void clearTakes(project.id).catch(() => setError("Nie udało się usunąć lokalnych nagrań projektu."));
     if (previewId === project.id) setPreviewId(null);
     if (active?.id === project.id) {
       engine.current?.dispose();
@@ -816,6 +823,14 @@ function App() {
            </div>}
             <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
              <button type="button" onClick={() => setBookOpen(!bookOpen)} aria-expanded={bookOpen}>Śpiewnik</button>
+             <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={() => {
+               engine.current?.pause();
+               setPlaying(false);
+               setRecordOpen(true);
+             }}>Nagraj partię</button>
+             {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} context={context.current}
+               buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
+               semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
              {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
                editorOpen={harmonyOpen} book={bookOpen ? {
                  title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
