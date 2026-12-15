@@ -1,0 +1,107 @@
+import io
+import math
+import struct
+import unittest
+import wave
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class BeatTest(unittest.TestCase):
+    def setUp(self):
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch()
+        self.addCleanup(browser.close)
+        page = self.page = browser.new_page()
+        page.set_default_timeout(20000)
+        page.route("**/api/**", lambda route: route.fulfill(json=[]))
+        page.route("**/api/projects", lambda route: route.fulfill(json=[{
+            "id": "beat", "name": "Beat.wav", "status": "ready", "stem_count": 4,
+            "mix": {"start": 1, "end": 4, "tracks": {}},
+        }]))
+
+        def stem(route):
+            audio = io.BytesIO()
+            with wave.open(audio, "wb") as target:
+                target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+                if route.request.url.endswith("/drums"):
+                    samples = bytearray(44100 * 2 * 8)
+                    for start in range(4410, 44100 * 8, 26460):
+                        samples[start * 2:start * 2 + 800] = struct.pack("<h", 8000) * 400
+                    target.writeframes(samples)
+                elif route.request.url.endswith("/vocals"):
+                    target.writeframes(b"".join(struct.pack("<h", round(8000 * math.sin(math.tau * 440 * i / 44100)))
+                                                for i in range(44100)) * 8)
+                else:
+                    target.writeframes(bytes(44100 * 2 * 8))
+            route.fulfill(body=audio.getvalue(), content_type="audio/wav")
+
+        page.route("**/api/projects/beat/stems/*", stem)
+        page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Otwórz", exact=True).first.click()
+        page.get_by_label("Solo: Wokal").click()
+
+    def test_detect_beat_and_follow_slowed_playback(self):
+        page = self.page
+        panel = page.get_by_text("Rytm i metronom", exact=True)
+        self.assertTrue(panel.is_visible())
+        panel.click()
+        page.get_by_role("button", name="Wykryj BPM").click()
+        expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("100", timeout=10000)
+        self.assertAlmostEqual(float(page.get_by_label("Początek taktu (s)").input_value()), 0.1, delta=0.015)
+        self.assertEqual(page.locator(".beat-grid").count(), 4)
+        page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
+        page.get_by_label("Metronom", exact=True).check()
+        page.evaluate("""() => {
+            const start = AudioBufferSourceNode.prototype.start;
+            window.clicks = [];
+            AudioBufferSourceNode.prototype.start = function(at, offset, ...args) {
+              if (this.buffer?.sampleRate === 8000) {
+                const data = this.buffer.getChannelData(0);
+                for (let i=0;i<data.length;i++) if (Math.abs(data[i]) > .01) {
+                  window.clicks.push([i/8000, this.playbackRate.value, offset]); i+=500;
+                }
+              }
+              return start.call(this, at, offset, ...args);
+            };
+        }""")
+        page.get_by_role("button", name="Odtwórz", exact=True).click()
+        page.wait_for_function("window.clicks.length > 3")
+        first, second = page.evaluate("window.clicks.slice(0,2)")
+        self.assertAlmostEqual((second[0] - first[0]) / first[1], 0.8, places=3)
+        self.assertEqual(first[2], 0)
+
+    def test_export_tempo_and_pitch_for_fragment(self):
+        page = self.page
+        page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
+        page.get_by_label("Transpozycja odsłuchu", exact=True).select_option("2")
+        option = page.get_by_label("Eksportuj z tempem i tonacją odsłuchu")
+        self.assertTrue(option.is_visible())
+        option.check()
+        with page.expect_download(timeout=30000) as downloaded:
+            page.get_by_role("button", name="Pobierz A–B").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual(output.getnframes(), 44100 * 4)
+            output.setpos(44100)
+            samples = struct.unpack("<88200h", output.readframes(44100))[::2]
+            crossings = sum(a < 0 <= b for a, b in zip(samples, samples[1:]))
+            self.assertAlmostEqual(crossings, 494, delta=4)
+
+    def test_fractional_beat_period_keeps_first_hit_at_zero(self):
+        page = self.page
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            samples = bytearray(44100 * 2 * 24)
+            for hit in range(52):
+                start = round(hit * 44100 * 60 / 128)
+                samples[start * 2:start * 2 + 800] = struct.pack("<h", 8000) * 400
+            target.writeframes(samples)
+        page.route("**/api/projects/beat/stems/drums", lambda route: route.fulfill(body=data.getvalue(), content_type="audio/wav"))
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("button", name="Otwórz", exact=True).first.click()
+        page.get_by_text("Rytm i metronom", exact=True).click()
+        page.get_by_role("button", name="Wykryj BPM").click()
+        self.assertEqual(page.get_by_label("BPM utworu", exact=True).input_value(), "128")
+        self.assertEqual(page.get_by_label("Początek taktu (s)").input_value(), "0")

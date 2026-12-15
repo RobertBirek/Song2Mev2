@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { exportWav, Player } from "./audio";
+import { exportPracticeWav, exportWav, Player } from "./audio";
+import { BeatGrid, RhythmPanel } from "./RhythmPanel";
+import { defaultRhythm, type Rhythm } from "./beat";
 import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
@@ -96,6 +98,8 @@ function App() {
   const { mix, dirty } = history;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [rhythm, setRhythm] = useState(defaultRhythm);
+  const [practiceExport, setPracticeExport] = useState(false);
   const [loop, setLoop] = useState(false);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
@@ -366,6 +370,11 @@ function App() {
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
       }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
       const player = new Player(audio, buffers);
+      if (sameProject) player.setRhythm(rhythm);
+      else {
+        setRhythm(defaultRhythm);
+        setPracticeExport(false);
+      }
       const saved = sameProject ? latestKaraoke.current.mix : project.mix;
       engine.current?.dispose();
       engine.current = player;
@@ -528,8 +537,18 @@ function App() {
 
   async function download(fragment: boolean) {
     if (!engine.current || !mix || !active) return;
-    const blob = await exportWav(engine.current.buffers, mix, fragment);
-    downloadBlob(blob, `${active.name.replace(/\.[^.]+$/, "")}-${fragment ? "fragment" : "podklad"}.wav`);
+    const { buffers, tempo, semitones } = engine.current;
+    const blob = practiceExport
+      ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones)
+      : await exportWav(buffers, mix, fragment);
+    const suffix = practiceExport ? `-${Math.round(tempo * 100)}pct-${semitones}st` : "";
+    downloadBlob(blob, `${active.name.replace(/\.[^.]+$/, "")}-${fragment ? "fragment" : "podklad"}${suffix}.wav`);
+  }
+
+  function changeRhythm(value: Rhythm) {
+    if (value.click !== rhythm.click || (value.click && (value.anchor !== rhythm.anchor ||
+        value.bpm !== rhythm.bpm || value.beats !== rhythm.beats))) engine.current?.setRhythm(value);
+    setRhythm(value);
   }
 
   async function remove(project: Project) {
@@ -690,6 +709,7 @@ function App() {
                   </button>
                 </div></div>
               <div className="wave-area" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); seek(Math.max(0, Math.min(duration, (event.clientX - rect.left) / rect.width * duration))); }}>
+                {rhythm.grid && <BeatGrid rhythm={rhythm} duration={duration} />}
                 <div className="loop-region" style={{ left: percent(mix.start), width: percent(mix.end - mix.start), opacity: loop ? 1 : 0.35 }} />
                 <Waveform buffer={engine.current!.buffers[stem]!} color={colors[baseStem(stem)]} /><div className="playhead" style={{ left: percent(time) }} />
               </div></div>)}</div>
@@ -735,8 +755,12 @@ function App() {
                 {Array.from({ length: 13 }, (_, index) => index - 6).map((value) =>
                   <option value={value} key={value}>{value === 0 ? "0 (oryginalna)" : `${value > 0 ? "+" : ""}${value}`}</option>)}
               </select> półtonów</label>
-              <small>Eksport WAV zachowuje oryginalne tempo i tonację</small>
+              <label><input type="checkbox" checked={practiceExport} disabled={!!busy}
+                onChange={(event) => setPracticeExport(event.target.checked)} /> Eksportuj z tempem i tonacją odsłuchu</label>
+              <small>{practiceExport ? "WAV: stałe tempo z chwili rozpoczęcia eksportu, bez metronomu i przewodnika nutowego." :
+                "Eksport WAV zachowuje oryginalne tempo i tonację"}</small>
             </div>
+            <RhythmPanel key={`rhythm-${active.id}`} player={engine.current} rhythm={rhythm} onChange={changeRhythm} />
             <PracticePanel key={`practice-${active.id}`} disabled={!!busy || mix.end - mix.start < 0.05}
               progress={engine.current.practiceProgress} stop={stopPractice}
               start={(settings) => void action(tempoBusy, () => startPractice(settings))} />

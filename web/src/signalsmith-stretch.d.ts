@@ -4,5 +4,5 @@ declare module "signalsmith-stretch" {
     latency(): Promise<number>;
   }
 
-  export default function SignalsmithStretch(context: AudioContext): Promise<StretchNode>;
+  export default function SignalsmithStretch(context: BaseAudioContext): Promise<StretchNode>;
 }

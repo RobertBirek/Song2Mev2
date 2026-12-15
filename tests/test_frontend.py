@@ -1366,8 +1366,11 @@ class FrontendTest(unittest.TestCase):
             for width in (320, 390, 768, 1920):
                 page.set_viewport_size({"width": width, "height": 844})
                 self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                self.assertTrue(page.locator(".record-visual").evaluate("(el) => el.scrollWidth <= el.clientWidth"))
                 self.assertTrue(page.get_by_text("Tempo bez zmiany tonacji").is_visible())
             page.get_by_role("button", name="Projekty", exact=True).click()
+            page.set_viewport_size({"width": 320, "height": 844})
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
             page.get_by_role("textbox", name="Szukaj projektów").fill("brak")
             self.assertTrue(page.get_by_text("Nie znaleziono pasujących projektów.").is_visible())
             browser.close()

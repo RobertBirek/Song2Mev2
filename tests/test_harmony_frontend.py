@@ -115,7 +115,8 @@ class HarmonyTest(unittest.TestCase):
             transpose.select_option("0")
             expect(page.get_by_role("table", name="Chwyt Am")).to_be_visible()
             page.wait_for_function("window.peakFrequency?.() > 425 && window.peakFrequency?.() < 455")
-            expect(progress).to_contain_text("65%", timeout=12000)
+            # Three loops take seven audio-clock seconds; headless audio can lag wall time.
+            expect(progress).to_contain_text("65%", timeout=30000)
             page.wait_for_function("window.peakFrequency?.() > 425 && window.peakFrequency?.() < 455")
             browser.close()
 

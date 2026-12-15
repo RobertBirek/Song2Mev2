@@ -1,4 +1,5 @@
 import { PracticeTimeline } from "./practice";
+import { clickBuffer, type Rhythm } from "./beat";
 import type { PracticePlayback, PracticeSettings } from "./practice";
 import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
 import type { StretchNode } from "signalsmith-stretch";
@@ -30,6 +31,16 @@ export function volume(mix: Mix, stem: TrackId) {
   return track.mute || (hasSolo && !track.solo) ? 0 : track.gain * (mix.master ?? 1);
 }
 
+function connectTrack(context: BaseAudioContext, source: AudioBufferSourceNode, destination: AudioNode, mix: Mix, stem: TrackId) {
+  const gain = context.createGain();
+  gain.gain.value = volume(mix, stem);
+  const pan = context.createStereoPanner();
+  pan.channelCountMode = "explicit";
+  pan.pan.value = mix.tracks[stem]!.pan ?? 0;
+  source.connect(gain).connect(pan).connect(destination);
+  return { source, gain, pan, stem };
+}
+
 export class Player {
   private nodes: { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode; stem: TrackId }[] = [];
   private output: GainNode | null = null;
@@ -53,6 +64,8 @@ export class Player {
     timeline: PracticeTimeline | null;
   } | null = null;
   private countIn: OscillatorNode[] = [];
+  private clicks: AudioBuffer | null = null;
+  private clickSource: AudioBufferSourceNode | null = null;
   playing = false;
 
   constructor(private context: AudioContext, readonly buffers: Buffers) {}
@@ -232,30 +245,26 @@ export class Player {
     }
     this.nodes = (Object.keys(this.buffers) as TrackId[]).map((stem) => {
       const source = this.context.createBufferSource();
-      const gain = this.context.createGain();
       source.buffer = this.buffers[stem]!;
       source.playbackRate.value = tempo;
       for (const leg of timeline?.legs.slice(1) ?? []) {
         source.playbackRate.setValueAtTime(leg.tempo, leg.at - (correction?.latency ?? 0));
       }
-      gain.gain.value = volume(mix, stem);
-      const pan = this.context.createStereoPanner();
-      // Treat mono sources as dual mono, just like the stereo WAV export.
-      pan.channelCountMode = "explicit";
-      pan.pan.value = mix.tracks[stem]!.pan ?? 0;
       if (this.loop) {
         source.loop = true;
         [source.loopStart, source.loopEnd] = this.loop;
       }
-      source.connect(gain).connect(pan).connect(destination);
+      const track = connectTrack(this.context, source, destination, mix, stem);
       source.start(start, this.offset);
-      return { source, gain, pan, stem };
+      return track;
     });
     this.playing = true;
+    this.startClicks();
     if (this.riffGuide?.start === mix.start && this.riffGuide.end === mix.end) this.startRiffVoice();
   }
 
   pause(position = this.time) {
+    this.stopClicks();
     if (this.practice?.timeline && this.playing) {
       const { completed, partial } = this.practice.timeline.progress(this.context.currentTime);
       Object.assign(this.practice, { completed, partial, timeline: null });
@@ -284,6 +293,38 @@ export class Player {
     }
     this.playing = false;
     this.offset = position;
+  }
+
+  setRhythm(rhythm: Rhythm) {
+    this.stopClicks();
+    this.clicks = rhythm.click ? clickBuffer(this.context, this.duration, rhythm) : null;
+    if (this.playing) this.startClicks();
+  }
+
+  private stopClicks() {
+    this.clickSource?.stop();
+    this.clickSource?.disconnect();
+    this.clickSource = null;
+  }
+
+  private startClicks() {
+    if (!this.clicks) return;
+    const source = this.context.createBufferSource();
+    source.buffer = this.clicks;
+    // Clicks bypass pitch processing and follow the audible clock, including tempo steps.
+    const at = Math.max(this.origin, this.context.currentTime);
+    const timeline = this.practice?.timeline;
+    source.playbackRate.value = timeline?.progress(at).tempo ?? this.tempo;
+    for (const leg of timeline?.legs ?? []) {
+      if (leg.at > at) source.playbackRate.setValueAtTime(leg.tempo, leg.at);
+    }
+    if (this.loop) {
+      source.loop = true;
+      [source.loopStart, source.loopEnd] = this.loop;
+    }
+    source.connect(this.context.destination);
+    source.start(at, this.positionAt(at));
+    this.clickSource = source;
   }
 
   dispose() {
@@ -440,6 +481,41 @@ export class Player {
 export function riffBuffer(buffers: Buffers, instrument: RiffInstrument) {
   return instrument === "guitar" ? buffers.guitar ?? buffers.b_guitar ?? buffers.c_guitar
     : buffers.bass ?? buffers.a_bass;
+}
+
+export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: boolean, tempo: number, semitones: number) {
+  if (tempo === 1 && semitones === 0) return exportWav(buffers, mix, fragment);
+  const { sampleRate, duration } = Object.values(buffers)[0]!;
+  const start = fragment ? mix.start : 0;
+  const length = (fragment ? mix.end : duration) - start;
+  const frames = Math.round(length * sampleRate / tempo);
+  const context = new OfflineAudioContext(2, frames + sampleRate, sampleRate);
+  if (!context.audioWorklet) throw new Error("Przeglądarka nie obsługuje eksportu ze zmianą tempa.");
+  const { default: createStretch } = await import("signalsmith-stretch");
+  const node = await createStretch(context);
+  try {
+    await node.schedule({ active: true, semitones: semitones - 12 * Math.log2(tempo), tonalityHz: 8000 });
+    const latency = Math.round(await node.latency() * sampleRate);
+    if (latency > sampleRate) throw new Error("Zbyt duże opóźnienie procesora audio.");
+    node.connect(context.destination);
+    for (const stem of Object.keys(buffers) as TrackId[]) {
+      if (!volume(mix, stem)) continue;
+      const source = context.createBufferSource();
+      source.buffer = buffers[stem]!;
+      source.playbackRate.value = tempo;
+      connectTrack(context, source, node, mix, stem);
+      source.start(0, start);
+      source.stop(length / tempo);
+    }
+    const rendered = await context.startRendering();
+    return exportWav({ other: rendered }, {
+      tracks: { other: { gain: 1, mute: false, solo: false } },
+      start: latency / sampleRate, end: (latency + frames) / sampleRate,
+    }, true);
+  } finally {
+    node.disconnect();
+    node.port.close();
+  }
 }
 
 export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, matchLevel = false) {

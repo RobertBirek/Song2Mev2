@@ -10,6 +10,10 @@ Zielony suwak **L–P** ustawia panoramę instrumentu. Kliknij wartość obok su
 
 **Cofnij** i **Ponów** obejmują ostatnie 50 zmian miksu, w tym ustawienia ścieżek i granice A–B. Jedno przeciągnięcie suwaka to jedna zmiana. Historia jest lokalna dla otwartego miksera i zeruje się przy zmianie projektu lub załadowaniu nowego zestawu ścieżek.
 
+W panelu **Rytm i metronom** kliknij **Wykryj BPM**. Przeglądarka szuka stałego pulsu w pierwszych 90 sekundach perkusji (lub podkładu) w zakresie 60–190 BPM. To przybliżenie: przy zmiennym tempie lub synkopach popraw BPM ręcznie. Wybierz metrum 2/4, 3/4 albo 4/4 i użyj **Tu zaczyna się takt** na pierwszym uderzeniu. Siatka pokazuje takty, a na długich nagraniach grupy taktów. Metronom podąża za pętlą, tempem i drabinką. Ustawienia rytmu dotyczą bieżącego odsłuchu.
+
+Zaznacz **Eksportuj z tempem i tonacją odsłuchu**, aby przetworzyć cały miks lub A–B przed pobraniem WAV. Tempo jest stałe, pobierane w momencie kliknięcia. Metronom, odliczanie i przewodnik nutowy nie trafiają do pliku. Zmiana tempa lub tonacji wymaga AudioWorklet i dodatkowej pamięci na przetworzone stereo. Standardowy eksport i setlisty zachowują źródłowe tempo i tonację.
+
 W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.
 
 ## VPS
