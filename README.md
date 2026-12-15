@@ -2,6 +2,13 @@
 
 Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, bas, perkusję i pozostałe instrumenty. W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Karaoke korzysta z tych samych ścieżek: wycisz wokal, aby śpiewać z podkładem, i przygotuj tekst w panelu Karaoke.
 
+### Śpiewnik na gitarę i pianino
+
+1. W **Karaoke** przygotuj słowa z czasami, a w **Tonacja i akordy** rozpoznaj lub wprowadź akordy. Zapisz oba wyniki, żeby móc wrócić do nich później.
+2. Otwórz **Śpiewnik**. Podczas gry turkus wskazuje obecny chwyt i śpiewane słowo, a żółty kolor zapowiada kolejny akord. „—” oznacza brak rozpoznanego akordu. Kliknięcie słowa lub akordu przenosi odtwarzanie do jego początku. Wybór miejsca poza pętlą wyłącza ją i zatrzymuje ewentualną drabinkę tempa. Możesz wyłączyć autoprzewijanie.
+3. Dostosuj **Transpozycję odsłuchu** do głosu. Wybierz próg kapodastra, aby zmienić tylko pokazywane chwyty. Dla brzmiącego D z kapodastrem na II progu zagraj C. Diagram pokazuje struny od najgrubszej do najcieńszej, progi od kapodastra. Pianino zawsze pokazuje dźwięki odsłuchu.
+4. **Pobierz PDF** zapisuje tekst i symbole akordów z bieżącymi ustawieniami. Plik powstaje w przeglądarce z osadzoną czcionką Lato (SIL OFL 1.1, `web/public/Lato-LICENSE.txt`).
+
 Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko ścieżkę „Pozostałe”. Po wczytaniu wyniku mikser zachowa wokal, bas i perkusję oraz pokaże gitarę, pianino i resztę pierwotnej ścieżki.
 
 Suwak **Głośność miksu** pod ścieżkami reguluje cały podkład bez zmiany proporcji instrumentów. Ustawienie trafia do zapisanego miksu i jego wariantów. Starsze miksy otwierają się z wartością 100%. Eksport WAV uwzględnia głośność miksu i zachowuje oryginalną tonację i tempo. Opcja wyrównywania głośności setlisty dodatkowo dopasowuje poziom każdego utworu. Eksport mierzy i koduje dźwięk w blokach po 0,4 s; źródłowe ścieżki nadal są dekodowane w całości.

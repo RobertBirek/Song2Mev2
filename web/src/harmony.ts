@@ -3,10 +3,35 @@ import FFT from "fft.js";
 export const pitchNames = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 export const chordNames = pitchNames.flatMap((name) => [name, `${name}m`]);
 export const editableChords = pitchNames.flatMap((pitch) => ["", "m", "7", "maj7", "m7"].map((quality) => pitch + quality));
+export const intervals: Record<string, number[]> = {
+  "": [0, 4, 7], m: [0, 3, 7], "7": [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10],
+};
 
 export function chordParts(chord: string) {
   const root = /^[A-G][#b]?/.exec(chord)?.[0] ?? "";
   return { pitch: pitchNames.indexOf(root), quality: chord.slice(root.length) };
+}
+
+export function transpose(chord: string, semitones: number) {
+  const { pitch, quality } = chordParts(chord);
+  return pitch < 0 ? "" : pitchNames[((pitch + semitones) % 12 + 12) % 12] + quality;
+}
+
+const openShapes: Record<string, (number | null)[]> = {
+  C: [null, 3, 2, 0, 1, 0], D: [null, null, 0, 2, 3, 2], Dm: [null, null, 0, 2, 3, 1],
+  E: [0, 2, 2, 1, 0, 0], Em: [0, 2, 2, 0, 0, 0], G: [3, 2, 0, 0, 0, 3],
+  A: [null, 0, 2, 2, 2, 0], Am: [null, 0, 2, 2, 1, 0],
+};
+
+export function guitarShape(chord: string) {
+  if (openShapes[chord]) return openShapes[chord];
+  const { pitch, quality } = chordParts(chord);
+  const minor = quality.startsWith("m") && quality !== "maj7";
+  const seventh = quality.endsWith("7");
+  const fretE = (pitch + 8) % 12, fretA = (pitch + 3) % 12;
+  return fretE <= fretA
+    ? [fretE, fretE + 2, fretE + (seventh ? Number(quality === "maj7") : 2), fretE + (minor ? 0 : 1), fretE, fretE]
+    : [null, fretA, fretA + 2, fretA + (seventh ? Number(quality === "maj7") : 2), fretA + (minor ? 1 : 2), fretA];
 }
 
 export type Harmony = {

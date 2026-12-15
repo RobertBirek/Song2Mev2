@@ -1,0 +1,54 @@
+.songbook {
+  margin: 18px 0;
+  padding: clamp(12px, 2vw, 26px);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+}
+.songbook header, .sheet-controls, .sheet-controls label, .sheet-diagram {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.songbook header, .sheet-diagram { justify-content: space-between; }
+.songbook h3 { margin: 0; font: 600 1.4rem "Space Grotesk",sans-serif; overflow-wrap: anywhere; }
+.songbook small, .songbook p { color: var(--muted); }
+.sheet-controls { margin: 16px 0; font-size: .9rem; }
+.sheet-controls select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: #121927; }
+.sheet-controls input { accent-color: var(--teal); }
+.sheet-diagrams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sheet-diagram { background: #121927; padding: 12px 18px; border-radius: 10px; }
+.sheet-diagram strong { display: block; font: 700 2rem "Space Grotesk",sans-serif; color: var(--teal); }
+.sheet-diagram + .sheet-diagram strong { color: #e1c66c; }
+.sheet-diagram svg { width: min(112px, 100%); font-size: 13px; color: #bac6db; fill: currentColor; }
+.sheet-lines {
+  position: relative;
+  overflow: auto;
+  max-height: clamp(220px, 46vh, 640px);
+  margin: 14px 0;
+  scrollbar-color: #506079 transparent;
+}
+.sheet-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .6em .35em; padding: 10px 0; }
+.sheet-cell { min-width: 0; max-width: 100%; }
+.sheet-cell > div { min-height: 28px; display: flex; flex-wrap: wrap; gap: 4px; }
+.sheet-lines button {
+  min-height: 28px;
+  padding: 1px 3px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font-size: clamp(1.1rem, 2vw, 1.55rem);
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.sheet-lines .sheet-chord { font: 700 1rem "Space Grotesk",sans-serif; color: var(--teal); }
+.sheet-lines .sheet-chord.next { color: #e1c66c; text-decoration: underline; text-underline-offset: 3px; }
+.sheet-lines .sheet-chord[aria-current=true], .sheet-lines .singing .sheet-word { background: var(--teal); color: #121927; }
+.sheet-lines button:hover { text-decoration: underline; }
+.sheet-lines button:focus-visible { outline-offset: -2px; }
+@media (max-width: 740px) {
+  .sheet-diagram { flex-direction: column; padding: 8px 4px; text-align: center; gap: 4px; }
+  .sheet-diagram strong { font-size: 1.5rem; }
+  .sheet-diagram svg { width: 88px; }
+}

@@ -1,0 +1,113 @@
+import io
+import unittest
+import wave
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class SongbookTest(unittest.TestCase):
+    def setUp(self):
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch()
+        self.addCleanup(browser.close)
+        p = self.page = browser.new_page()
+        pcm = io.BytesIO()
+        with wave.open(pcm, "wb") as target:
+            target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            target.writeframes(bytes(8000 * 2 * 65))
+        words = [{"text": word, "start": i + 1, "end": i + 1.9, "line": i // 2}
+                 for i, word in enumerate(["Zażółć", "gęślą", "jaźń"] + [f"słowo{i}" for i in range(60)])]
+        p.route("**/api/**", lambda r: r.fulfill(json=[]))
+        p.route("**/api/projects", lambda r: r.fulfill(json=[{
+            "id": "test", "name": "Światło.wav", "status": "ready", "stem_count": 2,
+            "mix": {"start": 0, "end": 2, "tracks": {}}, "lyrics": {"words": words},
+        }]))
+        p.route("**/api/projects/test/stems/*", lambda r: r.fulfill(body=pcm.getvalue(), content_type="audio/wav"))
+        p.route("**/api/projects/test/harmony", lambda r: r.fulfill(json={
+            "key": "D", "uncertain": False, "changes": [
+                {"time": 0, "chord": "D"}, {"time": 1, "chord": "Bm7"}, {"time": 1.5, "chord": "G"},
+                {"time": 2, "chord": "A7"}, {"time": 3, "chord": ""}, {"time": 6, "chord": "Cmaj7"},
+            ]}))
+        p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        p.get_by_role("button", name="Otwórz", exact=True).first.click()
+        p.get_by_role("button", name="Tonacja i akordy", exact=True).wait_for()
+        button = p.get_by_role("button", name="Śpiewnik", exact=True)
+        self.assertTrue(button.is_visible())
+        button.click()
+        self.book = p.get_by_role("region", name="Śpiewnik", exact=True)
+        expect(self.book.get_by_text("Zażółć", exact=True)).to_be_visible()
+
+    def test_chords_follow_voice_and_capo_without_changing_piano_pitch(self):
+        p, book = self.page, self.book
+        book.get_by_label("Kapodaster").select_option("2")
+        expect(book.get_by_role("img", name="Gitara: C", exact=True)).to_be_visible()
+        expect(book.get_by_role("img", name="Gitara: Am7", exact=True)).to_be_visible()
+        self.assertEqual(book.locator(".sheet-chord").all_text_contents(), ["C", "Am7", "F", "G7", "Bbmaj7"])
+        book.get_by_text("Zażółć", exact=True).click()
+        expect(p.get_by_label("Pozycja odtwarzania")).to_have_value("1")
+        expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("Am7")
+        expect(book.locator(".sheet-chord.next")).to_have_text("F")
+        book.get_by_label("Instrument śpiewnika").select_option("piano")
+        expect(book.get_by_role("img", name="Pianino: Bm7", exact=True)).to_be_visible()
+        expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("Bm7")
+        p.get_by_label("Transpozycja odsłuchu", exact=True).select_option("2")
+        expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("C#m7", timeout=20000)
+        book.get_by_label("Instrument śpiewnika").select_option("guitar")
+        expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("Bm7")
+        book.get_by_text("jaźń", exact=True).click()
+        expect(book.locator(".sheet-chord[aria-current=true]")).to_have_count(0)
+        expect(book.locator(".sheet-chord.next")).to_have_text("Cmaj7")
+
+    def test_scroll_and_pdf(self):
+        p, book = self.page, self.book
+        p.set_viewport_size({"width": 320, "height": 844})
+        self.assertEqual(p.evaluate("document.documentElement.scrollWidth"), 320)
+        p.get_by_label("Pozycja odtwarzania").press("End")
+        p.wait_for_function("document.querySelector('.sheet-lines').scrollTop > 100")
+        book.get_by_label("Autoprzewijanie").uncheck()
+        p.get_by_label("Pozycja odtwarzania").press("Home")
+        self.assertGreater(book.locator(".sheet-lines").evaluate("el => el.scrollTop"), 100)
+        with p.expect_download(timeout=30000) as download:
+            book.get_by_role("button", name="Pobierz PDF").click()
+        self.assertTrue(download.value.suggested_filename.endswith(".pdf"))
+        pdf = download.value.path().read_bytes()
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertIn(b"/FontFile2", pdf)
+        self.assertGreaterEqual(pdf.count(b"/Type /Page\n"), 2)
+
+    def test_unsaved_chord_edits_are_shared(self):
+        p = self.page
+        p.get_by_role("button", name="Tonacja i akordy", exact=True).click()
+        p.get_by_label("Akord 1", exact=True).select_option("Em")
+        p.get_by_role("button", name="Tonacja i akordy", exact=True).click()
+        expect(self.book.locator(".sheet-chord").first).to_have_text("Em")
+
+    def test_unknown_chord_breaks_previous_symbol(self):
+        expect(self.book.get_by_role("button", name="Brak rozpoznanego akordu")).to_have_text("—", timeout=2000)
+
+    def test_leave_loop_when_seeking_a_later_verse(self):
+        p = self.page
+        loop = p.locator(".loop button").last
+        loop.click()
+        self.book.get_by_role("button", name="Graj utwór").click()
+        self.book.get_by_text("jaźń", exact=True).click()
+        expect(loop).to_have_attribute("aria-pressed", "false", timeout=2000)
+        self.assertGreaterEqual(float(p.get_by_label("Pozycja odtwarzania").input_value()), 3)
+
+    def test_overlapping_words_follow_first_active_line(self):
+        p = self.page
+        p.route("**/api/projects", lambda r: r.fulfill(json=[{
+            "id": "test", "name": "Światło.wav", "status": "ready", "stem_count": 2,
+            "mix": None, "lyrics": {"words": [
+                {"text": "Długi", "start": 1, "end": 4, "line": 0},
+                {"text": "chór", "start": 2, "end": 3, "line": 1},
+            ]},
+        }]))
+        p.reload(wait_until="domcontentloaded")
+        p.get_by_role("button", name="Otwórz", exact=True).first.click()
+        p.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.book.get_by_text("chór", exact=True).click()
+        expect(self.book.locator(".singing .sheet-word")).to_have_text("Długi", timeout=2000)
+        self.book.get_by_role("button", name="Brak rozpoznanego akordu").click()
+        expect(self.book.locator(".singing .sheet-word")).to_have_text("Długi")

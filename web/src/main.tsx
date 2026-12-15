@@ -116,6 +116,7 @@ function App() {
   const [loadingProject, setLoadingProject] = useState<{name: string; done: number; total: number; current: string} | null>(null);
   const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [harmonyOpen, setHarmonyOpen] = useState(false);
+  const [bookOpen, setBookOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [words, setWords] = useState<LyricWord[]>([]);
@@ -382,6 +383,7 @@ function App() {
       setTime(0);
       setKaraokeOpen(target === "lyrics");
       setHarmonyOpen(false);
+      setBookOpen(false);
       setRiffOpen(false);
       setSelectedFragment(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
@@ -459,9 +461,18 @@ function App() {
     setTime(player.time);
   }
 
-  const seek = useCallback((position: number) => {
+  const seek = useCallback((position: number, leaveLoop = false) => {
     if (!engine.current || !mix) return;
-    engine.current.seek(position, mix, loop);
+    const outside = leaveLoop && loop && (position < mix.start || position >= mix.end);
+    if (outside) {
+      pendingPractice.current?.abort();
+      if (engine.current.practiceProgress) {
+        engine.current.stopPractice();
+        setPlaying(false);
+      }
+      setLoop(false);
+    }
+    engine.current.seek(position, mix, loop && !outside);
     setTime(engine.current.time);
   }, [mix, loop]);
 
@@ -804,7 +815,12 @@ function App() {
              </> : <span>Ostatni utwór</span>}
            </div>}
             <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
-            {harmonyOpen && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+             <button type="button" onClick={() => setBookOpen(!bookOpen)} aria-expanded={bookOpen}>Śpiewnik</button>
+             {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+               editorOpen={harmonyOpen} book={bookOpen ? {
+                 title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
+                 disabled: !playing && busy === tempoBusy,
+               } : undefined}
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
             <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
            {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}

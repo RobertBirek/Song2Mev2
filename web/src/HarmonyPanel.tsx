@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { Buffers, TrackId } from "./audio";
-import { chordNames, chordParts, editableChords, pitchNames } from "./harmony";
+import { chordNames, guitarShape, editableChords, transpose } from "./harmony";
+import { Songbook, type SongbookControls } from "./Songbook";
 import type { Harmony } from "./harmony";
 
 type Props = {
   projectId: string;
+  editorOpen: boolean;
+  book?: SongbookControls;
   buffers: Buffers;
   duration: number;
   time: number;
   semitones: number;
-  seek: (time: number) => void;
+  seek: (time: number, leaveLoop?: boolean) => void;
   request: (path: string, init?: RequestInit) => Promise<Response>;
 };
 
@@ -20,27 +23,6 @@ type Analysis = {
   error: string | null;
   result: Harmony["changes"] | null;
 };
-const openShapes: Record<string, (number | null)[]> = {
-  C: [null, 3, 2, 0, 1, 0], D: [null, null, 0, 2, 3, 2], Dm: [null, null, 0, 2, 3, 1],
-  E: [0, 2, 2, 1, 0, 0], Em: [0, 2, 2, 0, 0, 0], G: [3, 2, 0, 0, 0, 3],
-  A: [null, 0, 2, 2, 2, 0], Am: [null, 0, 2, 2, 1, 0],
-};
-
-function guitarShape(chord: string) {
-  if (openShapes[chord]) return openShapes[chord];
-  const { pitch, quality } = chordParts(chord);
-  const minor = quality.startsWith("m") && quality !== "maj7";
-  const seventh = quality.endsWith("7");
-  const fretE = (pitch + 8) % 12, fretA = (pitch + 3) % 12;
-  return fretE <= fretA
-    ? [fretE, fretE + 2, fretE + (seventh ? Number(quality === "maj7") : 2), fretE + (minor ? 0 : 1), fretE, fretE]
-    : [null, fretA, fretA + 2, fretA + (seventh ? Number(quality === "maj7") : 2), fretA + (minor ? 1 : 2), fretA];
-}
-
-function transpose(chord: string, semitones: number) {
-  const { pitch, quality } = chordParts(chord);
-  return pitch < 0 ? "" : pitchNames[(pitch + semitones + 12) % 12] + quality;
-}
 
 function chordBox(chord: string) {
   return <table aria-label={`Chwyt ${chord}`}><caption>Chwyt {chord} · strój standardowy</caption>
@@ -67,7 +49,7 @@ function analysisInput(buffers: Buffers) {
   return { samples, sampleRate: rate / stride };
 }
 
-export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request }: Props) {
+export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request, editorOpen, book }: Props) {
   const [draft, setDraft] = useState<Harmony | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -85,6 +67,7 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
   }, [path, request]);
 
   useEffect(() => {
+    if (!editorOpen) return;
     const controller = new AbortController();
     const refresh = async () => {
       try {
@@ -100,7 +83,7 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
       return () => { controller.abort(); window.clearInterval(interval); };
     }
     return () => controller.abort();
-  }, [path, request, waiting]);
+  }, [path, request, waiting, editorOpen]);
 
   async function enqueueAnalysis() {
     setBusy(true);
@@ -165,7 +148,10 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
     if (draft) setDraft({ ...draft, changes: changes.map((item, i) => i === index ? { ...item, ...patch } : item) });
   }
 
-  return <section className="karaoke-panel" aria-label="Tonacja i akordy">
+  return <>
+    {book && (draft ? <Songbook {...book} changes={changes} time={time} semitones={semitones} seek={seek} />
+      : <p role="status">{error || "Wczytywanie śpiewnika…"}</p>)}
+    {editorOpen && <section className="karaoke-panel" aria-label="Tonacja i akordy">
     <h3>Tonacja i akordy</h3>
     <p>Analiza jest propozycją. „—” oznacza brak rozpoznanego akordu. Chwyty są podane jako progi od najgrubszej do najcieńszej struny; × oznacza strunę pomijaną.</p>
     <div className="karaoke-actions">
@@ -212,5 +198,6 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
           onClick={() => draft && setDraft({ ...draft, changes: changes.filter((_, i) => i !== index) })}>Usuń</button>
       </div>)}</div>
     </details>}
-  </section>;
+    </section>}
+  </>;
 }

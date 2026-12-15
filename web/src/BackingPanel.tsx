@@ -1,10 +1,7 @@
 import { useState } from "react";
-import { chordParts, editableChords } from "./harmony";
+import { chordParts, editableChords, intervals } from "./harmony";
 
 type Props = { download: (blob: Blob, name: string) => void };
-const intervals: Record<string, number[]> = {
-  "": [0, 4, 7], m: [0, 3, 7], "7": [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10],
-};
 
 export function BackingPanel({ download }: Props) {
   const [busy, setBusy] = useState(false);
