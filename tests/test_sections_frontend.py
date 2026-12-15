@@ -7,10 +7,16 @@ import wave
 from playwright.sync_api import expect, sync_playwright
 
 
-def audio(levels):
+def audio(levels, resonant=False):
     data = io.BytesIO()
     with wave.open(data, "wb") as target:
-        target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        rate = 44100 if resonant else 8000
+        target.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        if resonant:
+            # A half-period of 17 samples exposed aliasing in the RMS estimate.
+            period = struct.pack("<34h", *(round(8000 * math.sin(math.tau * i / 34)) for i in range(34)))
+            target.writeframes((period * (rate * 40 // 34 + 1))[:rate * 40 * 2])
+            return data.getvalue()
         for level in levels:
             period = struct.pack("<80h", *(round(level * math.sin(math.tau * i / 80)) for i in range(80)))
             target.writeframes(period * 800)
@@ -35,7 +41,7 @@ class SectionsTest(unittest.TestCase):
             levels = [0 if project == "silence" else 3000] * 5
             if project == "song":
                 levels = [0, 2200, 8500, 2200, 8500] if track == "vocals" else [2000, 3000, 6000, 3000, 6000]
-            route.fulfill(body=audio(levels), content_type="audio/wav")
+            route.fulfill(body=audio(levels, project == "tone"), content_type="audio/wav")
 
         page.route("**/api/projects/*/stems/*", stem)
         page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
@@ -82,6 +88,20 @@ class SectionsTest(unittest.TestCase):
         p.get_by_label("Metrum utworu").select_option("3")
         expect(choruses).to_have_count(0)
 
+    def test_saving_first_chorus_keeps_second_chorus_name(self):
+        p = self.page
+        pending = []
+        p.route("**/api/projects/song/fragments", lambda route:
+                pending.append(route) if route.request.method == "POST" else route.fulfill(json=[]))
+        choruses = p.get_by_role("button", name="Refren")
+        choruses.first.click()
+        with p.expect_request(lambda r: r.method == "POST" and r.url.endswith("/fragments")):
+            p.get_by_role("button", name="Zapisz fragment A–B").click()
+        choruses.last.click()
+        pending[0].fulfill(status=201, json={"id": "first", **pending[0].request.post_data_json})
+        expect(p.get_by_label("Usuń fragment: Refren")).to_be_visible()
+        self.assertEqual(p.get_by_label("Nazwa fragmentu").input_value(), "Refren")
+
     def test_silence_and_project_switch(self):
         p = self.page
         p.get_by_role("button", name="Refren").last.click()
@@ -93,5 +113,6 @@ class SectionsTest(unittest.TestCase):
             p.get_by_text("Zapisane fragmenty", exact=True).click()
             expect(p.get_by_label("Nazwa fragmentu")).to_have_value("")
             self.analyze.click()
+            self.assertEqual(p.locator(".section-list button").count(), 0, project)
             expect(p.get_by_text("Brak wyraźnych zmian", exact=False)).to_be_visible()
             expect(p.locator(".section-list button")).to_have_count(0)

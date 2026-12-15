@@ -26,7 +26,8 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, 
   const details = useRef<HTMLDetailsElement>(null);
   const [opened, setOpened] = useState(false);
   const [fragments, setFragments] = useState<Fragment[] | null>(null);
-  const [name, setName] = useState("");
+  const [draft, setDraft] = useState({ name: "" });
+  const { name } = draft;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const mounted = useRef(false);
@@ -62,7 +63,7 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, 
     <SectionsPanel key={`${rhythm.bpm}:${rhythm.beats}:${rhythm.anchor}:${Object.keys(buffers).length}`}
       buffers={buffers} rhythm={rhythm} formatTime={formatTime} onSelect={(section) => {
         onSection(section);
-        setName(section.name);
+        setDraft({ name: section.name });
         details.current!.open = true;
       }} />
     <details ref={details} className="saved-fragments" onToggle={(event) => setOpened(event.currentTarget.open)}>
@@ -77,11 +78,11 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, 
         });
         const saved: Fragment = await result.json();
         setFragments((items) => [...(items ?? []), saved].sort((a, b) => a.start - b.start));
-        setName(current => current === name ? "" : current);
+        setDraft(current => current === draft ? { name: "" } : current);
         if (mounted.current) onSaved?.(saved);
       });
     }}>
-      <label>Nazwa fragmentu <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
+      <label>Nazwa fragmentu <input value={name} onChange={(event) => setDraft({ name: event.target.value })} maxLength={80} required /></label>
       <span>{formatTime(bounds.start)}–{formatTime(bounds.end)}</span>
       <button disabled={busy || !fragments || !name.trim() || !valid(bounds)}>Zapisz fragment A–B</button>
     </form>

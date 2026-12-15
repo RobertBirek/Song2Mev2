@@ -39,11 +39,9 @@ export function detectSections(buffers: Buffers, rhythm: Rhythm): Section[] {
     const to = Math.min(track.length, Math.round(end * track.sampleRate));
     let energy = 0, count = 0;
     for (const data of channels[j]!) {
-      // Sparse sampling bounds the work for long songs without copying PCM.
-      for (let k = from; k < to; k += 17) {
-        energy += data[k] * data[k];
-        count++;
-      }
+      // Measure every phase: a fixed stride can lock onto a sustained tone.
+      for (let k = from; k < to; k++) energy += data[k] * data[k];
+      count += Math.max(0, to - from);
     }
     return Math.sqrt(energy / Math.max(1, count));
   }));
