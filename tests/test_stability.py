@@ -1,0 +1,144 @@
+import fcntl
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from playwright.sync_api import sync_playwright
+
+from song2me.api import create_app
+from song2me.store import Store
+
+
+def wav(seconds=1):
+    data = io.BytesIO()
+    with wave.open(data, "wb") as audio:
+        audio.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+        audio.writeframes(b"\x80" * (8000 * seconds))
+    return data.getvalue()
+
+
+class ImportTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.client = TestClient(create_app(self.root, "test"))
+        self.addCleanup(self.client.close)
+        self.client.auth = ("song2me", "test")
+        self.client.headers.update({"X-Song2me-Request": "1", "X-Filename": "test.wav"})
+
+    def test_bad_upload_releases_slot_and_files(self):
+        for content in (b"not audio", wav(601)):
+            with self.subTest(length=len(content)):
+                response = self.client.post("/api/projects", content=content)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(Store(self.root).list(), [])
+                self.assertFalse(any(self.root.glob("*/original")))
+
+    def test_publish_only_after_metadata(self):
+        states = []
+
+        def tags(path):
+            states.append(Store(self.root).find(path.parent.name)["status"])
+            return {"title": "Test"}
+
+        with patch("song2me.metadata.read_tags", tags):
+            response = self.client.post("/api/projects", content=wav())
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(states, ["uploading"])
+        self.assertEqual(self.client.get("/api/projects").json()[0]["metadata"]["title"], "Test")
+
+    def test_low_disk_blocks_reservation(self):
+        with patch("shutil.disk_usage") as usage:
+            usage.return_value.free = 1024
+            response = self.client.post("/api/projects", content=wav())
+        self.assertEqual(response.status_code, 507)
+        self.assertFalse(Store(self.root).list())
+
+    def test_health_is_private_and_checks_database(self):
+        self.assertEqual(self.client.get("/api/health", auth=None).status_code, 401)
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+
+    def test_worker_check_requires_lock_owner(self):
+        def healthy():
+            return subprocess.run([sys.executable, "-m", "song2me.health", "worker", str(self.root)]).returncode == 0
+
+        with (self.root / "worker.lock").open("a") as lock:
+            self.assertFalse(healthy())
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertTrue(healthy())
+
+
+class MixerTest(unittest.TestCase):
+    def setUp(self):
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch()
+        self.addCleanup(browser.close)
+        page = self.page = browser.new_page()
+        page.set_default_timeout(20000)
+        page.route("**/api/**", lambda route: route.fulfill(json=[]))
+        page.route("**/api/projects", lambda route: route.fulfill(json=[
+            {"id": key, "name": key + ".wav", "status": "ready", "mix": None} for key in ("one", "two")
+        ]))
+        page.route("**/api/projects/one/stems/*", lambda route: route.fulfill(body=wav(), content_type="audio/wav"))
+        page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(status=404, json={"detail": "Brak audio"}))
+        page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        page.locator(".projects li").filter(has_text="one.wav").get_by_text("Otwórz", exact=True).click()
+        page.locator("#gain-vocals").fill("0.4")
+
+    def test_failed_switch_keeps_unsaved_mix(self):
+        page = self.page
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        dialogs = []
+        page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept()))
+        page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        page.get_by_text("Brak audio", exact=True).wait_for()
+        self.assertEqual(len(dialogs), 1)
+        page.get_by_role("button", name="Studio", exact=True).click()
+        self.assertEqual(page.locator("#gain-vocals").input_value(), "0.4")
+        page.get_by_text("Niezapisane zmiany").wait_for()
+
+    def test_edit_during_save_stays_dirty(self):
+        page = self.page
+        pending = []
+        page.route("**/api/projects/one/mix", lambda route: pending.append(route))
+        with page.expect_request("**/api/projects/one/mix"):
+            page.get_by_text("Zapisz miks", exact=True).click()
+        page.locator("#gain-vocals").fill("0.7")
+        pending[0].fulfill(status=204)
+        page.get_by_text("Zapisz miks", exact=True).click(trial=True)
+        self.assertIn("Niezapisane zmiany", page.locator(".save-state").inner_text())
+
+    def test_cancel_loading_returns_to_previous_mix(self):
+        page = self.page
+        page.on("dialog", lambda dialog: dialog.accept())
+        pending = []
+        page.route("**/api/projects/two/stems/*", lambda route: pending.append(route))
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        with page.expect_request("**/api/projects/two/stems/*"):
+            page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        cancel = page.get_by_role("button", name="Anuluj wczytywanie")
+        self.assertTrue(cancel.is_visible())
+        cancel.click()
+        page.locator(".loading-backdrop").wait_for(state="hidden")
+        pending[0].abort()
+        page.get_by_role("button", name="Studio", exact=True).click()
+        self.assertEqual(page.locator("#gain-vocals").input_value(), "0.4")
+
+    def test_idle_project_list_does_not_reload_every_three_seconds(self):
+        page = self.page
+        requests = []
+        page.on("request", lambda request: requests.append(request.url) if request.url.endswith("/api/projects") else None)
+        page.clock.install()
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("button", name="Otwórz", exact=True).first.wait_for()
+        page.clock.fast_forward(6500)
+        self.assertEqual(len(requests), 1)

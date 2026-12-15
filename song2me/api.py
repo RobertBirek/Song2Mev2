@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
 import time
 import wave
 from contextlib import asynccontextmanager
@@ -172,6 +173,12 @@ def create_app(root: Path, password: str, static: Path | None = None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
+    @app.get("/api/health")
+    def health():
+        with store.connection() as db:
+            db.execute("SELECT id FROM projects LIMIT 1").fetchone()
+        return {"version": os.getenv("SONG2ME_VERSION", "dev")}
+
     @app.get("/api/projects")
     def projects():
         return [{**dict(row), "mix": json.loads(row["mix"]) if row["mix"] else None,
@@ -254,17 +261,27 @@ def create_app(root: Path, password: str, static: Path | None = None):
                     target.write(chunk)
             if not size:
                 raise HTTPException(400, "Plik jest pusty.")
-            store.update(project, "uploaded")
+            from .metadata import audio_duration, read_cover, read_tags
             try:
-                from .metadata import read_cover, read_tags
+                duration = await run_in_threadpool(audio_duration, folder / "original")
+            except (ValueError, subprocess.CalledProcessError) as error:
+                raise HTTPException(422, "Nie udało się odczytać ścieżki audio.") from error
+            except (OSError, subprocess.TimeoutExpired) as error:
+                raise HTTPException(503, "Nie udało się sprawdzić nagrania. Spróbuj ponownie.") from error
+            if duration > MAX_SECONDS + 0.1:  # Padding enkodera; worker sprawdza też liczbę próbek.
+                raise HTTPException(422, "Nagranie przekracza limit 10 minut.")
+            metadata = None
+            try:
                 tags = await run_in_threadpool(read_tags, folder / "original")
-                store.save_metadata(project, SongMetadata(**tags).model_dump_json())
+                metadata = SongMetadata(**tags).model_dump_json()
                 cover = await run_in_threadpool(read_cover, folder / "original")
                 if cover:
                     (folder / "cover.jpg").write_bytes(cover)
             except Exception:
                 pass  # Metadata is optional; the uploaded original must remain usable.
-            accepted = True
+            accepted = store.finish_import(project, name, metadata)
+            if not accepted:
+                raise HTTPException(409, "Nie udało się zapisać projektu.")
             return {"id": project}
         finally:
             if not accepted:

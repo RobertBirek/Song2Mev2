@@ -163,10 +163,14 @@ def spotify_cover(track_id, client_id, client_secret):
 def audio_duration(path, *, formats="wav,mp3,flac,mov"):
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
-         "-format_whitelist", formats, "-show_entries", "format=duration",
-         "-of", "csv=p=0", str(path)], check=True, capture_output=True, timeout=15,
+         "-format_whitelist", formats, "-select_streams", "a:0",
+         "-show_entries", "stream=index:format=duration",
+         "-of", "json", str(path)], check=True, capture_output=True, timeout=15,
     )
-    duration = float(probe.stdout.strip())
+    info = json.loads(probe.stdout)
+    if not info.get("streams"):
+        raise ValueError("Brak ścieżki audio.")
+    duration = float(info.get("format", {}).get("duration", 0))
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Niepoprawna długość nagrania.")
     return duration

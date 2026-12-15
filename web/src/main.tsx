@@ -117,6 +117,8 @@ function App() {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
+  const projectRequest = useRef(0);
+  const pendingLoad = useRef<AbortController | null>(null);
   const engine = useRef<Player | null>(null);
   const riffDrafts = useRef(new Map<string, RiffDraft>());
   const pendingPractice = useRef<AbortController | null>(null);
@@ -163,8 +165,15 @@ function App() {
   }, [channelId]);
 
   async function refresh() {
-    setProjects(await (await request("/api/projects")).json());
-    setProjectsLoaded(true);
+    const number = ++projectRequest.current;
+    try {
+      const data = await (await request("/api/projects")).json();
+      if (number !== projectRequest.current) return;
+      setProjects(data);
+      setProjectsLoaded(true);
+    } catch (problem) {
+      if (number === projectRequest.current) throw problem;
+    }
   }
 
   async function toggleNotifications() {
@@ -223,12 +232,37 @@ function App() {
     }
   }, [projects, notificationsEnabled]);
 
+  const processing = projects.some(({ status, refinement }) =>
+    status === "queued" || status === "running" ||
+    refinement?.status === "queued" || refinement?.status === "running");
   useEffect(() => {
-    const load = () => refresh().catch((problem: Error) => setError(problem.message));
-    void load();
-    const interval = window.setInterval(load, 3000);
-    return () => window.clearInterval(interval);
-  }, []);
+    let disposed = false;
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!disposed && (!document.hidden || notificationsEnabled)) {
+        timer = window.setTimeout(load, processing || notificationsEnabled ? 3000 : 30000);
+      }
+    };
+    const load = async () => {
+      try { await refresh(); }
+      catch (problem) { if (!disposed && problem instanceof Error) setError(problem.message); }
+      finally { schedule(); }
+    };
+    const visibility = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) void load();
+      else schedule();
+    };
+    if (!projectsLoaded) void load();
+    else schedule();
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [projectsLoaded, processing, notificationsEnabled]);
 
   useEffect(() => {
     if (!playing) return;
@@ -297,40 +331,78 @@ function App() {
     setMessage(Object.keys(added).length ? "Zapisano znalezione informacje z linku YouTube." : "Brak nowych informacji do uzupełnienia.");
   }
 
-  async function open(project: Project) {
-    engine.current?.dispose();
-    engine.current = null;
-    setActive(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  async function open(project: Project, target?: SetlistTarget) {
+    const sameProject = active?.id === project.id;
+    if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
+    if (sameProject && project.refinement?.status === active?.refinement?.status) {
+      if (target === "lyrics") setKaraokeOpen(true);
+      setView("studio");
+      return;
+    }
+    engine.current?.pause();
     setPlaying(false);
-    setLoop(false);
-    setTime(0);
-    setKaraokeOpen(false);
-    setHarmonyOpen(false);
-    setRiffOpen(false);
-    setSelectedFragment(null);
-    setWords(project.lyrics?.words ?? []);
+    const controller = new AbortController();
+    pendingLoad.current = controller;
     const projectStems = projectTrackIds(project);
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
     try {
       const audio = context.current ??= new AudioContext({ sampleRate: 44100 });
       await audio.resume();
-      const buffers = await loadProjectStems(project.id, projectStems, audio, request, (done, stem) => {
+      const buffers = await loadProjectStems(project.id, projectStems, audio,
+        (path) => request(path, { signal: controller.signal }), (done, stem) => {
+        controller.signal.throwIfAborted();
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
       });
       const player = new Player(audio, buffers);
-      const saved = project.mix;
+      const saved = sameProject ? latestKaraoke.current.mix : project.mix;
+      engine.current?.dispose();
       engine.current = player;
+      setLoop(false);
+      setTime(0);
+      setKaraokeOpen(target === "lyrics");
+      setHarmonyOpen(false);
+      setRiffOpen(false);
+      setSelectedFragment(null);
+      if (!sameProject) setWords(project.lyrics?.words ?? []);
       setMix({
-        tracks: projectTracks(project, projectStems),
+        tracks: projectTracks({ ...project, mix: saved }, projectStems),
         start: Math.min(saved?.start ?? 0, player.duration),
         end: Math.min(saved?.end ?? player.duration, player.duration),
       });
       setActive(project);
       setView("studio");
-      setDirty(false);
+      if (!sameProject) setDirty(false);
+    } catch (problem) {
+      if (!controller.signal.aborted) throw problem;
     } finally {
+      pendingLoad.current = null;
       setLoadingProject(null);
     }
+  }
+
+  async function saveMix() {
+    if (!active || !mix) return;
+    await request(`/api/projects/${active.id}/mix`, {
+      method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify(mix),
+    });
+    setActive({ ...active, mix });
+    if (latestKaraoke.current.mix === mix) {
+      setDirty(false);
+      setMessage("Zapisano ustawienia miksu.");
+    } else {
+      setMessage("Zapisano poprzednią wersję. Nowsze zmiany wymagają zapisu.");
+    }
+    await refresh();
   }
 
   function trackChange(stem: TrackId, patch: Partial<Track>) {
@@ -455,6 +527,7 @@ function App() {
       engine.current = null;
       setPlaying(false);
       setActive(null);
+      setDirty(false);
     }
     await refresh();
   }
@@ -536,16 +609,7 @@ function App() {
       return;
     }
     if (project.status !== "ready") return;
-    if (target && active?.id === id) {
-      if (target === "lyrics") setKaraokeOpen(true);
-      setView("studio");
-      return;
-    }
-    if (dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
-    void action("Wczytywanie ścieżek…", async () => {
-      await open(project);
-      if (target === "lyrics") setKaraokeOpen(true);
-    });
+    void action("Wczytywanie ścieżek…", () => open(project, target));
   }
 
   return <div className="app-shell">
@@ -558,6 +622,7 @@ function App() {
         <progress aria-label="Wczytywanie ścieżek" max={loadingProject.total} value={loadingProject.done} />
         <div className="loading-detail"><span>{loadingProject.current}</span><strong>{loadingProject.done} z {loadingProject.total} ścieżek · {Math.round(loadingProject.done / loadingProject.total * 100)}%</strong></div>
         <small>Większe pliki mogą wczytywać się dłużej. Nie zamykaj karty.</small>
+        <button type="button" onClick={() => pendingLoad.current?.abort()}>Anuluj wczytywanie</button>
       </section>
     </div>}
     <aside className="sidebar">
@@ -631,7 +696,7 @@ function App() {
               progress={engine.current.practiceProgress} stop={stopPractice}
               start={(settings) => void action(tempoBusy, () => startPractice(settings))} />
            <div className="under-mixer"><div className="tip"><span>✦</span><p><strong>Skup się na swojej partii</strong><br />Wycisz ścieżkę przyciskiem M lub odsłuchaj ją osobno przez S.</p></div>
-            <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", async () => { await request(`/api/projects/${active.id}/mix`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify(mix) }); await refresh(); setActive({ ...active, mix }); setDirty(false); setMessage("Zapisano ustawienia miksu."); })}>Zapisz miks</button>
+            <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</button>
               <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => void action("Eksport fragmentu…", () => download(true))}>Pobierz A–B</button>
               <button className="primary" disabled={!!busy} onClick={() => void action("Eksport WAV…", () => download(false))}>↓ Pobierz cały miks</button></div></div>
           {active.stem_count === 4 && (() => {
@@ -648,7 +713,7 @@ function App() {
                 <SeparationStatus progress={latest.refinement?.progress} label="Postęp dodatkowej separacji" />
               </>}
               {state === "failed" && <p role="alert">{latest.refinement?.error || "Dodatkowa separacja nie powiodła się."}</p>}
-              {state === "ready" && active.refinement?.status !== "ready" && <button disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open({ ...latest, mix }))}>Wczytaj gitarę i pianino</button>}
+              {state === "ready" && active.refinement?.status !== "ready" && <button disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open(latest))}>Wczytaj gitarę i pianino</button>}
             </div>;
           })()}
            {setlistPosition >= 0 && <div className="setlist-controls">
@@ -834,7 +899,7 @@ function App() {
                 await request(`/api/projects/${preview.id}/separate`, { method: "POST", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ stem_count: 4, model: "demucs" }) });
                 await refresh(); setMessage("Utwór został dodany do kolejki separacji.");
               })}>Rozdziel ścieżki</button></>}
-            {preview.status === "ready" && <button onClick={() => void action("Wczytywanie ścieżek…", () => open(preview))}>Otwórz mikser</button>}
+            {preview.status === "ready" && <button disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open(preview))}>Otwórz mikser</button>}
           </section>}
           <div className="upload-note"><strong>Twoje pliki są prywatne</strong><p>Przetwarzanie odbywa się na Twoim serwerze. W danej chwili rozdzielany jest jeden utwór.</p></div>
           <div className="upload-note"><strong>Powiadomienia o separacji</strong>

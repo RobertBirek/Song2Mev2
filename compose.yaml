@@ -1,10 +1,18 @@
 name: song2me
 services:
   api:
+    image: song2me-api:${SONG2ME_VERSION:-latest}
+    healthcheck:
+      test: ["CMD", "python", "-m", "song2me.health", "api"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
     build:
       context: .
       target: api
     environment:
+      SONG2ME_VERSION: ${SONG2ME_VERSION:-dev}
       SONG2ME_PASSWORD_FILE: /run/secrets/access
       SONG2ME_ACR_CONFIG: /run/acr/config.json
       SONG2ME_ACR_METADATA_TOKEN: /run/acr/metadata-token
@@ -26,6 +34,13 @@ services:
         max-size: "10m"
         max-file: "3"
   worker:
+    image: song2me-worker:${SONG2ME_VERSION:-latest}
+    healthcheck:
+      test: ["CMD", "python", "-m", "song2me.health", "worker"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
     build:
       context: .
       target: worker

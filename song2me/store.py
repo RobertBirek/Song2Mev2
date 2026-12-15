@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -122,6 +123,11 @@ class Store:
         project = uuid.uuid4().hex
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            pending = db.execute(
+                "SELECT COUNT(*) FROM projects WHERE status IN ('uploading','uploaded','queued','running')"
+            ).fetchone()[0]
+            if shutil.disk_usage(self.root).free < (pending + 1) * 1024**3:
+                return None
             if db.execute("SELECT COALESCE(SUM(CASE WHEN stem_count=16 THEN 2 ELSE 1 END),0) FROM projects").fetchone()[0] >= LIMIT:
                 return None
             db.execute("INSERT INTO projects(id,name,status) VALUES (?,?,'uploading')",

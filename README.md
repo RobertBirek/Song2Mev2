@@ -16,21 +16,29 @@ W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach.
 - Opcjonalna rezerwowa okładka Spotify wymaga pliku `.secrets/acr/spotify.json` z polami `client_id` i `client_secret`. Spotify używane jest tylko, gdy ACRCloud nie zwróciło okładki, a wynik rozpoznania zawiera identyfikator Spotify.
 - `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsze zadanie może trwać dłużej ze względu na pobranie wag modelu do wolumenu `models`.
 - `SONG2ME_EXTENDED_HARMONY=1` w środowisku Compose udostępnia rozszerzone rozpoznawanie akordów. Najpierw zaktualizuj obraz workera, gdy kolejka jest pusta. LV Chordia korzysta z tej samej kolejki i analizuje ścieżki lokalnie, bez wysyłania nagrania. Po analizie trzeba wczytać propozycję do edytora i jawnie ją zapisać.
-- Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Każdy etap separacji ma limit 60 minut. Biblioteka rezerwuje 1 GiB na nowy projekt, łącznie do 5 GiB.
+- Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Czas i obecność ścieżki audio sprawdzamy przy imporcie, liczbę próbek dodatkowo podczas dekodowania. Każdy etap separacji 4s → 6s ma limit 60 minut. Biblioteka ma 5 miejsc (starsze projekty porównawcze zajmują dwa). Przy imporcie wymaga 1 GiB wolnego miejsca na nowy projekt oraz po 1 GiB na każdy trwający import i projekt oczekujący na separację lub przetwarzany.
 - `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite; kopie wykonuj razem, najlepiej przy zatrzymanym Song2Me.
+
+## Wersje i stan usług
+
+Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W czystym katalogu ustaw `export SONG2ME_VERSION=$(git rev-parse --short=12 HEAD)` przed budowaniem i uruchamianiem Compose. Zachowaj tag oraz ustawienia wdrożenia (w tym `SONG2ME_EXTENDED_HARMONY`) dla kolejnych poleceń. Domyślne `latest` służy do pracy lokalnej. Do powrotu do wcześniejszych obrazów ustaw ich tag i użyj `docker compose up -d --no-build --pull never --wait` po sprawdzeniu zgodności bazy.
+
+`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Kontrola workera sprawdza zajęcie blokady procesu, nie postęp separacji. Gdy zadanie stoi, sprawdź `docker compose logs --tail 100 worker`.
 
 ## Weryfikacja
 
+Wymagane: Node 22, Python 3.12, FFmpeg z ffprobe, pakiety z `requirements.txt`, `httpx`, `playwright` i Chromium (`python3 -m playwright install chromium`). Trzy testy obliczeń wymagają też CPU PyTorch i NumPy. Wersje i kompletne polecenia znajdują się w `.github/workflows/checks.yml`.
+
 ```sh
-cd web && CHOKIDAR_USEPOLLING=1 npm exec vite -- --host 127.0.0.1 --port 5173
+npm --prefix web ci
+npm --prefix web run build
+python3 -m http.server 5173 --bind 127.0.0.1 --directory web/dist
 ```
 
 W drugim terminalu:
 
 ```sh
 python3 -m unittest discover -s tests
-npm --prefix web ci
-npm --prefix web run build
 docker compose config --quiet
 ```
 

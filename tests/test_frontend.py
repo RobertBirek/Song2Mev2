@@ -953,7 +953,8 @@ class FrontendTest(unittest.TestCase):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as wav:
             wav.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
-            wav.writeframes(bytes(44100 * 4))
+            # Ten test sprawdza zapis 16 ustawień, a nie długość odtwarzania.
+            wav.writeframes(bytes(4410 * 4))
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page()
@@ -969,6 +970,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/mix", save)
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_label("Wycisz: C · Pianino").wait_for(timeout=20000)
             page.get_by_label("Wycisz: A · Wokal").click()
             page.get_by_label("Wycisz: B · Gitara").click()
             self.assertEqual(page.get_by_label("Wycisz: A · Wokal").get_attribute("aria-pressed"), "true")
