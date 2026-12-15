@@ -1,0 +1,12 @@
+.coach-scores {display:flex;flex-wrap:wrap;gap:12px;font-size:.86rem}
+.coach-scores div {flex:1;background:#121927;border-radius:8px;padding:10px;white-space:nowrap}
+.coach-scores strong {display:block;font:600 1.65rem "Space Grotesk",sans-serif;color:var(--teal)}
+.coach-legend {display:flex;flex-wrap:wrap;gap:16px;font-size:.85rem;margin:10px 0}
+.coach-legend span:before {content:"";display:inline-block;width:18px;height:4px;background:var(--teal);margin:0 6px 3px 0}
+.coach-legend span+span:before {background:#eeaa7d}
+.melody {overflow:auto;background:#101522;border-radius:10px;font-size:12px;color:#b9c7dc}
+.melody svg {display:block}
+.coach-passage,.coach-history li {padding:10px 0;border-top:1px solid var(--line);font-size:.9rem;overflow-wrap:anywhere}
+.coach-passage {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.coach-passage small,.coach-history small {display:block;font-variant-numeric:tabular-nums;margin:4px 0}
+.coach-history ul {padding:0;list-style:none;max-height:22rem;overflow:auto}

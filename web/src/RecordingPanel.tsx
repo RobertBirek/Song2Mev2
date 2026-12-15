@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { VocalCoach, ScoreHistory } from "./VocalCoach";
+import type { Passage } from "./vocalCoach";
 import type { Buffers, Mix } from "./audio";
 import { capture, compareTake, takeWav, type Settings, type Take } from "./takes";
 import { listTakes, readTake, saveTake, deleteTake, type TakeKey } from "./takeStorage";
@@ -8,11 +10,12 @@ type Props = {
   project: string; context: AudioContext; buffers: Buffers; mix: Mix;
   tempo: number; semitones: number; duration: number; loop: boolean;
   close: () => void; download: (blob: Blob, name: string) => void;
+  practice: (passage: Passage, take: Settings) => Promise<void>;
 };
 const labels = { vocals: "Wokal", guitar: "Gitara" };
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-export function RecordingPanel({ project, context, buffers, mix, tempo, semitones, duration, loop, close, download }: Props) {
+export function RecordingPanel({ project, context, buffers, mix, tempo, semitones, duration, loop, close, download, practice }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const session = useRef<AbortController | null>(null);
   const stop = useRef<() => void>(() => {});
@@ -23,6 +26,11 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   const [seconds, setSeconds] = useState(0);
   const [peak, setPeak] = useState(0);
   const [take, setTake] = useState<Take | null>(null);
+  const [selected, setSelected] = useState<TakeKey | null>(null);
+  const [takeVersion, setTakeVersion] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision(n => n + 1), []);
+  const reference = buffers.vocals || buffers.a_vocals || buffers.b_vocals;
   const [unsaved, setUnsaved] = useState(false);
   const [original, setOriginal] = useState(false);
   const [saved, setSaved] = useState<TakeKey[]>([]);
@@ -87,6 +95,8 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       let number = 1;
       while (names.has(`${labels[part]} ${number}`)) number++;
       setTake({ ...settings, ...result, name: `${labels[part]} ${number}`, shift: 0, gain: 1 });
+      setSelected(null);
+      setTakeVersion(n => n + 1);
       setUnsaved(true);
       if (!result.samples.some(v => Math.abs(v) > 0.0001)) setMessage("Nie wykryto sygnału. Sprawdź wejście mikrofonu.");
     } catch (e) {
@@ -176,7 +186,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       <div className="take-row">
         <label>Nazwa podejścia <input disabled={busy} maxLength={80} value={take.name} onChange={e => edit({ name: e.target.value })} /></label>
         <button disabled={busy || !unsaved || !take.name.trim()} onClick={() => void fileAction(async () => {
-          await saveTake(project, { ...take, name: take.name.trim() });
+          setSelected(await saveTake(project, { ...take, name: take.name.trim() }));
           setSaved(await listTakes(project));
           setUnsaved(false); setMessage("Zapisano na tym urządzeniu.");
         })}>Zapisz podejście</button>
@@ -184,20 +194,33 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
           download(await takeWav(context, take), `${take.name.trim() || "nagranie"}.wav`);
         })}>Pobierz nagranie WAV</button>
       </div>
+      {take.part === "vocals" && reference && <VocalCoach key={`${takeVersion}:${take.shift}`}
+        reference={reference} take={take} savedKey={unsaved ? null : selected} busy={busy}
+        refresh={refresh} practice={passage => void fileAction(async () => {
+          await practice(passage, take);
+          close();
+        })} />}
     </section>}
     {saved.length > 0 && <section><h3>Zapisane podejścia</h3>
       {saved.map(key => <div key={key[1]} className="take-row">
         <button disabled={busy} onClick={() => canDiscard() && void fileAction(async () => {
           const item = await readTake(key);
           if (!item) throw new Error();
-          setTake(item); setUnsaved(false);
+          setTake(item); setUnsaved(false); setSelected(key);
+          setTakeVersion(n => n + 1);
         })}>{key[2]}</button>
         <button disabled={busy} aria-label={`Usuń podejście: ${key[2]}`} onClick={() => {
           if (window.confirm(`Usunąć podejście „${key[2]}” z tego urządzenia?`)) void fileAction(async () => {
             await deleteTake(key);
+            if (selected?.[1] === key[1]) {
+              setSelected(null);
+              if (!unsaved) setTake(null);
+            }
+            refresh();
             setSaved(await listTakes(project));
           });
         }}>Usuń</button>
       </div>)}</section>}
+    <ScoreHistory project={project} revision={revision} />
   </dialog>;
 }

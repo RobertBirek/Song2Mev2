@@ -17,6 +17,10 @@ Kliknij **Odsłuchaj podejście** i przełączaj **Moja partia** / **Partia oryg
 
 **Zapisz podejście** tworzy lokalną kopię w pamięci tej przeglądarki (IndexedDB). Nagrania nie trafiają na serwer ani do kopii zapasowej projektów. Usunięcie projektu w tej przeglądarce lub wyczyszczenie jej danych usuwa lokalne podejścia. **Pobierz nagranie WAV** zapisuje samą partię z korektą i ustawioną głośnością, bez podkładu.
 
+Po nagraniu wokalu wybierz **Oceń śpiew**. Wykres porównuje Twój głos z wyseparowanym wokalem (w projekcie 16-ścieżkowym z grupą A), uwzględniając tempo, transpozycję i korektę nagrania. Intonacja oznacza trafienia w granicach ±50 centów podczas wspólnego śpiewu, pokrycie — część melodii, w której wykryto Twój głos, a rytm — zgodność wejść po pauzach z tolerancją ±120 ms. Chórki lub gitara słyszalna w mikrofonie mogą zaburzyć pomiar. Najlepiej nagrać sam wokal w słuchawkach.
+
+**Ćwicz w pętli** ustawia A–B, tempo i transpozycję zapisanego podejścia. Naciśnij **Odtwórz** albo nagraj kolejną próbę w zakresie A–B. Historia przechowuje lokalnie ostatni wynik każdego zapisanego podejścia. Usunięcie podejścia usuwa też jego wynik.
+
 Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko ścieżkę „Pozostałe”. Po wczytaniu wyniku mikser zachowa wokal, bas i perkusję oraz pokaże gitarę, pianino i resztę pierwotnej ścieżki.
 
 Suwak **Głośność miksu** pod ścieżkami reguluje cały podkład bez zmiany proporcji instrumentów. Ustawienie trafia do zapisanego miksu i jego wariantów. Starsze miksy otwierają się z wartością 100%. Eksport WAV uwzględnia głośność miksu i zachowuje oryginalną tonację i tempo. Opcja wyrównywania głośności setlisty dodatkowo dopasowuje poziom każdego utworu. Eksport mierzy i koduje dźwięk w blokach po 0,4 s; źródłowe ścieżki nadal są dekodowane w całości.

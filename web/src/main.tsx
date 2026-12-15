@@ -829,7 +829,18 @@ function App() {
                setRecordOpen(true);
              }}>Nagraj partię</button>
              {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} context={context.current}
-               buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
+                buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
+                practice={async ({ start, end }, take) => {
+                  const player = engine.current!;
+                  const correction = await player.prepareTempo(take.tempo, take.semitones);
+                  if (engine.current !== player) {
+                    correction?.node.port.close();
+                    return;
+                  }
+                  player.semitones = take.semitones;
+                  player.setTempo(take.tempo, correction, mix, false);
+                  updateLoop(true, { ...mix, start, end }, start);
+                }}
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
              {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
                editorOpen={harmonyOpen} book={bookOpen ? {
