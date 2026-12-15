@@ -29,6 +29,7 @@ class TrackMix(BaseModel):
 
 class Mix(BaseModel):
     tracks: dict[str, TrackMix]
+    master: Annotated[float, Field(ge=0, le=1)] = 1
     start: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
     end: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
 
@@ -636,7 +637,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
     @app.put("/api/projects/{project}/mix", status_code=204)
     def save(project: str, mix: Mix):
         validate_mix(project, mix)
-        if not store.save_mix(project, mix.model_dump_json()):
+        if not store.save_mix(project, mix.model_dump_json(exclude_unset=True)):
             raise HTTPException(404, "Brak gotowego projektu.")
 
     @app.get("/api/projects/{project}/mix-presets")
@@ -651,11 +652,11 @@ def create_app(root: Path, password: str, static: Path | None = None):
         if not name:
             raise HTTPException(422, "Podaj nazwę miksu.")
         validate_mix(project, preset.mix)
-        identifier = store.add_mix_preset(project, name, preset.mix.model_dump_json())
+        identifier = store.add_mix_preset(project, name, preset.mix.model_dump_json(exclude_unset=True))
         if identifier is None:
             ready_project(project)
             raise HTTPException(409, "Miks o tej nazwie już istnieje.")
-        return {"id": identifier, "name": name, "mix": preset.mix.model_dump()}
+        return {"id": identifier, "name": name, "mix": preset.mix.model_dump(exclude_unset=True)}
 
     @app.delete("/api/projects/{project}/mix-presets/{preset}", status_code=204)
     def delete_mix_preset(project: str, preset: str):

@@ -1,5 +1,6 @@
 import fcntl
 import io
+import struct
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,22 @@ class ImportTest(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertTrue(healthy())
 
+    def test_master_is_bounded_and_persists_in_mix_and_preset(self):
+        store = Store(self.root)
+        project = store.reserve("mix.wav")
+        store.update(project, "ready")
+        path = f"/api/projects/{project}"
+        mix = {"master": 1.5, "start": 0, "end": 1, "tracks": {
+            stem: {"gain": 1, "mute": False, "solo": False}
+            for stem in ("vocals", "bass", "drums", "other")
+        }}
+        self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 422)
+        mix["master"] = 0.35
+        self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 204)
+        self.assertEqual(self.client.get("/api/projects").json()[0]["mix"], mix)
+        preset = self.client.post(path + "/mix-presets", json={"name": "Cicho", "mix": mix})
+        self.assertEqual(preset.json()["mix"], mix)
+
 
 class MixerTest(unittest.TestCase):
     def setUp(self):
@@ -105,6 +122,33 @@ class MixerTest(unittest.TestCase):
         page.get_by_role("button", name="Studio", exact=True).click()
         self.assertEqual(page.locator("#gain-vocals").input_value(), "0.4")
         page.get_by_text("Niezapisane zmiany").wait_for()
+
+    def test_export_without_full_render_and_master_gain(self):
+        page = self.page
+        page.evaluate("""() => {
+            window.OfflineAudioContext = class { constructor() { throw Error("full render"); } };
+        }""")
+        page.get_by_text("Pobierz cały miks", exact=False).click()
+        page.get_by_text("Pobierz cały miks", exact=False).click(trial=True)
+        self.assertFalse(page.get_by_text("full render", exact=True).is_visible())
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(struct.pack("<hh", 4096, -2048) * 44101)
+        page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(body=data.getvalue(), content_type="audio/wav"))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        master = page.get_by_role("slider", name="Głośność miksu")
+        self.assertEqual(master.input_value(), "1")
+        master.fill("0.5")
+        with page.expect_download() as downloaded:
+            page.get_by_text("Pobierz cały miks", exact=False).click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual(output.getnframes(), 44101)
+            self.assertEqual(output.readframes(44101), struct.pack("<hh", 8192, -4096) * 44101)
+        page.get_by_role("button", name="Przywróć głośność miksu").click()
+        self.assertEqual(master.input_value(), "1")
 
     def test_edit_during_save_stays_dirty(self):
         page = self.page

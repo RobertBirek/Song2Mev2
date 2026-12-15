@@ -4,6 +4,8 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 
 Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko ścieżkę „Pozostałe”. Po wczytaniu wyniku mikser zachowa wokal, bas i perkusję oraz pokaże gitarę, pianino i resztę pierwotnej ścieżki.
 
+Suwak **Głośność miksu** pod ścieżkami reguluje cały podkład bez zmiany proporcji instrumentów. Ustawienie trafia do zapisanego miksu i jego wariantów. Starsze miksy otwierają się z wartością 100%. Eksport WAV uwzględnia głośność miksu i zachowuje oryginalną tonację i tempo. Opcja wyrównywania głośności setlisty dodatkowo dopasowuje poziom każdego utworu. Eksport mierzy i koduje dźwięk w blokach po 0,4 s; źródłowe ścieżki nadal są dekodowane w całości.
+
 W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.
 
 ## VPS
@@ -20,6 +22,8 @@ W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach.
 - `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite; kopie wykonuj razem, najlepiej przy zatrzymanym Song2Me.
 
 ## Wersje i stan usług
+
+Lokalny plik `.env` w katalogu Compose może przechowywać aktywny tag `SONG2ME_VERSION` i flagę `SONG2ME_EXTENDED_HARMONY`. Uaktualnij tag po sprawdzeniu wdrożenia, żeby kolejne polecenia Compose wskazywały działającą wersję.
 
 Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W czystym katalogu ustaw `export SONG2ME_VERSION=$(git rev-parse --short=12 HEAD)` przed budowaniem i uruchamianiem Compose. Zachowaj tag oraz ustawienia wdrożenia (w tym `SONG2ME_EXTENDED_HARMONY`) dla kolejnych poleceń. Domyślne `latest` służy do pracy lokalnej. Do powrotu do wcześniejszych obrazów ustaw ich tag i użyj `docker compose up -d --no-build --pull never --wait` po sprawdzeniu zgodności bazy.
 

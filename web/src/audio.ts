@@ -7,7 +7,7 @@ export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "pian
 export type Stem = (typeof stems)[number];
 export type TrackId = Stem | `${"a" | "b" | "c"}_${Stem}`;
 export type Track = { gain: number; mute: boolean; solo: boolean };
-export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number };
+export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number; master?: number };
 export type Buffers = Partial<Record<TrackId, AudioBuffer>>;
 type PitchCorrection = { node: StretchNode; latency: number };
 export type VocalTiming = { position: (eventTime: number) => number | null; stop: () => void };
@@ -27,7 +27,7 @@ function addRiffTone(samples: Float32Array, from: number, to: number, rate: numb
 export function volume(mix: Mix, stem: TrackId) {
   const track = mix.tracks[stem]!;
   const hasSolo = Object.values(mix.tracks).some((item) => item?.solo);
-  return track.mute || (hasSolo && !track.solo) ? 0 : track.gain;
+  return track.mute || (hasSolo && !track.solo) ? 0 : track.gain * (mix.master ?? 1);
 }
 
 export class Player {
@@ -411,19 +411,13 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   const last = loopOnly ? Math.min(length, Math.round(mix.end * sampleRate)) : length;
   const frames = last - offset;
   if (frames <= 0) throw new Error("Wybierz prawidłowy fragment.");
-  const context = new OfflineAudioContext(2, frames, sampleRate);
-  for (const stem of Object.keys(buffers) as TrackId[]) {
-    const source = context.createBufferSource();
-    const gain = context.createGain();
-    source.buffer = buffers[stem]!;
-    gain.gain.value = volume(mix, stem);
-    source.connect(gain).connect(context.destination);
-    source.start(0, offset / sampleRate);
+  const tracks = (Object.keys(buffers) as TrackId[]).map((id) => ({
+    buffer: buffers[id]!, gain: volume(mix, id),
+  })).filter(({ gain }) => gain > 0);
+  if (tracks.some(({ buffer }) => buffer.sampleRate !== sampleRate || buffer.length !== length)) {
+    throw new Error("Ścieżki mają różną długość lub częstotliwość próbkowania.");
   }
-  const rendered = await context.startRendering();
-  const left = rendered.getChannelData(0);
-  const right = rendered.getChannelData(1);
-  const encoded = new DataView(new ArrayBuffer(44 + frames * 4));
+  const encoded = new DataView(new ArrayBuffer(44));
   const word = (offset: number, text: string) => {
     [...text].forEach((char, index) => encoded.setUint8(offset + index, char.charCodeAt(0)));
   };
@@ -437,17 +431,39 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   let energy = 0;
   let measuredFrames = 0;
   const blockFrames = Math.round(sampleRate * 0.4);
+  // Two passes keep peak normalization without a second full-length stereo buffer.
+  const left = new Float32Array(blockFrames);
+  const right = new Float32Array(blockFrames);
+  const samples = new Float32Array(blockFrames);
+  function renderBlock(start: number) {
+    const count = Math.min(blockFrames, frames - start);
+    left.fill(0);
+    right.fill(0);
+    for (const { buffer, gain } of tracks) {
+      buffer.copyFromChannel(samples, 0, offset + start);
+      for (let i = 0; i < count; i++) left[i] += samples[i] * gain;
+      if (buffer.numberOfChannels > 1) buffer.copyFromChannel(samples, 1, offset + start);
+      for (let i = 0; i < count; i++) right[i] += samples[i] * gain;
+    }
+    return count;
+  }
+  let nextYield = performance.now() + 16;
+  async function yieldToBrowser() {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    nextYield = performance.now() + 16;
+  }
   for (let start = 0; start < frames; start += blockFrames) {
-    const end = Math.min(start + blockFrames, frames);
+    if (performance.now() >= nextYield) await yieldToBrowser();
+    const count = renderBlock(start);
     let blockEnergy = 0;
-    for (let frame = start; frame < end; frame++) {
+    for (let frame = 0; frame < count; frame++) {
       const l = left[frame], r = right[frame];
       peak = Math.max(peak, Math.abs(l), Math.abs(r));
       if (matchLevel) blockEnergy += (l * l + r * r) / 2;
     }
-    if (blockEnergy > (end - start) * 1e-5) { // Ignore blocks quieter than −50 dBFS RMS.
+    if (blockEnergy > count * 1e-5) { // Ignore blocks quieter than −50 dBFS RMS.
       energy += blockEnergy;
-      measuredFrames += end - start;
+      measuredFrames += count;
     }
   }
   const targetRms = 10 ** (-18 / 20);
@@ -456,9 +472,16 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
     ? Math.min(measuredFrames ? targetRms / Math.sqrt(energy / measuredFrames) : 1, ceiling / peak, 10 ** (18 / 20))
     : 1 / Math.max(1, peak);
   const scale = 32767 * gain;
-  for (let frame = 0; frame < frames; frame++) {
-    encoded.setInt16(44 + frame * 4, Math.round(left[frame] * scale), true);
-    encoded.setInt16(46 + frame * 4, Math.round(right[frame] * scale), true);
+  const parts: BlobPart[] = [encoded.buffer];
+  const pcm = new DataView(new ArrayBuffer(blockFrames * 4));
+  for (let start = 0; start < frames; start += blockFrames) {
+    if (performance.now() >= nextYield) await yieldToBrowser();
+    const count = renderBlock(start);
+    for (let frame = 0; frame < count; frame++) {
+      pcm.setInt16(frame * 4, Math.round(left[frame] * scale), true);
+      pcm.setInt16(frame * 4 + 2, Math.round(right[frame] * scale), true);
+    }
+    parts.push(new Blob([new Uint8Array(pcm.buffer, 0, count * 4)]));
   }
-  return new Blob([encoded.buffer], { type: "audio/wav" });
+  return new Blob(parts, { type: "audio/wav" });
 }

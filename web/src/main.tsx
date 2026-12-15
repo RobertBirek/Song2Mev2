@@ -375,6 +375,7 @@ function App() {
       setSelectedFragment(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
       setMix({
+        master: saved?.master,
         tracks: projectTracks({ ...project, mix: saved }, projectStems),
         start: Math.min(saved?.start ?? 0, player.duration),
         end: Math.min(saved?.end ?? player.duration, player.duration),
@@ -405,12 +406,15 @@ function App() {
     await refresh();
   }
 
-  function trackChange(stem: TrackId, patch: Partial<Track>) {
-    if (!mix) return;
-    const updated = { ...mix, tracks: { ...mix.tracks, [stem]: { ...mix.tracks[stem]!, ...patch } } };
+  function updateLevels(updated: Mix) {
     setMix(updated);
     setDirty(true);
     engine.current?.update(updated);
+  }
+
+  function trackChange(stem: TrackId, patch: Partial<Track>) {
+    if (!mix) return;
+    updateLevels({ ...mix, tracks: { ...mix.tracks, [stem]: { ...mix.tracks[stem]!, ...patch } } });
   }
 
   async function changeTempo(tempo: number) {
@@ -663,6 +667,15 @@ function App() {
                 <div className="loop-region" style={{ left: percent(mix.start), width: percent(mix.end - mix.start), opacity: loop ? 1 : 0.35 }} />
                 <Waveform buffer={engine.current!.buffers[stem]!} color={colors[baseStem(stem)]} /><div className="playhead" style={{ left: percent(time) }} />
               </div></div>)}</div>
+            <div className="master-level">
+              <label htmlFor="master-gain">Głośność miksu</label>
+              <input id="master-gain" type="range" min="0" max="1" step="0.01" value={mix.master ?? 1}
+                aria-valuetext={`${Math.round((mix.master ?? 1) * 100)} procent`}
+                onChange={(event) => updateLevels({ ...mix, master: Number(event.target.value) })} />
+              <output htmlFor="master-gain">{Math.round((mix.master ?? 1) * 100)}%</output>
+              <button type="button" aria-label="Przywróć głośność miksu" disabled={(mix.master ?? 1) === 1}
+                onClick={() => updateLevels({ ...mix, master: 1 })}>↺ 100%</button>
+            </div>
              <div className="transport"><button className="play-button" disabled={!playing && busy === tempoBusy} onClick={toggle} aria-label={playing ? "Pauza" : "Odtwórz"}>{playing ? "Ⅱ" : "▶"}</button><div className="time-display"><strong>{formatTime(time)}</strong><span> / {formatTime(duration)}</span></div>
               <input aria-label="Pozycja odtwarzania" aria-valuetext={`${formatTime(time)} z ${formatTime(duration)}`} type="range" min="0" max={duration} step="0.01" value={time} onChange={(event) => seek(Number(event.target.value))} />
               <div className="loop"><span className="loop-label">PĘTLA</span><button onClick={() => updateLoop(loop, { ...mix, start: Math.min(time, mix.end) })}>A <strong>{formatTime(mix.start)}</strong></button><button onClick={() => updateLoop(loop, { ...mix, end: Math.max(time, mix.start) })}>B <strong>{formatTime(mix.end)}</strong></button><button aria-pressed={loop} disabled={mix.end - mix.start < 0.05} onClick={() => updateLoop(!loop, mix)}>↻ <span>A–B</span></button></div></div>
@@ -761,6 +774,7 @@ function App() {
                 if (dirty && !window.confirm("Miks ma niezapisane zmiany. Wczytać zapisany wariant?")) return;
                 setError("");
                 updateLoop(loop, {
+                  master: saved.master,
                   tracks: projectTracks({ ...active, mix: saved }, projectStems),
                   start: Math.min(saved.start, duration),
                   end: Math.min(saved.end, duration),
