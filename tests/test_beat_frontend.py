@@ -42,6 +42,43 @@ class BeatTest(unittest.TestCase):
         page.get_by_role("button", name="Otwórz", exact=True).first.click()
         page.get_by_label("Solo: Wokal").click()
 
+    def test_snap_bar(self):
+        page = self.page
+        page.get_by_text("Rytm i metronom", exact=True).click()
+        snap = page.get_by_label("Przyciągaj A–B do taktów")
+        self.assertTrue(snap.is_visible())
+        self.assertFalse(snap.is_checked())
+        page.get_by_label("Metrum utworu").select_option("3")
+        page.get_by_label("Początek taktu (s)").fill("0.25")
+        snap.check()
+        a, b, _ = page.locator(".loop button").all()
+
+        def seek(time):
+            page.get_by_label("Pozycja odtwarzania").evaluate("""(el, time) => {
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, time);
+                el.dispatchEvent(new Event('input',{bubbles:true}));
+            }""", time)
+
+        def bounds():
+            with page.expect_request("**/beat/mix") as request:
+                page.get_by_role("button", name="Zapisz miks", exact=True).click()
+            mix = request.value.post_data_json
+            return [mix["start"], mix["end"]]
+
+        seek(1.6)
+        a.click()
+        b.click()
+        self.assertEqual(bounds(), [1.75, 4])
+        seek(7.99)
+        b.click()
+        self.assertEqual(bounds(), [1.75, 8])
+        snap.uncheck()
+        seek(1.6)
+        a.click()
+        self.assertAlmostEqual(bounds()[0], 1.6, places=2)
+        page.get_by_label("Cofnij zmianę miksu").click()
+        self.assertEqual(bounds(), [1.75, 8])
+
     def test_detect_beat_and_follow_slowed_playback(self):
         page = self.page
         panel = page.get_by_text("Rytm i metronom", exact=True)

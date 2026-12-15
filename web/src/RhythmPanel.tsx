@@ -45,6 +45,7 @@ export function RhythmPanel({ player, rhythm, onChange }: Props) {
         onChange({ ...rhythm, anchor, grid: true });
       }}>Tu zaczyna się takt</button>
       <label><input type="checkbox" checked={rhythm.grid} onChange={(e) => onChange({ ...rhythm, grid: e.target.checked })} /> Siatka taktów</label>
+      <label><input type="checkbox" checked={rhythm.snap} onChange={(e) => onChange({ ...rhythm, snap: e.target.checked })} /> Przyciągaj A–B do taktów</label>
       <label><input type="checkbox" checked={rhythm.click} onChange={(e) => onChange({ ...rhythm, click: e.target.checked })} /> Metronom</label>
       <small>Odsłuch: {Number((rhythm.bpm * player.tempo).toFixed(1))} BPM · klik tylko w odsłuchu</small>
     </div>

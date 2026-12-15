@@ -3,10 +3,18 @@ export type Rhythm = {
   beats: number;
   anchor: number;
   grid: boolean;
+  snap: boolean;
   click: boolean;
 };
 
-export const defaultRhythm: Rhythm = { bpm: 120, beats: 4, anchor: 0, grid: false, click: false };
+export const defaultRhythm: Rhythm = { bpm: 120, beats: 4, anchor: 0, grid: false, click: false, snap: false };
+
+export function snapBar(time: number, rhythm: Rhythm, duration: number) {
+  const bar = 60 * rhythm.beats / rhythm.bpm;
+  const nearest = rhythm.anchor + Math.round((time - rhythm.anchor) / bar) * bar;
+  const edge = time < duration / 2 ? 0 : duration;
+  return Math.abs(time - edge) <= Math.abs(time - nearest) ? edge : nearest;
+}
 
 // Find periodic attacks rather than the pitch of a sustained note.
 export function detectBeat(buffer: AudioBuffer) {

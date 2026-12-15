@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
 import { BeatGrid, RhythmPanel } from "./RhythmPanel";
-import { defaultRhythm, type Rhythm } from "./beat";
+import { defaultRhythm, snapBar, type Rhythm } from "./beat";
 import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
@@ -502,6 +502,13 @@ function App() {
     setPlaying(false);
   }
 
+  function markBoundary(key: "start" | "end") {
+    if (!mix) return;
+    const value = rhythm.snap ? snapBar(time, rhythm, duration) : time;
+    const next = { ...mix, [key]: value };
+    if (value !== mix[key] && next.end - next.start >= 0.05) updateLoop(loop, next);
+  }
+
   function updateLoop(enabled: boolean, updated: Mix, position?: number) {
     history.edit(updated);
     applyLoop(enabled, updated, position);
@@ -730,7 +737,11 @@ function App() {
             </div>
              <div className="transport"><button className="play-button" disabled={!playing && busy === tempoBusy} onClick={toggle} aria-label={playing ? "Pauza" : "Odtwórz"}>{playing ? "Ⅱ" : "▶"}</button><div className="time-display"><strong>{formatTime(time)}</strong><span> / {formatTime(duration)}</span></div>
               <input aria-label="Pozycja odtwarzania" aria-valuetext={`${formatTime(time)} z ${formatTime(duration)}`} type="range" min="0" max={duration} step="0.01" value={time} onChange={(event) => seek(Number(event.target.value))} />
-              <div className="loop"><span className="loop-label">PĘTLA</span><button onClick={() => updateLoop(loop, { ...mix, start: Math.min(time, mix.end) })}>A <strong>{formatTime(mix.start)}</strong></button><button onClick={() => updateLoop(loop, { ...mix, end: Math.max(time, mix.start) })}>B <strong>{formatTime(mix.end)}</strong></button><button aria-pressed={loop} disabled={mix.end - mix.start < 0.05} onClick={() => updateLoop(!loop, mix)}>↻ <span>A–B</span></button></div></div>
+              <div className="loop"><span className="loop-label">PĘTLA</span>
+                <button onClick={() => markBoundary("start")}>A <strong>{formatTime(mix.start)}</strong></button>
+                <button onClick={() => markBoundary("end")}>B <strong>{formatTime(mix.end)}</strong></button>
+                <button aria-pressed={loop} disabled={mix.end - mix.start < 0.05} onClick={() => updateLoop(!loop, mix)}>↻ <span>A–B</span></button>
+              </div></div>
            </div>
            <div className="practice-tempo">
              <label htmlFor="practice-tempo">Tempo ćwiczeń</label>
