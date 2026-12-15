@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { SectionsPanel } from "./SectionsPanel";
+import type { Buffers } from "./audio";
+import type { Rhythm } from "./beat";
+import type { Section } from "./sections";
 
 type Bounds = { start: number; end: number };
 export type Fragment = Bounds & { id: string; name: string };
 type Props = {
   projectId: string;
+  buffers: Buffers;
+  rhythm: Rhythm;
+  onSection: (section: Section) => void;
   bounds: Bounds;
   duration: number;
   request: (path: string, init?: RequestInit) => Promise<Response>;
@@ -15,7 +22,8 @@ type Props = {
 
 const mutation = { "X-Song2Me-Request": "1" };
 
-export function SavedFragments({ projectId, bounds, duration, request, onSelect, onSaved, onDeleted, formatTime }: Props) {
+export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, duration, request, onSelect, onSaved, onDeleted, formatTime }: Props) {
+  const details = useRef<HTMLDetailsElement>(null);
   const [opened, setOpened] = useState(false);
   const [fragments, setFragments] = useState<Fragment[] | null>(null);
   const [name, setName] = useState("");
@@ -50,7 +58,14 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
     finally { setBusy(false); }
   }
 
-  return <details className="saved-fragments" onToggle={(event) => setOpened(event.currentTarget.open)}>
+  return <>
+    <SectionsPanel key={`${rhythm.bpm}:${rhythm.beats}:${rhythm.anchor}:${Object.keys(buffers).length}`}
+      buffers={buffers} rhythm={rhythm} formatTime={formatTime} onSelect={(section) => {
+        onSection(section);
+        setName(section.name);
+        details.current!.open = true;
+      }} />
+    <details ref={details} className="saved-fragments" onToggle={(event) => setOpened(event.currentTarget.open)}>
     <summary>Zapisane fragmenty</summary>
     <form onSubmit={(event) => {
       event.preventDefault();
@@ -62,7 +77,7 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
         });
         const saved: Fragment = await result.json();
         setFragments((items) => [...(items ?? []), saved].sort((a, b) => a.start - b.start));
-        setName("");
+        setName(current => current === name ? "" : current);
         if (mounted.current) onSaved?.(saved);
       });
     }}>
@@ -85,5 +100,6 @@ export function SavedFragments({ projectId, bounds, duration, request, onSelect,
           })}>Usuń</button>
       </li>)}
     </ul>}
-  </details>;
+    </details>
+  </>;
 }

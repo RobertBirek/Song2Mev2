@@ -1,0 +1,97 @@
+import io
+import math
+import struct
+import unittest
+import wave
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def audio(levels):
+    data = io.BytesIO()
+    with wave.open(data, "wb") as target:
+        target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        for level in levels:
+            period = struct.pack("<80h", *(round(level * math.sin(math.tau * i / 80)) for i in range(80)))
+            target.writeframes(period * 800)
+    return data.getvalue()
+
+
+class SectionsTest(unittest.TestCase):
+    def setUp(self):
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch()
+        self.addCleanup(browser.close)
+        page = self.page = browser.new_page()
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.route("**/api/**", lambda route: route.fulfill(json=[]))
+        page.route("**/api/projects", lambda route: route.fulfill(json=[
+            {"id": key, "name": key + ".wav", "status": "ready", "stem_count": 2, "mix": None}
+            for key in ("song", "silence", "tone")]))
+
+        def stem(route):
+            project, _, track = route.request.url.split("/")[-3:]
+            levels = [0 if project == "silence" else 3000] * 5
+            if project == "song":
+                levels = [0, 2200, 8500, 2200, 8500] if track == "vocals" else [2000, 3000, 6000, 3000, 6000]
+            route.fulfill(body=audio(levels), content_type="audio/wav")
+
+        page.route("**/api/projects/*/stems/*", stem)
+        page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        page.get_by_role("button", name="Otwórz", exact=True).first.click()
+        page.get_by_label("Wycisz: Wokal").click()
+        self.panel = page.get_by_text("Części utworu", exact=True)
+        self.assertTrue(self.panel.is_visible())
+        self.panel.click()
+        self.analyze = page.get_by_role("button", name="Rozpoznaj części")
+        self.analyze.click()
+
+    def test_repeated_chorus(self):
+        p = self.page
+        posts = []
+
+        def fragments(route):
+            if route.request.method == "POST":
+                posts.append(route.request.post_data_json)
+                route.fulfill(status=201, json={"id": "new", **posts[-1]})
+            else:
+                route.fulfill(json=[])
+
+        p.route("**/api/projects/song/fragments", fragments)
+        p.set_viewport_size({"width": 320, "height": 844})
+        choruses = p.get_by_role("button", name="Refren")
+        self.assertEqual([button.inner_text().split("–")[0].split()[-1] for button in choruses.all()],
+                         ["0:16", "0:32"])
+        self.assertEqual(p.evaluate("document.documentElement.scrollWidth"), 320)
+        choruses.last.click()
+        expect(p.get_by_label("Pozycja odtwarzania")).to_have_value("32")
+        expect(p.locator(".loop button").last).to_have_attribute("aria-pressed", "true")
+        self.assertEqual(p.locator(".loop strong").all_text_contents(), ["0:32", "0:40"])
+        name = p.get_by_label("Nazwa fragmentu")
+        expect(name).to_have_value("Refren")
+        name.fill("Finał")
+        p.get_by_label("Pozycja odtwarzania").press("ArrowRight")
+        p.locator(".loop button").first.click()
+        self.analyze.click()
+        self.assertEqual(posts, [])
+        p.get_by_role("button", name="Zapisz fragment A–B").click()
+        expect(p.get_by_role("button", name="Finał", exact=True)).to_be_visible()
+        self.assertEqual(posts, [{"start": 32.01, "end": 40, "name": "Finał"}])
+        p.get_by_text("Rytm i metronom", exact=True).click()
+        p.get_by_label("Metrum utworu").select_option("3")
+        expect(choruses).to_have_count(0)
+
+    def test_silence_and_project_switch(self):
+        p = self.page
+        p.get_by_role("button", name="Refren").last.click()
+        for project in ("silence", "tone"):
+            p.get_by_role("button", name="Projekty", exact=True).click()
+            p.locator(".projects li").filter(has_text=project + ".wav").get_by_text("Otwórz", exact=True).click()
+            self.panel.click()
+            expect(p.locator(".section-list button")).to_have_count(0)
+            p.get_by_text("Zapisane fragmenty", exact=True).click()
+            expect(p.get_by_label("Nazwa fragmentu")).to_have_value("")
+            self.analyze.click()
+            expect(p.get_by_text("Brak wyraźnych zmian", exact=False)).to_be_visible()
+            expect(p.locator(".section-list button")).to_have_count(0)

@@ -848,6 +848,10 @@ function App() {
                 });
               }} />
              <SavedFragments key={active.id} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
+              buffers={engine.current.buffers} rhythm={rhythm} onSection={({ start, end }) => {
+                setSelectedFragment(null);
+                updateLoop(true, { ...mix, start, end }, start);
+              }}
               duration={duration} request={request} formatTime={formatTime}
               onSaved={(fragment) => {
                 const current = latestKaraoke.current.mix;

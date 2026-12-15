@@ -12,6 +12,10 @@ Zielony suwak **L–P** ustawia panoramę instrumentu. Kliknij wartość obok su
 
 W panelu **Rytm i metronom** kliknij **Wykryj BPM**. Przeglądarka szuka stałego pulsu w pierwszych 90 sekundach perkusji (lub podkładu) w zakresie 60–190 BPM. To przybliżenie: przy zmiennym tempie lub synkopach popraw BPM ręcznie. Wybierz metrum 2/4, 3/4 albo 4/4 i użyj **Tu zaczyna się takt** na pierwszym uderzeniu. Siatka pokazuje takty, a na długich nagraniach grupy taktów. Metronom podąża za pętlą, tempem i drabinką. Ustawienia rytmu dotyczą bieżącego odsłuchu.
 
+Włącz **Przyciągaj A–B do taktów**, aby przyciski A i B wybierały najbliższy początek taktu lub krawędź nagrania. Jeśli nowa granica skróciłaby pętlę poniżej 0,05 s, pozostanie poprzednia.
+
+Po ustawieniu rytmu wybierz **Części utworu → Rozpoznaj części**. Przeglądarka porównuje poziomy instrumentów w kolejnych taktach przed wyciszeniem i regulacją głośności (w porównaniu modeli bierze grupę A). Podobne, głośne partie wokalne mogą być refrenami. To sugestie: podobna aranżacja różnych melodii, zmienne tempo i krótkie partie mogą zmylić analizę. Wybierz odcinek, popraw A i B oraz nazwę, a następnie kliknij **Zapisz fragment A–B**. Ponowna analiza nie zmienia zapisanych fragmentów.
+
 Zaznacz **Eksportuj z tempem i tonacją odsłuchu**, aby przetworzyć cały miks lub A–B przed pobraniem WAV. Tempo jest stałe, pobierane w momencie kliknięcia. Metronom, odliczanie i przewodnik nutowy nie trafiają do pliku. Zmiana tempa lub tonacji wymaga AudioWorklet i dodatkowej pamięci na przetworzone stereo. Standardowy eksport i setlisty zachowują źródłowe tempo i tonację.
 
 W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.

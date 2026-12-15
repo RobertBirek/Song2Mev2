@@ -5,6 +5,10 @@
 .beat-grid{position:absolute;inset:0;pointer-events:none}
 .rhythm-panel{border-block:1px solid var(--line);margin:12px 0;padding:12px 0}
 .rhythm-panel summary{cursor:pointer;font-weight:600}
+.section-strip{display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;margin:12px 0}
+.section-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:6px;max-height:18rem;overflow:auto;padding:3px}
+.section-list button{display:flex;justify-content:space-between;align-items:center;gap:6px;border-left:4px solid;min-height:44px}
+.section-list small{font-variant-numeric:tabular-nums;color:var(--muted)}
 .rhythm-panel label{display:flex;align-items:center;gap:6px;min-height:36px}
 .rhythm-panel .practice-tempo input[type=number]{width:10ch}
 .rhythm-panel p{font-size:.86rem;color:var(--teal)}
