@@ -40,12 +40,17 @@ export async function loadProjectStems(
   audio: BaseAudioContext,
   request: (path: string) => Promise<Response>,
   progress?: (done: number, stem: TrackId) => void,
+  unchanged?: Pick<Buffers, "vocals" | "bass" | "drums">,
 ): Promise<Buffers> {
   const buffers: Buffers = {};
   for (const [index, stem] of ids.entries()) {
     progress?.(index, stem);
-    const response = await request(`/api/projects/${encodeURIComponent(projectId)}/stems/${stem}`);
-    buffers[stem] = await audio.decodeAudioData(await response.arrayBuffer());
+    const cached = stem === "vocals" || stem === "bass" || stem === "drums" ? unchanged?.[stem] : undefined;
+    if (cached) buffers[stem] = cached;
+    else {
+      const response = await request(`/api/projects/${encodeURIComponent(projectId)}/stems/${stem}`);
+      buffers[stem] = await audio.decodeAudioData(await response.arrayBuffer());
+    }
     progress?.(index + 1, stem);
   }
   return buffers;

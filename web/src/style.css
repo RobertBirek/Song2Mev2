@@ -1,4 +1,21 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+.pan-control,.mix-monitor,.stereo-meter [role=meter]{display:flex;align-items:center;gap:6px;color:var(--muted);font:600 .68rem 'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums}
+.pan-control{grid-column:1/-1;min-width:0}
+.pan-control input[type=range]{width:0;flex:1;height:24px;accent-color:var(--teal);margin:0}
+.pan-control button{font:inherit;padding:2px;width:50px;min-height:26px}
+.pan-control button:disabled{opacity:1;color:var(--muted);background:transparent;border-color:transparent}
+.mix-monitor{padding:9px 22px;gap:10px}
+.mix-monitor button{padding:7px 12px;font-size:.78rem}
+.stereo-meter{flex:1;display:grid;gap:2px;margin-left:10px}
+.stereo-meter [role=meter] span{flex:1;height:8px;background:linear-gradient(to right,var(--teal) 0 80%,#e1c66c 80% 95%,#f29b92 95%);position:relative}
+.stereo-meter [role=meter] span:before,.stereo-meter [role=meter] span:after{content:"";position:absolute;inset:0}
+.stereo-meter [role=meter] span:before{left:var(--level,0%);background:var(--line)}
+.stereo-meter [role=meter] span:after{background:repeating-linear-gradient(90deg,transparent 0 calc(2.5% - 2px),var(--panel) calc(2.5% - 2px) 2.5%)}
+.stereo-meter [role=meter].overload span:after{border-right:6px solid #ff635c}
+@media(max-width:600px){.mix-monitor{padding:10px 12px;flex-wrap:wrap;gap:6px}.stereo-meter{order:-2;flex-basis:75%;margin:0}.mix-monitor>span{order:-1}.mix-monitor button{flex:1}.pan-control{gap:3px}.pan-control button{min-height:36px;width:44px}.pan-control input[type=range]{height:36px}}
+.mixer-card .mixer-top>div:first-child{min-width:0}
+.mixer-card .mixer-meta{align-items:center;flex-shrink:0}
+@media(max-width:600px){.mixer-card .mixer-meta span{display:none}.mixer-card .timeline-header{grid-template-columns:133px minmax(0,1fr);padding-right:8px}.timeline-ruler span:nth-child(even){display:none}}
 .master-level{display:flex;align-items:center;gap:14px;padding:8px 22px;background:var(--panel2);border-block:1px solid var(--line);font-size:.82rem}
 .master-level label{font-weight:600}
 .master-level input{flex:1;min-width:0;accent-color:var(--teal);height:32px}

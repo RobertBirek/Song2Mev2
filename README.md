@@ -6,6 +6,10 @@ Opcjonalnie wybierz „Wydziel gitarę i pianino”. Demucs 6s przetworzy tylko 
 
 Suwak **Głośność miksu** pod ścieżkami reguluje cały podkład bez zmiany proporcji instrumentów. Ustawienie trafia do zapisanego miksu i jego wariantów. Starsze miksy otwierają się z wartością 100%. Eksport WAV uwzględnia głośność miksu i zachowuje oryginalną tonację i tempo. Opcja wyrównywania głośności setlisty dodatkowo dopasowuje poziom każdego utworu. Eksport mierzy i koduje dźwięk w blokach po 0,4 s; źródłowe ścieżki nadal są dekodowane w całości.
 
+Zielony suwak **L–P** ustawia panoramę instrumentu. Kliknij wartość obok suwaka, aby wrócić na środek. Panorama jest zapisywana w miksie i wariantach, działa też przy eksporcie. Mierniki L i P pokazują szczyty od −60 do 0 dBFS. Jeśli zapala się czerwony wskaźnik, obniż głośność miksu.
+
+**Cofnij** i **Ponów** obejmują ostatnie 50 zmian miksu, w tym ustawienia ścieżek i granice A–B. Jedno przeciągnięcie suwaka to jedna zmiana. Historia jest lokalna dla otwartego miksera i zeruje się przy zmianie projektu lub załadowaniu nowego zestawu ścieżek.
+
 W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.
 
 ## VPS

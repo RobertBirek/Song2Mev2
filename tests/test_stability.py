@@ -86,6 +86,9 @@ class ImportTest(unittest.TestCase):
         }}
         self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 422)
         mix["master"] = 0.35
+        mix["tracks"]["vocals"]["pan"] = -1.01
+        self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 422)
+        mix["tracks"]["vocals"]["pan"] = -0.75
         self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 204)
         self.assertEqual(self.client.get("/api/projects").json()[0]["mix"], mix)
         preset = self.client.post(path + "/mix-presets", json={"name": "Cicho", "mix": mix})
@@ -102,7 +105,7 @@ class MixerTest(unittest.TestCase):
         page.set_default_timeout(20000)
         page.route("**/api/**", lambda route: route.fulfill(json=[]))
         page.route("**/api/projects", lambda route: route.fulfill(json=[
-            {"id": key, "name": key + ".wav", "status": "ready", "mix": None} for key in ("one", "two")
+            {"id": key, "name": key + ".wav", "status": "ready", "mix": None, "stem_count": 4} for key in ("one", "two")
         ]))
         page.route("**/api/projects/one/stems/*", lambda route: route.fulfill(body=wav(), content_type="audio/wav"))
         page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(status=404, json={"detail": "Brak audio"}))
@@ -159,6 +162,70 @@ class MixerTest(unittest.TestCase):
         page.locator("#gain-vocals").fill("0.7")
         pending[0].fulfill(status=204)
         page.get_by_text("Zapisz miks", exact=True).click(trial=True)
+        self.assertIn("Niezapisane zmiany", page.locator(".save-state").inner_text())
+
+    def test_mix_history_respects_save_and_discards_redo_after_edit(self):
+        page = self.page
+        undo = page.get_by_role("button", name="Cofnij zmianę miksu")
+        redo = page.get_by_role("button", name="Ponów zmianę miksu")
+        self.assertTrue(undo.is_visible())
+        page.get_by_text("Zapisz miks", exact=True).click()
+        page.get_by_text("Zapisano ustawienia miksu.").wait_for()
+        page.locator("#master-gain").fill("0.3")
+        undo.click()
+        self.assertEqual(page.locator("#master-gain").input_value(), "1")
+        self.assertIn("Ustawienia zapisane", page.locator(".save-state").inner_text())
+        redo.click()
+        self.assertEqual(page.locator("#master-gain").input_value(), "0.3")
+        undo.click()
+        page.get_by_label("Wycisz: Bas").click()
+        self.assertTrue(redo.is_disabled())
+        undo.click()
+        self.assertEqual(page.get_by_label("Wycisz: Bas").get_attribute("aria-pressed"), "false")
+
+    def test_pan_moves_audio_on_meters_and_in_wav(self):
+        page = self.page
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(struct.pack("<hh", 4096, 2048) * 44100)
+        page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(body=data.getvalue(), content_type="audio/wav"))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        page.get_by_label("Solo: Wokal").click()
+        pan = page.get_by_role("slider", name="Panorama: Wokal")
+        self.assertTrue(pan.is_visible())
+        pan.fill("-1")
+        page.get_by_role("button", name="A–B", exact=False).filter(has_text="↻").click()
+        page.get_by_role("button", name="Odtwórz", exact=True).click()
+        for side, sign in (("L", "-1"), ("P", "1")):
+            pan.fill(sign)
+            page.wait_for_function("""side => {
+                const [l, r] = [...document.querySelectorAll('[role=meter]')].map(e => Number(e.ariaValueNow));
+                return side === 'L' ? l > -16 && r <= -60 : r > -16 && l <= -60;
+            }""", arg=side)
+            with page.expect_download() as downloaded:
+                page.get_by_text("Pobierz cały miks", exact=False).click()
+            with wave.open(str(downloaded.value.path())) as output:
+                self.assertEqual(struct.unpack("<hh", output.readframes(1)), (6144, 0) if side == "L" else (0, 6144))
+        page.get_by_role("button", name="Pauza", exact=True).click()
+        page.wait_for_function("() => [...document.querySelectorAll('[role=meter]')].every(e => e.ariaValueNow === '-60')")
+
+    def test_refinement_reuses_only_unchanged_audio(self):
+        page = self.page
+        fetched = []
+        page.route("**/api/projects", lambda route: route.fulfill(json=[{
+            "id": "one", "name": "one.wav", "status": "ready", "mix": None,
+            "stem_count": 4, "refinement": {"status": "ready"},
+        }]))
+        page.route("**/api/projects/one/stems/*", lambda route: (
+            fetched.append(route.request.url.split("/")[-1]), route.fulfill(body=wav(), content_type="audio/wav")))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.get_by_role("button", name="Wczytaj gitarę i pianino").click()
+        page.locator("#gain-guitar").wait_for()
+        self.assertCountEqual(fetched, ["other", "piano", "guitar"])
+        self.assertEqual(page.locator("#gain-vocals").input_value(), "0.4")
         self.assertIn("Niezapisane zmiany", page.locator(".save-state").inner_text())
 
     def test_cancel_loading_returns_to_previous_mix(self):

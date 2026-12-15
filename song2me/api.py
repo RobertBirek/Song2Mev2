@@ -23,6 +23,7 @@ from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES,
 
 class TrackMix(BaseModel):
     gain: Annotated[float, Field(ge=0, le=1)]
+    pan: Annotated[float, Field(ge=-1, le=1)] = 0
     mute: bool
     solo: bool
 

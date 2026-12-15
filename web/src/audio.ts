@@ -6,7 +6,7 @@ import type { StretchNode } from "signalsmith-stretch";
 export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "piano", "other"] as const;
 export type Stem = (typeof stems)[number];
 export type TrackId = Stem | `${"a" | "b" | "c"}_${Stem}`;
-export type Track = { gain: number; mute: boolean; solo: boolean };
+export type Track = { gain: number; mute: boolean; solo: boolean; pan?: number };
 export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number; master?: number };
 export type Buffers = Partial<Record<TrackId, AudioBuffer>>;
 type PitchCorrection = { node: StretchNode; latency: number };
@@ -31,7 +31,10 @@ export function volume(mix: Mix, stem: TrackId) {
 }
 
 export class Player {
-  private nodes: { source: AudioBufferSourceNode; gain: GainNode; stem: TrackId }[] = [];
+  private nodes: { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode; stem: TrackId }[] = [];
+  private output: GainNode | null = null;
+  private analysers: AnalyserNode[] = [];
+  private readonly meterData = new Float32Array(4096);
   private previewSource: AudioBufferSourceNode | null = null;
   private riffGuide: (Bounds & { buffer: AudioBuffer }) | null = null;
   private riffVoice: AudioBufferSourceNode | null = null;
@@ -125,9 +128,34 @@ export class Player {
   }
 
   update(mix: Mix) {
-    this.nodes.forEach(({ gain, stem }) => {
+    this.nodes.forEach(({ gain, pan, stem }) => {
       gain.gain.setTargetAtTime(volume(mix, stem), this.context.currentTime, 0.008);
+      pan.pan.setTargetAtTime(mix.tracks[stem]!.pan ?? 0, this.context.currentTime, 0.008);
     });
+  }
+
+  peakDb(channel: number) {
+    const analyser = this.analysers[channel];
+    if (!analyser) return -60;
+    analyser.getFloatTimeDomainData(this.meterData);
+    let peak = 0.001;
+    for (let i = 0; i < this.meterData.length; i++) peak = Math.max(peak, Math.abs(this.meterData[i]));
+    return 20 * Math.log10(peak);
+  }
+
+  private connectOutput() {
+    const bus = this.context.createGain();
+    const splitter = this.context.createChannelSplitter(2);
+    bus.connect(this.context.destination);
+    bus.connect(splitter);
+    this.analysers = [0, 1].map((channel) => {
+      const analyser = this.context.createAnalyser();
+      analyser.fftSize = this.meterData.length;
+      splitter.connect(analyser, channel);
+      return analyser;
+    });
+    this.output = bus;
+    return bus;
   }
 
   async preparePractice(settings: PracticeSettings) {
@@ -179,7 +207,8 @@ export class Player {
     this.origin = lead + 4 * beat;
     const start = this.origin - (correction?.latency ?? 0);
     if (beat) this.scheduleCountIn(lead, beat);
-    const destination = correction?.node ?? this.context.destination;
+    const bus = this.connectOutput();
+    const destination = correction?.node ?? bus;
     const tempo = this.tempo;
     const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
       this.practice.completed, this.practice.partial, this.practice.settings) : null;
@@ -189,7 +218,7 @@ export class Player {
       const output = this.context.createGain();
       output.gain.value = 0;
       output.gain.setValueAtTime(1, this.origin);
-      correction.node.connect(output).connect(this.context.destination);
+      correction.node.connect(output).connect(bus);
       this.pitchOutput = output;
     }
     if (timeline && correction) {
@@ -210,13 +239,17 @@ export class Player {
         source.playbackRate.setValueAtTime(leg.tempo, leg.at - (correction?.latency ?? 0));
       }
       gain.gain.value = volume(mix, stem);
+      const pan = this.context.createStereoPanner();
+      // Treat mono sources as dual mono, just like the stereo WAV export.
+      pan.channelCountMode = "explicit";
+      pan.pan.value = mix.tracks[stem]!.pan ?? 0;
       if (this.loop) {
         source.loop = true;
         [source.loopStart, source.loopEnd] = this.loop;
       }
-      source.connect(gain).connect(destination);
+      source.connect(gain).connect(pan).connect(destination);
       source.start(start, this.offset);
-      return { source, gain, stem };
+      return { source, gain, pan, stem };
     });
     this.playing = true;
     if (this.riffGuide?.start === mix.start && this.riffGuide.end === mix.end) this.startRiffVoice();
@@ -234,12 +267,16 @@ export class Player {
     this.countIn = [];
     this.stopPreview();
     this.stopRiffVoice();
-    this.nodes.forEach(({ source, gain }) => {
+    this.nodes.forEach(({ source, gain, pan }) => {
       source.stop();
       source.disconnect();
       gain.disconnect();
+      pan.disconnect();
     });
     this.nodes = [];
+    this.output?.disconnect();
+    this.output = null;
+    this.analysers = [];
     if (this.pitchOutput) {
       (this.practice?.correction ?? this.pitchCorrection)?.node.disconnect();
       this.pitchOutput.disconnect();
@@ -340,7 +377,7 @@ export class Player {
       source.loop = true;
       source.loopEnd = guide.end - guide.start;
     }
-    source.connect(correction?.node ?? this.context.destination);
+    source.connect(correction?.node ?? this.output!);
     source.onended = () => {
       source.disconnect();
       if (this.riffVoice === source) this.riffVoice = null;
@@ -411,9 +448,11 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   const last = loopOnly ? Math.min(length, Math.round(mix.end * sampleRate)) : length;
   const frames = last - offset;
   if (frames <= 0) throw new Error("Wybierz prawidłowy fragment.");
-  const tracks = (Object.keys(buffers) as TrackId[]).map((id) => ({
-    buffer: buffers[id]!, gain: volume(mix, id),
-  })).filter(({ gain }) => gain > 0);
+  const tracks = (Object.keys(buffers) as TrackId[]).map((id) => {
+    const pan = mix.tracks[id]!.pan ?? 0;
+    const angle = Math.abs(pan) * Math.PI / 2;
+    return { buffer: buffers[id]!, gain: volume(mix, id), pan, cross: Math.sin(angle), direct: Math.cos(angle) };
+  }).filter(({ gain }) => gain > 0);
   if (tracks.some(({ buffer }) => buffer.sampleRate !== sampleRate || buffer.length !== length)) {
     throw new Error("Ścieżki mają różną długość lub częstotliwość próbkowania.");
   }
@@ -439,11 +478,16 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
     const count = Math.min(blockFrames, frames - start);
     left.fill(0);
     right.fill(0);
-    for (const { buffer, gain } of tracks) {
+    for (const { buffer, gain, pan, cross, direct } of tracks) {
+      // StereoPannerNode's stereo law folds the far channel into the near one.
       buffer.copyFromChannel(samples, 0, offset + start);
-      for (let i = 0; i < count; i++) left[i] += samples[i] * gain;
+      const leftGain = pan > 0 ? direct * gain : gain;
+      for (let i = 0; i < count; i++) left[i] += samples[i] * leftGain;
+      if (pan > 0) for (let i = 0; i < count; i++) right[i] += samples[i] * gain * cross;
       if (buffer.numberOfChannels > 1) buffer.copyFromChannel(samples, 1, offset + start);
-      for (let i = 0; i < count; i++) right[i] += samples[i] * gain;
+      const rightGain = pan < 0 ? direct * gain : gain;
+      for (let i = 0; i < count; i++) right[i] += samples[i] * rightGain;
+      if (pan < 0) for (let i = 0; i < count; i++) left[i] += samples[i] * gain * cross;
     }
     return count;
   }

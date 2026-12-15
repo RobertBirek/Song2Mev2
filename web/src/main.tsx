@@ -19,6 +19,8 @@ import { Setlist } from "./Setlist";
 import type { SetlistTarget } from "./Setlist";
 import { loadProjectStems, projectTrackIds, projectTracks } from "./projectAudio";
 import { MixPresets } from "./MixPresets";
+import { StereoMeter } from "./StereoMeter";
+import { useMixHistory } from "./useMixHistory";
 import { useSetlists } from "./useSetlists";
 import "./style.css";
 import "./karaoke.css";
@@ -90,7 +92,8 @@ function App() {
   const currentSetlist = savedSetlists.current;
   const setlist = currentSetlist.project_ids;
   const [active, setActive] = useState<Project | null>(null);
-  const [mix, setMix] = useState<Mix | null>(null);
+  const history = useMixHistory();
+  const { mix, dirty } = history;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
@@ -101,7 +104,6 @@ function App() {
   const [search, setSearch] = useState("");
   const [youtubeLink, setYoutubeLink] = useState("");
   const [youtubeImportLink, setYoutubeImportLink] = useState("");
-  const [dirty, setDirty] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SongMetadata>(emptyMetadata);
@@ -362,7 +364,7 @@ function App() {
         (path) => request(path, { signal: controller.signal }), (done, stem) => {
         controller.signal.throwIfAborted();
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
-      });
+      }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
       const player = new Player(audio, buffers);
       const saved = sameProject ? latestKaraoke.current.mix : project.mix;
       engine.current?.dispose();
@@ -374,15 +376,14 @@ function App() {
       setRiffOpen(false);
       setSelectedFragment(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
-      setMix({
+      history.reset({
         master: saved?.master,
         tracks: projectTracks({ ...project, mix: saved }, projectStems),
         start: Math.min(saved?.start ?? 0, player.duration),
         end: Math.min(saved?.end ?? player.duration, player.duration),
-      });
+      }, sameProject && dirty);
       setActive(project);
       setView("studio");
-      if (!sameProject) setDirty(false);
     } catch (problem) {
       if (!controller.signal.aborted) throw problem;
     } finally {
@@ -397,8 +398,8 @@ function App() {
       method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify(mix),
     });
     setActive({ ...active, mix });
+    history.markSaved(mix);
     if (latestKaraoke.current.mix === mix) {
-      setDirty(false);
       setMessage("Zapisano ustawienia miksu.");
     } else {
       setMessage("Zapisano poprzednią wersję. Nowsze zmiany wymagają zapisu.");
@@ -407,9 +408,15 @@ function App() {
   }
 
   function updateLevels(updated: Mix) {
-    setMix(updated);
-    setDirty(true);
+    history.edit(updated);
     engine.current?.update(updated);
+  }
+
+  function stepMix(direction: -1 | 1) {
+    const next = history.step(direction);
+    if (!next || !mix) return;
+    if (next.start !== mix.start || next.end !== mix.end) applyLoop(loop, next);
+    else engine.current?.update(next);
   }
 
   function trackChange(stem: TrackId, patch: Partial<Track>) {
@@ -487,12 +494,15 @@ function App() {
   }
 
   function updateLoop(enabled: boolean, updated: Mix, position?: number) {
+    history.edit(updated);
+    applyLoop(enabled, updated, position);
+  }
+
+  function applyLoop(enabled: boolean, updated: Mix, position?: number) {
     const shouldLoop = enabled && updated.end - updated.start >= 0.05;
     const changed = !shouldLoop || updated.start !== mix?.start || updated.end !== mix?.end;
     if (changed) pendingPractice.current?.abort();
     setLoop(shouldLoop);
-    setMix(updated);
-    setDirty(true);
     const player = engine.current;
     if (!player) return;
     if (player.practiceProgress && changed) {
@@ -531,7 +541,7 @@ function App() {
       engine.current = null;
       setPlaying(false);
       setActive(null);
-      setDirty(false);
+      history.reset(null);
     }
     await refresh();
   }
@@ -652,7 +662,12 @@ function App() {
           <button className="primary" onClick={() => setView("projects")}>Przejdź do projektów <span>→</span></button>
           {projects.some((project) => project.status === "ready") && <div className="quick-projects"><div className="section-label">GOTOWE DO ODTWORZENIA</div>{list}</div>}
         </div> : <>
-          <div className="mixer-card">
+          <div className="mixer-card" onPointerDownCapture={(event) => {
+            if (event.target instanceof HTMLInputElement && event.target.type === "range") {
+              event.target.setPointerCapture(event.pointerId);
+              history.beginDrag();
+            }
+          }} onLostPointerCapture={history.endDrag} onPointerCancel={history.endDrag} onPointerUpCapture={history.endDrag}>
             <div className="mixer-top"><div><span className="section-label">AKTYWNY PROJEKT</span><strong>{active.name}</strong></div><div className="mixer-meta"><span>{projectStems.length} ŚCIEŻKI</span><span>WAV · 44.1 kHz</span><button onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects"); }}>Oryginał</button></div></div>
             {active.stem_count === 16 && <div aria-label="Grupy porównania">
               {(["a", "b", "c"] as Group[]).map((g) => <div key={g}>{groupNames[g]}</div>)}
@@ -662,11 +677,28 @@ function App() {
             <div className="tracks">{projectStems.map((stem, index) => <div className={`track ${mix.tracks[stem]!.mute ? "is-muted" : ""}`} key={stem}>
               <div className="track-controls"><div className="track-name"><span className="track-number">{String(index + 1).padStart(2, "0")}</span><span className="track-color" style={{ background: colors[baseStem(stem)] }} /><label htmlFor={`gain-${stem}`}>{trackLabel(stem)}</label></div>
                 <div className="track-buttons"><button aria-pressed={mix.tracks[stem]!.mute} aria-label={`Wycisz: ${trackLabel(stem)}`} onClick={() => trackChange(stem, { mute: !mix.tracks[stem]!.mute })}>M</button><button aria-pressed={mix.tracks[stem]!.solo} aria-label={`Solo: ${trackLabel(stem)}`} onClick={() => trackChange(stem, { solo: !mix.tracks[stem]!.solo })}>S</button></div>
-                <div className="gain"><input id={`gain-${stem}`} type="range" min="0" max="1" step="0.01" value={mix.tracks[stem]!.gain} aria-valuetext={`${Math.round(mix.tracks[stem]!.gain * 100)} procent`} onChange={(event) => trackChange(stem, { gain: Number(event.target.value) })} /><output>{Math.round(mix.tracks[stem]!.gain * 100)}%</output></div></div>
+                <div className="gain"><input id={`gain-${stem}`} type="range" min="0" max="1" step="0.01" value={mix.tracks[stem]!.gain} aria-valuetext={`${Math.round(mix.tracks[stem]!.gain * 100)} procent`} onChange={(event) => trackChange(stem, { gain: Number(event.target.value) })} /><output>{Math.round(mix.tracks[stem]!.gain * 100)}%</output></div>
+                <div className="pan-control">
+                  <span>L</span>
+                  <input aria-label={`Panorama: ${trackLabel(stem)}`} type="range" min="-1" max="1" step="0.01"
+                    value={mix.tracks[stem]!.pan ?? 0} aria-valuetext={panLabel(mix.tracks[stem]!.pan)}
+                    onChange={(event) => trackChange(stem, { pan: Number(event.target.value) })} />
+                  <span>P</span>
+                  <button type="button" aria-label={`Wyśrodkuj panoramę: ${trackLabel(stem)}`} title="Wyśrodkuj panoramę"
+                    disabled={!mix.tracks[stem]!.pan} onClick={() => trackChange(stem, { pan: 0 })}>
+                    {panLabel(mix.tracks[stem]!.pan)}
+                  </button>
+                </div></div>
               <div className="wave-area" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); seek(Math.max(0, Math.min(duration, (event.clientX - rect.left) / rect.width * duration))); }}>
                 <div className="loop-region" style={{ left: percent(mix.start), width: percent(mix.end - mix.start), opacity: loop ? 1 : 0.35 }} />
                 <Waveform buffer={engine.current!.buffers[stem]!} color={colors[baseStem(stem)]} /><div className="playhead" style={{ left: percent(time) }} />
               </div></div>)}</div>
+            <div className="mix-monitor">
+              <button type="button" aria-label="Cofnij zmianę miksu" disabled={!history.canUndo || !!busy} onClick={() => stepMix(-1)}>↶ Cofnij</button>
+              <button type="button" aria-label="Ponów zmianę miksu" disabled={!history.canRedo || !!busy} onClick={() => stepMix(1)}>↷ Ponów</button>
+              <StereoMeter player={engine.current} playing={playing} />
+              <span>0 dBFS</span>
+            </div>
             <div className="master-level">
               <label htmlFor="master-gain">Głośność miksu</label>
               <input id="master-gain" type="range" min="0" max="1" step="0.01" value={mix.master ?? 1}
@@ -937,6 +969,10 @@ function App() {
       <footer className="footer"><span>SONG2ME <span> / </span> TWOJA PRZESTRZEŃ DO ĆWICZEŃ</span><span>Stworzone z myślą o muzyce ♫</span></footer>
     </main>
   </div>;
+}
+
+function panLabel(pan = 0) {
+  return pan === 0 ? "Środek" : `${pan < 0 ? "L" : "P"} ${Math.round(Math.abs(pan) * 100)}`;
 }
 
 const displayId = new URLSearchParams(location.search).get("karaoke-display");
