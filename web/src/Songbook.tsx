@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { LyricWord } from "./KaraokePanel";
 import type { Harmony } from "./harmony";
 import { ChordDiagram } from "./ChordDiagram";
+import { recommend } from "./guitar";
 import { arrange, currentIndex, type Sheet } from "./songbook";
 import "./songbook.css";
 
@@ -31,12 +32,15 @@ const Lines = memo(function Lines({ sheet, seek }: { sheet: Sheet; seek: Props["
 export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, disabled, download }: Props) {
   const [guitar, setGuitar] = useState(true);
   const [fret, setFret] = useState(0);
+  const [easy, setEasy] = useState(false);
   const [follow, setFollow] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const lines = useRef<HTMLDivElement>(null);
   const capo = guitar ? fret : 0;
   const sheet = useMemo(() => arrange(words, changes, semitones, capo), [words, changes, semitones, capo]);
+  const suggestion = useMemo(() => sheet.markers.some(m => m.sound)
+    ? recommend(sheet.markers.map(m => m.sound)) : null, [sheet]);
   const current = currentIndex(sheet.markers, time);
   const next = useMemo(() => sheet.markers.findIndex(m => m.index > current && !!m.chord), [sheet, current]);
   const started = currentIndex(sheet.cells, time);
@@ -88,12 +92,18 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
       {guitar && <label>Kapodaster <select value={fret} onChange={e => setFret(Number(e.target.value))}>
         {Array.from({ length: 12 }, (_, i) => <option value={i} key={i}>{i || "Brak"}</option>)}
       </select></label>}
+      {guitar && suggestion !== null && <>
+        <button type="button" onClick={() => { setFret(suggestion); setEasy(true); }}>Dobierz kapodaster</button>
+        <label><input type="checkbox" checked={easy} onChange={e => setEasy(e.target.checked)} /> Łatwiejsze chwyty</label>
+      </>}
       <label><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} /> Autoprzewijanie</label>
     </div>
+    {guitar && suggestion !== null && <p>Propozycja: {suggestion ? `kapodaster na ${suggestion}. progu` : "bez kapodastra"}.
+      {" "}Dobór włączy łatwiejsze chwyty i zachowa tonację odsłuchu.</p>}
     {!words.length && <p>Dodaj tekst i czasy słów w panelu „Karaoke”.</p>}
     {!sheet.markers.some(m => m.chord) ? <p>W panelu „Tonacja i akordy” rozpoznaj lub wpisz akordy.</p> :
       <div className="sheet-diagrams">{[current, next].map((index, i) =>
-        <ChordDiagram key={i} next={!!i} guitar={guitar} chord={sheet.markers[index]?.chord ?? ""}
+        <ChordDiagram key={i} next={!!i} guitar={guitar} easy={easy} chord={sheet.markers[index]?.chord ?? ""}
           sound={sheet.markers[index]?.sound ?? ""} />)}</div>}
     <div ref={lines} className="sheet-lines" tabIndex={0}>
       <Lines sheet={sheet} seek={seek} />

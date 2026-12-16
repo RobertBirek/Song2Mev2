@@ -59,6 +59,23 @@ class SongbookTest(unittest.TestCase):
         expect(book.locator(".sheet-chord[aria-current=true]")).to_have_count(0)
         expect(book.locator(".sheet-chord.next")).to_have_text("Cmaj7")
 
+    def test_guitar_assistant(self):
+        p, book = self.page, self.book
+        easy = book.get_by_label("Łatwiejsze chwyty")
+        self.assertTrue(easy.is_visible())
+        easy.check()
+        expect(book.locator(".sheet-diagram title").last).to_have_text("× · 2 · 0 · 2 · 0 · 2")
+        pitch = p.get_by_label("Transpozycja odsłuchu", exact=True)
+        pitch.select_option("2")
+        expect(book.locator(".sheet-chord").first).to_have_text("E", timeout=20000)
+        book.get_by_role("button", name="Dobierz kapodaster").click()
+        expect(book.get_by_role("combobox", name="Kapodaster", exact=True)).to_have_value("2")
+        expect(pitch).to_have_value("2")
+        self.assertEqual(book.locator(".sheet-chord").all_text_contents(), ["D", "Bm7", "G", "A7", "Cmaj7"])
+        expect(book.locator(".sheet-rest")).to_have_count(1)
+        easy.uncheck()
+        expect(book.locator(".sheet-diagram title").last).to_have_text("× · 2 · 4 · 2 · 3 · 2")
+
     def test_scroll_and_pdf(self):
         p, book = self.page, self.book
         p.set_viewport_size({"width": 320, "height": 844})

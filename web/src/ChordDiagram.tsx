@@ -1,8 +1,10 @@
 import { memo } from "react";
 import { chordParts, guitarShape, intervals, pitchNames } from "./harmony";
 
-function Guitar({ chord }: { chord: string }) {
-  const shape = guitarShape(chord);
+import { easyShape } from "./guitar";
+
+function Guitar({ chord, easy }: { chord: string; easy: boolean }) {
+  const shape = easy ? easyShape(chord) : guitarShape(chord);
   const first = Math.max(1, Math.max(...shape.map(f => f ?? 0)) - 3);
   return <svg viewBox="0 0 106 88" role="img" aria-label={`Gitara: ${chord}`}>
     <title>{shape.map(f => f ?? "×").join(" · ")}</title>
@@ -29,12 +31,12 @@ function Piano({ chord }: { chord: string }) {
   </svg>;
 }
 
-export const ChordDiagram = memo(function ChordDiagram({ chord, sound, guitar, next }: {
-  chord: string; sound: string; guitar: boolean; next: boolean;
+export const ChordDiagram = memo(function ChordDiagram({ chord, sound, guitar, next, easy }: {
+  chord: string; sound: string; guitar: boolean; next: boolean; easy: boolean;
 }) {
   return <div className="sheet-diagram">
     <div><small>{next ? "Następny" : "Teraz"}</small><strong>{chord || "—"}</strong>
       {sound && sound !== chord && <small>Brzmi: {sound}</small>}</div>
-    {chord && (guitar ? <Guitar chord={chord} /> : <Piano chord={chord} />)}
+    {chord && (guitar ? <Guitar chord={chord} easy={easy} /> : <Piano chord={chord} />)}
   </div>;
 });
