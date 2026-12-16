@@ -52,6 +52,33 @@ class RecordingTest(unittest.TestCase):
         self.panel = p.get_by_role("dialog", name="Nagraj partię")
         self.start = self.panel.get_by_role("button", name="Rozpocznij nagrywanie")
 
+    def test_offline_practice(self):
+        p = self.page
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        save = p.get_by_role("button", name="Zapisz do ćwiczeń offline")
+        self.assertTrue(save.is_visible())
+        save.click()
+        expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
+        p.context.set_offline(True)
+        p.reload(wait_until="domcontentloaded")
+        expect(p.get_by_role("heading", name="Ćwiczenia offline")).to_be_visible()
+        expect(p.get_by_label("Zapisane miksy")).to_have_text("Próba.wav")
+        p.set_viewport_size({"width": 320, "height": 720})
+        self.assertTrue(p.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        p.locator("audio").evaluate("a=>a.play()")
+        p.wait_for_function("document.querySelector('audio').currentTime > 0.1")
+        p.get_by_label("Tempo").select_option("0.75")
+        self.assertEqual(p.locator("audio").evaluate("a=>a.playbackRate"), 0.75)
+        p.get_by_label("Powtarzaj A–B").check()
+        p.wait_for_function("document.querySelector('audio').currentTime >= 1")
+        p.locator("audio").evaluate("a=>a.currentTime=3.1")
+        p.wait_for_function("document.querySelector('audio').currentTime < 2")
+        p.on("dialog", lambda d: d.accept())
+        p.get_by_role("button", name="Usuń z urządzenia").click()
+        expect(p.get_by_text("Brak zapisanych miksów.")).to_be_visible()
+        p.reload()
+        expect(p.locator("audio")).to_have_count(0)
+
     def studio(self):
         p = self.page
         self.panel.get_by_label("Zamknij nagrywanie").click()

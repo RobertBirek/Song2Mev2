@@ -23,6 +23,12 @@ W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik
 
 Po dopasowaniu tonacji do głosu kliknij **Dobierz kapodaster**. Śpiewnik porówna progi 0–11, uwzględniając częstotliwość chwytów, puste struny, liczbę dociskanych strun i wysokość progu. Ustaw fizyczny kapodaster zgodnie z wyborem. **Łatwiejsze chwyty** pokazują otwarte lub skrócone warianty bez zmiany składników akordu. Graj tylko struny bez znaku ×. Możesz osobno zmienić próg i wrócić do pełnych diagramów.
 
+### Ćwiczenia offline (PWA)
+
+Otwórz Song2Me przez HTTPS. W menu przeglądarki wybierz instalację aplikacji lub dodanie do ekranu początkowego. W uruchomionej aplikacji otwórz projekt, ustaw miks, tempo, tonację i A–B. Kliknij **Zapisz do ćwiczeń offline** i poczekaj na potwierdzenie. Zapis zawsze uwzględnia tempo i tonację odsłuchu. Kolejny zapis zastąpi poprzedni miks tego projektu.
+
+Wybierz **Offline** lub otwórz aplikację bez sieci. Możesz odtwarzać gotowy miks z tekstem, zwolnić go i powtarzać A–B. Edycja ścieżek i separacja wymagają połączenia. Kopie działają bez logowania w tym samym profilu przeglądarki. Usunięcie projektu z serwera nie usuwa ich z urządzeń. Użyj **Usuń z urządzenia** w odtwarzaczu. Wyczyszczenie danych witryny usuwa także nagrania i miksy offline.
+
 ### Studio wielościeżkowe
 
 1. Ustaw tempo, tonację i poziomy podkładu w mikserze. W **Nagraj partię** zapisz podejście lub skorzystaj z wcześniejszych nagrań. Przy wybranych podejściach kliknij **Dodaj do miksu** (do czterech ścieżek).

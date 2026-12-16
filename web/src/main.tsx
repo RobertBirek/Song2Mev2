@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
+import { savePractice } from "./offlinePractice";
 import { BeatGrid, RhythmPanel } from "./RhythmPanel";
 import { defaultRhythm, snapBar, type Rhythm } from "./beat";
 import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
@@ -570,12 +571,17 @@ function App() {
     setPlaying(player.playing);
   }
 
-  async function download(fragment: boolean) {
+  async function download(fragment: boolean, offline = false) {
     if (!engine.current || !mix || !active) return;
     const { buffers, tempo, semitones } = engine.current;
-    const blob = practiceExport
+    const blob = practiceExport || offline
       ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones)
       : await exportWav(buffers, mix, fragment);
+    if (offline) {
+      await savePractice(active.id, active.name, blob, words, mix.start, mix.end, tempo, semitones);
+      setMessage("Miks zapisany na tym urządzeniu. Otwórz Ćwiczenia offline.");
+      return;
+    }
     const suffix = practiceExport ? `-${Math.round(tempo * 100)}pct-${semitones}st` : "";
     downloadBlob(blob, `${active.name.replace(/\.[^.]+$/, "")}-${fragment ? "fragment" : "podklad"}${suffix}.wav`);
   }
@@ -749,6 +755,7 @@ function App() {
          <button aria-current={view === "projects" ? "page" : undefined} onClick={() => { engine.current?.pause(); setPlaying(false); setView("projects"); }}><span aria-hidden="true">▤</span> Projekty <small aria-hidden="true">{projects.length}</small></button>
          <button aria-current={view === "setlist" ? "page" : undefined} onClick={() => setView("setlist")}><span aria-hidden="true">♫</span> Setlista</button>
         <button aria-current={view === "practice" ? "page" : undefined} onClick={() => setView("practice")}><span aria-hidden="true">◈</span> Ćwiczenia</button>
+        <button onClick={() => location.assign("/offline.html")}><span aria-hidden="true">↓</span> Offline</button>
       </nav>
       <div className="side-bottom"><span className="online-dot" /> Prywatne studio <small>Twoja muzyka, Twoje tempo.</small></div>
     </aside>
@@ -855,6 +862,10 @@ function App() {
             <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</button>
               <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => void action("Eksport fragmentu…", () => download(true))}>Pobierz A–B</button>
               <button className="primary" disabled={!!busy} onClick={() => void action("Eksport WAV…", () => download(false))}>↓ Pobierz cały miks</button></div></div>
+            <div className="offline-save">
+              <button disabled={!!busy} onClick={() => void action("Zapisywanie na urządzeniu…", () => download(false, true))}>Zapisz do ćwiczeń offline</button>
+              <small>Zapisuje cały miks, tempo, tonację, tekst i A–B w tej przeglądarce. Zastępuje poprzednią kopię utworu. Dostęp bez logowania na tym urządzeniu.</small>
+            </div>
           {active.stem_count === 4 && (() => {
             const latest = projects.find((project) => project.id === active.id) ?? active;
             const state = latest.refinement?.status ?? "none";
