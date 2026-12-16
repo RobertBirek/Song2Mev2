@@ -10,6 +10,7 @@ export type Report = Scores & {
   target: number[]; sung: number[]; passages: Passage[]; entries: number;
 };
 export type Progress = Scores & {
+  part?: "vocals" | "guitar";
   id: string; date: number; name: string; start: number; end: number; tempo: number; semitones: number;
 };
 

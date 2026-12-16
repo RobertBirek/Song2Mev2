@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { VocalCoach, ScoreHistory } from "./VocalCoach";
+import { GuitarCoach } from "./GuitarCoach";
 import type { Passage } from "./vocalCoach";
 import type { Buffers, Mix } from "./audio";
 import { capture, compareTake, takeWav, type Settings, type Take } from "./takes";
@@ -40,6 +41,13 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   const settings = { part, tempo, semitones, start: fragment ? mix.start : 0, end: fragment ? mix.end : duration };
   const hasGuitar = !!(buffers.guitar || buffers.b_guitar || buffers.c_guitar);
   const canDiscard = () => !unsaved || window.confirm("Porzucić niezapisane podejście lub zmiany w nagraniu?");
+  const coach = take && {
+    take, savedKey: unsaved ? null : selected, busy, refresh,
+    practice: (passage: Passage) => void fileAction(async () => {
+      await practice(passage, take);
+      close();
+    }),
+  };
 
   function reset() {
     session.current?.abort();
@@ -194,12 +202,9 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
           download(await takeWav(context, take), `${take.name.trim() || "nagranie"}.wav`);
         })}>Pobierz nagranie WAV</button>
       </div>
-      {take.part === "vocals" && reference && <VocalCoach key={`${takeVersion}:${take.shift}`}
-        reference={reference} take={take} savedKey={unsaved ? null : selected} busy={busy}
-        refresh={refresh} practice={passage => void fileAction(async () => {
-          await practice(passage, take);
-          close();
-        })} />}
+      {coach && (take.part === "guitar"
+        ? <GuitarCoach key={`${takeVersion}:${take.shift}`} {...coach} project={project} rate={context.sampleRate} />
+        : reference && <VocalCoach key={`${takeVersion}:${take.shift}`} {...coach} reference={reference} />)}
     </section>}
     {saved.length > 0 && <section><h3>Zapisane podejścia</h3>
       {saved.map(key => <div key={key[1]} className="take-row">

@@ -129,7 +129,7 @@ export function ScoreHistory({ project, revision }: { project: string; revision:
     <ul>{scores.map(s => <li key={s.id}>
       <strong>{s.name}</strong> · {new Date(s.date).toLocaleString("pl-PL")}
       <small>{stamp(s.start)}–{stamp(s.end)} · {Math.round(s.tempo * 100)}% tempa · {s.semitones} półtonów</small>
-      Intonacja {s.pitch}% · Wejścia {s.timing === null ? "—" : `${s.timing}%`} · Pokrycie {s.coverage}%
+      {s.part === "guitar" ? "Akordy" : "Intonacja"} {s.pitch}% · {s.part === "guitar" ? "Zmiany" : "Wejścia"} {s.timing === null ? "—" : `${s.timing}%`} · Pokrycie {s.coverage}%
     </li>)}</ul>
   </section>;
 }

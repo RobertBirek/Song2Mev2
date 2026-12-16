@@ -23,6 +23,16 @@ W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik
 
 Po dopasowaniu tonacji do głosu kliknij **Dobierz kapodaster**. Śpiewnik porówna progi 0–11, uwzględniając częstotliwość chwytów, puste struny, liczbę dociskanych strun i wysokość progu. Ustaw fizyczny kapodaster zgodnie z wyborem. **Łatwiejsze chwyty** pokazują otwarte lub skrócone warianty bez zmiany składników akordu. Graj tylko struny bez znaku ×. Możesz osobno zmienić próg i wrócić do pełnych diagramów.
 
+### Nauczyciel gitary
+
+W **Tonacja i akordy** sprawdź i zapisz akordy utworu. Wybierz **Nagraj partię → Gitara**, zagraj w słuchawkach i kliknij **Oceń grę**. Możesz też wybrać wcześniej zapisane podejście gitarowe. Analiza odbywa się w przeglądarce. Porównuje brzmienie, nie układ palców: uwzględnia transpozycję, tempo i korektę czasu nagrania. Jeśli używasz kapodastra, graj chwyty ze śpiewnika.
+
+- **Akordy** — procent rozpoznanego czasu zgodny z zapisaną harmonią. Fragmenty bez oznaczeń są pomijane.
+- **Zmiany** — odsetek rozpoznanych przejść między kolejnymi akordami w granicach ±150 ms. Kreska oznacza brak zmian do oceny.
+- **Pokrycie** — część oznaczonego czasu, dla której udało się rozpoznać akord. Niskie pokrycie ogranicza wiarygodność wyniku. Najlepiej działają pełne chwyty bez śpiewu i dodatkowych instrumentów.
+
+Zapisz podejście, żeby zachować wynik w historii i wybrać **Ćwicz w pętli** przy trudnym przejściu.
+
 ### Nagrywanie wokalu i gitary
 
 W mikserze ustaw tempo, tonację i proporcje podkładu. Zakończ drabinkę tempa, załóż słuchawki i wybierz **Nagraj partię**. Wybierz wokal lub gitarę oraz cały utwór albo jeden przebieg A–B. Po kliknięciu **Rozpocznij nagrywanie** udziel przeglądarce dostępu do mikrofonu. Własny sygnał usłyszysz dopiero w odsłuchu. Jeśli gitara jest w podkładzie, najpierw wydziel ją osobno. W projekcie 16-ścieżkowym mikser nagrań zastępuje słyszalne „A · Pozostałe” jego składowymi z grupy C.
