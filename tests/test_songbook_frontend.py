@@ -76,6 +76,59 @@ class SongbookTest(unittest.TestCase):
         easy.uncheck()
         expect(book.locator(".sheet-diagram title").last).to_have_text("× · 2 · 4 · 2 · 3 · 2")
 
+    def test_tuner_pitch_silence_and_release(self):
+        p, book = self.page, self.book
+        start = book.get_by_role("button", name="Włącz stroik")
+        self.assertTrue(start.is_visible())
+        p.evaluate("""() => {
+          navigator.mediaDevices.getUserMedia = async () => {
+            const ctx = new AudioContext();
+            const out = ctx.createMediaStreamDestination();
+            const tone = window.tone = ctx.createOscillator();
+            window.mic = out.stream.getAudioTracks()[0];
+            tone.frequency.value = 110;
+            tone.connect(out);
+            tone.start();
+            await ctx.resume();
+            return out.stream;
+          };
+        }""")
+        start.click()
+        tuner = book.get_by_role("region", name="Stroik gitarowy")
+        expect(tuner).to_contain_text("A2 · 110", timeout=10000)
+        expect(tuner).to_contain_text("Nastrojona")
+        p.evaluate("tone.frequency.value=108")
+        expect(tuner).to_contain_text("Za nisko")
+        p.evaluate("tone.frequency.value=112")
+        expect(tuner).to_contain_text("Za wysoko")
+        tuner.get_by_role("button", name="6 · E2").click()
+        p.evaluate("tone.frequency.value=82.407")
+        expect(tuner).to_contain_text("E2 · 82")
+        expect(tuner).to_contain_text("Nastrojona")
+        p.set_viewport_size({"width": 320, "height": 844})
+        self.assertEqual(p.evaluate("document.documentElement.scrollWidth"), 320)
+        p.evaluate("tone.stop()")
+        expect(tuner).to_contain_text("Szarpnij")
+        book.get_by_label("Instrument śpiewnika").select_option("piano")
+        p.wait_for_function("mic.readyState==='ended'", timeout=3000)
+
+    def test_tuner_cancel_pending_permission(self):
+        p, book = self.page, self.book
+        start = book.get_by_role("button", name="Włącz stroik")
+        self.assertTrue(start.is_visible())
+        p.evaluate("""() => {
+          navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
+            const stream = new AudioContext().createMediaStreamDestination().stream;
+            window.mic = stream.getTracks()[0];
+            window.allowMic = () => resolve(stream);
+          });
+        }""")
+        start.click()
+        p.wait_for_function("!!window.allowMic")
+        book.get_by_role("button", name="Wyłącz stroik").click()
+        p.evaluate("allowMic()")
+        p.wait_for_function("mic.readyState==='ended'", timeout=3000)
+
     def test_scroll_and_pdf(self):
         p, book = self.page, self.book
         p.set_viewport_size({"width": 320, "height": 844})

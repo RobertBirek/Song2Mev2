@@ -3,6 +3,7 @@ import type { LyricWord } from "./KaraokePanel";
 import type { Harmony } from "./harmony";
 import { ChordDiagram } from "./ChordDiagram";
 import { recommend } from "./guitar";
+import { Tuner } from "./Tuner";
 import { arrange, currentIndex, type Sheet } from "./songbook";
 import "./songbook.css";
 
@@ -10,6 +11,7 @@ export type SongbookControls = {
   words: LyricWord[];
   title: string;
   playing: boolean;
+  recordingOpen: boolean;
   disabled: boolean;
   toggle: () => void;
   download: (blob: Blob, name: string) => void;
@@ -29,7 +31,7 @@ const Lines = memo(function Lines({ sheet, seek }: { sheet: Sheet; seek: Props["
   </div>);
 });
 
-export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, disabled, download }: Props) {
+export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, recordingOpen, disabled, download }: Props) {
   const [guitar, setGuitar] = useState(true);
   const [fret, setFret] = useState(0);
   const [easy, setEasy] = useState(false);
@@ -98,6 +100,7 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
       </>}
       <label><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} /> Autoprzewijanie</label>
     </div>
+    {guitar && !recordingOpen && !playing && <Tuner />}
     {guitar && suggestion !== null && <p>Propozycja: {suggestion ? `kapodaster na ${suggestion}. progu` : "bez kapodastra"}.
       {" "}Dobór włączy łatwiejsze chwyty i zachowa tonację odsłuchu.</p>}
     {!words.length && <p>Dodaj tekst i czasy słów w panelu „Karaoke”.</p>}

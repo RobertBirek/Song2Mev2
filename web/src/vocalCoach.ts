@@ -43,7 +43,7 @@ export const tolerance = 0.5;
 
 // YIN cumulative mean normalized difference. Return fractional MIDI notes,
 // reserving zero for silence, noise and ambiguous pitch.
-function pitchDetector(rate: number) {
+export function pitchDetector(rate: number) {
   const window = Math.round(rate * 0.03);
   const minHz = 45;
   const maxLag = Math.ceil(rate / minHz);

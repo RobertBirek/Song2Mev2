@@ -17,6 +17,14 @@
 .sheet-controls { margin: 16px 0; font-size: .9rem; }
 .sheet-controls select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: #121927; }
 .sheet-controls input { accent-color: var(--teal); }
+.tuner-strings,.tuner-reading {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tuner-strings button {padding:8px;font-size:.86rem}
+.tuner-strings [aria-pressed=true] {border-color:var(--teal)}
+.tuner-strings .detected {background:var(--teal);color:#121927}
+.tuner-scale {position:relative;margin:20px 4px 14px;height:16px;background:linear-gradient(90deg,transparent 45%,#70d1bd70 45% 55%,transparent 55%),repeating-linear-gradient(90deg,#8696aa 0 1px,transparent 1px 5%);border-right:1px solid #8696aa}
+.tuner-scale i {position:absolute;width:4px;top:-5px;bottom:-5px;background:#e1c66c;transform:translateX(-50%)}
+.tuner-reading {font-variant-numeric:tabular-nums;gap:6px 16px}
+.tuner-reading strong {font:600 1.35rem "Space Grotesk",sans-serif;color:var(--teal)}
 .sheet-diagrams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .sheet-diagram { background: #121927; padding: 12px 18px; border-radius: 10px; }
 .sheet-diagram strong { display: block; font: 700 2rem "Space Grotesk",sans-serif; color: var(--teal); }

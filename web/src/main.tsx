@@ -844,7 +844,8 @@ function App() {
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
              {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
                editorOpen={harmonyOpen} book={bookOpen ? {
-                 title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
+                  title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
+                  recordingOpen: recordOpen,
                  disabled: !playing && busy === tempoBusy,
                } : undefined}
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}

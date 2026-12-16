@@ -9,6 +9,12 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 3. Dostosuj **Transpozycję odsłuchu** do głosu. Wybierz próg kapodastra, aby zmienić tylko pokazywane chwyty. Dla brzmiącego D z kapodastrem na II progu zagraj C. Diagram pokazuje struny od najgrubszej do najcieńszej, progi od kapodastra. Pianino zawsze pokazuje dźwięki odsłuchu.
 4. **Pobierz PDF** zapisuje tekst i symbole akordów z bieżącymi ustawieniami. Plik powstaje w przeglądarce z osadzoną czcionką Lato (SIL OFL 1.1, `web/public/Lato-LICENSE.txt`).
 
+### Asystent gitarzysty
+
+W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik**. Zdejmij kapodaster i szarpnij jedną pustą strunę. Tryb **Auto** wybiera najbliższą strunę w stroju E2–A2–D3–G3–B3–E4 (A4 = 440 Hz). Jeśli gitara jest mocno rozstrojona, wybierz strunę ręcznie. Wskazanie „Nastrojona” oznacza odchylenie do 5 centów. Stroik analizuje sygnał lokalnie, bez zapisu. Rozpoczęcie odsłuchu, otwarcie nagrywania albo ukrycie karty wyłącza mikrofon stroika.
+
+Po dopasowaniu tonacji do głosu kliknij **Dobierz kapodaster**. Śpiewnik porówna progi 0–11, uwzględniając częstotliwość chwytów, puste struny, liczbę dociskanych strun i wysokość progu. Ustaw fizyczny kapodaster zgodnie z wyborem. **Łatwiejsze chwyty** pokazują otwarte lub skrócone warianty bez zmiany składników akordu. Graj tylko struny bez znaku ×. Możesz osobno zmienić próg i wrócić do pełnych diagramów.
+
 ### Nagrywanie wokalu i gitary
 
 W mikserze ustaw tempo, tonację i proporcje podkładu. Zakończ drabinkę tempa, załóż słuchawki i wybierz **Nagraj partię**. Wybierz wokal lub gitarę oraz cały utwór albo jeden przebieg A–B. Po kliknięciu **Rozpocznij nagrywanie** udziel przeglądarce dostępu do mikrofonu. Własny sygnał usłyszysz dopiero w odsłuchu. Jeśli gitara jest w podkładzie, najpierw wydziel ją osobno. W projekcie 16-ścieżkowym mikser nagrań zastępuje słyszalne „A · Pozostałe” jego składowymi z grupy C.
