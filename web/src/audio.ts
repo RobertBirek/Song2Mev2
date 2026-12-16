@@ -31,7 +31,7 @@ export function volume(mix: Mix, stem: TrackId) {
   return track.mute || (hasSolo && !track.solo) ? 0 : track.gain * (mix.master ?? 1);
 }
 
-function connectTrack(context: BaseAudioContext, source: AudioBufferSourceNode, destination: AudioNode, mix: Mix, stem: TrackId) {
+export function connectTrack(context: BaseAudioContext, source: AudioBufferSourceNode, destination: AudioNode, mix: Mix, stem: TrackId) {
   const gain = context.createGain();
   gain.gain.value = volume(mix, stem);
   const pan = context.createStereoPanner();

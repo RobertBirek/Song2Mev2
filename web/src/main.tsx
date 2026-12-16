@@ -11,6 +11,7 @@ import { readSound, type Concert, type Sound } from "./Stage";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
+import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
 import { riffDraftKey } from "./riffs";
 import type { RiffDraft } from "./riffs";
@@ -589,6 +590,7 @@ function App() {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
     await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
     void clearTakes(project.id).catch(() => setError("Nie udało się usunąć lokalnych nagrań projektu."));
+    try { localStorage.removeItem(studioKey(project.id)); } catch { /* Local storage is optional. */ }
     if (previewId === project.id) setPreviewId(null);
     if (active?.id === project.id) {
       engine.current?.dispose();

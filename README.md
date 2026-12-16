@@ -23,6 +23,14 @@ W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik
 
 Po dopasowaniu tonacji do głosu kliknij **Dobierz kapodaster**. Śpiewnik porówna progi 0–11, uwzględniając częstotliwość chwytów, puste struny, liczbę dociskanych strun i wysokość progu. Ustaw fizyczny kapodaster zgodnie z wyborem. **Łatwiejsze chwyty** pokazują otwarte lub skrócone warianty bez zmiany składników akordu. Graj tylko struny bez znaku ×. Możesz osobno zmienić próg i wrócić do pełnych diagramów.
 
+### Studio wielościeżkowe
+
+1. Ustaw tempo, tonację i poziomy podkładu w mikserze. W **Nagraj partię** zapisz podejście lub skorzystaj z wcześniejszych nagrań. Przy wybranych podejściach kliknij **Dodaj do miksu** (do czterech ścieżek).
+2. Wybierz cały utwór lub A–B w polu **Zakres nagrania**. Studio dopasowuje nagrania do osi utworu, uwzględniając ich tempo, tonację i zapisaną korektę czasu. Aktywna ścieżka zastępuje odpowiednią partię oryginału w całym zakresie. Gitara pozostaje w podkładzie, jeśli nie została wydzielona. Odznacz **Dodaj podkład**, żeby usłyszeć wyłącznie własne partie.
+3. Dla każdej ścieżki ustaw głośność, panoramę i efekty: barwę wysokich tonów, pogłos oraz kompresor. Kliknij **Odsłuchaj miks**. Przy dłuższych nagraniach przygotowanie odsłuchu może potrwać. Ścieżki, efekty, zakres, tempo i tonacja są zapamiętywane w tej przeglądarce. Po zmianie ustawień miksera możesz je przenieść do studia przyciskiem **Użyj bieżącego zakresu, tempa i tonacji miksera**. Poziomy podkładu i Master zawsze pochodzą z miksera. **Usuń z miksu** pozostawia nagranie na liście podejść.
+4. Aby dograć kolejną partię, załóż słuchawki, wybierz wokal lub gitarę i kliknij **Dograj do miksu**. Usłyszysz dotychczasowe ścieżki, a nowe podejście zapisze tylko mikrofon. Po nagraniu zapisz je i dodaj do miksu.
+5. **Pobierz wykonanie WAV** eksportuje miks stereo 44,1 kHz, 16 bitów w wybranym zakresie. Nagrania i efekty są przetwarzane lokalnie.
+
 ### Nauczyciel gitary
 
 W **Tonacja i akordy** sprawdź i zapisz akordy utworu. Wybierz **Nagraj partię → Gitara**, zagraj w słuchawkach i kliknij **Oceń grę**. Możesz też wybrać wcześniej zapisane podejście gitarowe. Analiza odbywa się w przeglądarce. Porównuje brzmienie, nie układ palców: uwzględnia transpozycję, tempo i korektę czasu nagrania. Jeśli używasz kapodastra, graj chwyty ze śpiewnika.

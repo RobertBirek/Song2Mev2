@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { VocalCoach, ScoreHistory } from "./VocalCoach";
 import { GuitarCoach } from "./GuitarCoach";
 import type { Passage } from "./vocalCoach";
-import type { Buffers, Mix } from "./audio";
+import { exportWav, type Buffers, type Mix } from "./audio";
+import { emptySession, renderSession, restore, storageKey, type Session } from "./multitrack";
+import { MultitrackPanel } from "./MultitrackPanel";
 import { capture, compareTake, takeWav, type Settings, type Take } from "./takes";
 import { listTakes, readTake, saveTake, deleteTake, type TakeKey } from "./takeStorage";
 import "./recording.css";
@@ -21,10 +23,12 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   const session = useRef<AbortController | null>(null);
   const stop = useRef<() => void>(() => {});
   const switchTrack = useRef<(original: boolean, gain: number) => void>(() => {});
-  const [phase, setPhase] = useState<"idle" | "preparing" | "recording" | "playing" | "saving">("idle");
+  const [phase, setPhase] = useState<"idle" | "preparing" | "recording" | "playing" | "saving" | "mixing">("idle");
+  const [studio, setStudio] = useState(emptySession);
   const [part, setPart] = useState<Settings["part"]>("vocals");
   const [fragment, setFragment] = useState(loop);
   const [seconds, setSeconds] = useState(0);
+  const [recordLength, setRecordLength] = useState(0);
   const [peak, setPeak] = useState(0);
   const [take, setTake] = useState<Take | null>(null);
   const [selected, setSelected] = useState<TakeKey | null>(null);
@@ -39,6 +43,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   const [error, setError] = useState("");
   const busy = phase !== "idle";
   const settings = { part, tempo, semitones, start: fragment ? mix.start : 0, end: fragment ? mix.end : duration };
+  const performance = studio.timeline ? { ...studio.timeline, part } : settings;
   const hasGuitar = !!(buffers.guitar || buffers.b_guitar || buffers.c_guitar);
   const canDiscard = () => !unsaved || window.confirm("Porzucić niezapisane podejście lub zmiany w nagraniu?");
   const coach = take && {
@@ -62,7 +67,9 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     const element = dialog.current!;
     element.showModal();
     let active = true;
-    void listTakes(project).then(keys => { if (active) setSaved(keys); })
+    void listTakes(project).then(keys => {
+      if (active) { setSaved(keys); setStudio(restore(project, keys, duration)); }
+    })
       .catch(() => { if (active) setError("Pamięć lokalna jest niedostępna. Możesz pobrać nagranie WAV."); });
     const hide = () => reset();
     window.addEventListener("pagehide", hide);
@@ -72,7 +79,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       session.current?.abort();
       element.close();
     };
-  }, [project]);
+  }, [project, duration]);
 
   useEffect(() => {
     if (!unsaved && phase !== "recording") return;
@@ -88,12 +95,51 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     close();
   }
 
-  async function record() {
+  function updateStudio(next: Session) {
+    if (!next.lanes.length) next = emptySession;
+    else if (!next.timeline) next = { ...next, timeline: { start: settings.start, end: settings.end, tempo, semitones } };
+    setStudio(next);
+    try { localStorage.setItem(storageKey(project), JSON.stringify(next)); }
+    catch { setError("Ustawienia studia będą dostępne tylko do zamknięcia panelu."); }
+  }
+
+  async function playMix(downloadFile: boolean) {
+    const controller = session.current = new AbortController();
+    const { signal } = controller;
+    setError(""); setMessage(""); setPhase("preparing");
+    try {
+      if (!downloadFile) await context.resume();
+      const output = await renderSession(buffers, mix, performance, studio, signal);
+      signal.throwIfAborted();
+      if (downloadFile) {
+        const wav = await exportWav(output.buffers, output.mix, true);
+        if (!signal.aborted) { download(wav, "Song2Me-wykonanie.wav"); reset(); }
+        return;
+      }
+      const source = context.createBufferSource();
+      source.buffer = output.buffers.other;
+      source.connect(context.destination);
+      source.onended = () => { if (!signal.aborted) reset(); };
+      signal.addEventListener("abort", () => { source.onended = null; source.stop(); source.disconnect(); });
+      source.start(0, output.mix.start);
+      setPhase("mixing");
+    } catch (e) {
+      if (!signal.aborted) { reset(); setError(e instanceof Error ? e.message : "Nie udało się przygotować miksu."); }
+    }
+  }
+
+  async function record(overdub = false) {
     if (busy || !canDiscard()) return;
     const controller = session.current = new AbortController();
     setError(""); setMessage(""); setSeconds(0); setPeak(0); setPhase("preparing");
     try {
-      const result = await capture(context, buffers, mix, settings, {
+      const guide = overdub ? await renderSession(buffers, mix, performance, studio, controller.signal, true) : null;
+      controller.signal.throwIfAborted();
+      // The guide is already in performance time and pitch. Keep song
+      // coordinates on the new take, not the guide's internal preroll.
+      const monitor = guide ? { ...settings, tempo: 1, semitones: 0, start: guide.mix.start, end: guide.mix.end } : settings;
+      setRecordLength((monitor.end - monitor.start) / monitor.tempo);
+      const result = await capture(context, guide?.buffers ?? buffers, guide?.mix ?? mix, monitor, {
         signal: controller.signal,
         started: finish => { stop.current = finish; setPhase("recording"); },
         progress: (elapsed, peak) => { setSeconds(elapsed); setPeak(peak); },
@@ -102,7 +148,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       const names = new Set(saved.map(key => key[2]));
       let number = 1;
       while (names.has(`${labels[part]} ${number}`)) number++;
-      setTake({ ...settings, ...result, name: `${labels[part]} ${number}`, shift: 0, gain: 1 });
+      setTake({ ...(overdub ? performance : settings), ...result, name: `${labels[part]} ${number}`, shift: 0, gain: 1 });
       setSelected(null);
       setTakeVersion(n => n + 1);
       setUnsaved(true);
@@ -154,7 +200,13 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       <label>Partia <select disabled={busy} value={part} onChange={e => setPart(e.target.value as Settings["part"])}>
         <option value="vocals">Wokal</option><option value="guitar">Gitara</option>
       </select></label>
-      <label>Zakres nagrania <select disabled={busy} value={fragment ? "fragment" : "full"} onChange={e => setFragment(e.target.value === "fragment")}>
+      <label>Zakres nagrania <select disabled={busy} value={fragment ? "fragment" : "full"} onChange={e => {
+        const ab = e.target.value === "fragment";
+        setFragment(ab);
+        if (studio.lanes.length) updateStudio({ ...studio, timeline: {
+          start: ab ? mix.start : 0, end: ab ? mix.end : duration, tempo, semitones,
+        } });
+      }}>
         <option value="full">Cały utwór</option>
         <option value="fragment" disabled={mix.end - mix.start < 0.05}>A–B · {clock(mix.start)}–{clock(mix.end)}</option>
       </select></label>
@@ -168,8 +220,8 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
         <button className="take-record" disabled={seconds < 0.05} onClick={() => stop.current()}>Zakończ nagrywanie</button>
         <strong>{clock(seconds)}</strong>
         <meter aria-label="Poziom mikrofonu" min={0} max={1} value={peak} />
-        <progress aria-label="Postęp nagrania" max={(settings.end - settings.start) / tempo} value={seconds} />
-      </div> : <button className="take-record" disabled={busy} onClick={record}>Rozpocznij nagrywanie</button>}
+        <progress aria-label="Postęp nagrania" max={recordLength} value={seconds} />
+      </div> : <button className="take-record" disabled={busy} onClick={() => record()}>Rozpocznij nagrywanie</button>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {take && phase !== "recording" && <section>
@@ -207,6 +259,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
         : reference && <VocalCoach key={`${takeVersion}:${take.shift}`} {...coach} reference={reference} />)}
     </section>}
     {saved.length > 0 && <section><h3>Zapisane podejścia</h3>
+      <p>Dodaj do czterech podejść, aby połączyć je w studiu wielościeżkowym.</p>
       {saved.map(key => <div key={key[1]} className="take-row">
         <button disabled={busy} onClick={() => canDiscard() && void fileAction(async () => {
           const item = await readTake(key);
@@ -214,9 +267,18 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
           setTake(item); setUnsaved(false); setSelected(key);
           setTakeVersion(n => n + 1);
         })}>{key[2]}</button>
+        <button disabled={busy || studio.lanes.length >= 4 || studio.lanes.some(l => l.key[1] === key[1])}
+          aria-label={`Dodaj do miksu: ${key[2]}`} onClick={() => void fileAction(async () => {
+            const item = await readTake(key);
+            if (!item) throw new Error();
+            updateStudio({ ...studio, lanes: [...studio.lanes, { key, part: item.part, start: item.start,
+              end: item.start + item.samples.length * item.tempo / context.sampleRate,
+              gain: item.gain, pan: 0, mute: false, tone: 0, reverb: 0, compress: false }] });
+          })}>Dodaj do miksu</button>
         <button disabled={busy} aria-label={`Usuń podejście: ${key[2]}`} onClick={() => {
           if (window.confirm(`Usunąć podejście „${key[2]}” z tego urządzenia?`)) void fileAction(async () => {
             await deleteTake(key);
+            updateStudio({ ...studio, lanes: studio.lanes.filter(l => l.key[1] !== key[1]) });
             if (selected?.[1] === key[1]) {
               setSelected(null);
               if (!unsaved) setTake(null);
@@ -226,6 +288,11 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
           });
         }}>Usuń</button>
       </div>)}</section>}
+    {!!studio.lanes.length && phase !== "recording" && <MultitrackPanel session={studio} settings={performance}
+      differs={performance.start !== settings.start || performance.end !== settings.end ||
+        performance.tempo !== tempo || performance.semitones !== semitones}
+      busy={busy} playing={phase === "mixing"} hasGuitar={hasGuitar} update={updateStudio}
+      preview={() => playMix(false)} stop={reset} exportMix={() => playMix(true)} record={() => record(true)} />}
     <ScoreHistory project={project} revision={revision} />
   </dialog>;
 }
