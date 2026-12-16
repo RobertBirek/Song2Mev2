@@ -1,0 +1,42 @@
+body:has(.stage[open]) {overflow:hidden}
+dialog.stage {
+  position:fixed;inset:0;margin:0;border:0;box-sizing:border-box;
+  width:100vw;height:100dvh;max-width:none;max-height:none;
+  padding:clamp(10px,2vw,32px);background:#090f1a;color:#ecf2fa;
+  font-variant-numeric:tabular-nums;overflow:auto;
+}
+.stage[open] {display:flex;flex-direction:column;gap:12px}
+.stage::backdrop {background:#090f1a}
+.stage header,.stage footer,.stage-options,.stage-cues,.stage label {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.stage header,.stage footer,.stage-options,.stage-cues {flex:none}
+.stage h2 {flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 clamp(18px,2vw,30px) "Space Grotesk",sans-serif}
+.stage small,.stage label,.stage-cues {color:#b6c4da}
+.stage-options,.stage-cues {gap:8px 18px;font-size:.9rem}
+.stage input {accent-color:var(--teal)}
+.stage select {background:#152135;color:inherit;padding:7px;border:1px solid #41506b;border-radius:6px}
+.stage-cues span {display:flex;align-items:center;gap:10px}
+.stage-cues b {font:700 clamp(26px,4vw,60px)/1 "Space Grotesk",sans-serif;color:var(--teal)}
+.stage-cues span:nth-child(2) b {color:#e1c66c}
+.stage-cues span:last-child,.stage footer small {margin-left:auto;overflow-wrap:anywhere}
+.stage progress {flex:none;width:100%;height:4px;accent-color:var(--teal)}
+.stage .sheet-lines {flex:1;min-height:110px;max-height:none;margin:0;padding-bottom:0}
+.stage .sheet-cell {max-width:100%}
+.stage .sheet-line {gap:.22em;padding:.35em 0;align-items:flex-end}
+.stage .sheet-lines .sheet-word {font-size:1em;font-weight:600;line-height:1.15;color:#eef3fc}
+.stage .sheet-lines .sheet-chord,.stage .sheet-lines .sheet-rest {font-size:.77em}
+.stage .sheet-lines .singing .sheet-word {color:#091422;background:var(--teal)}
+.stage .sheet-lines .sheet-chord.next {color:#e1c66c}
+.stage footer {border-top:1px solid #334053;padding-top:10px}
+.stage-count {position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;
+  color:#e1c66c;background:#090f1af5;border:3px solid;border-radius:50%;
+  font:700 18vmin/1 "Space Grotesk",sans-serif;width:30vmin;height:30vmin;display:grid;place-items:center}
+@media(max-width:700px),(max-height:550px) {
+  .stage[open] {gap:7px}
+  .stage button,.stage label,.stage-cues {font-size:.8rem}
+  .stage button,.stage select {padding:6px}
+  .stage-options,.stage-cues,.stage footer {gap:5px 9px}
+  .stage label,.stage-cues span {gap:4px}
+  .stage footer small {display:none}
+}

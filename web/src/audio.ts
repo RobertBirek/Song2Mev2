@@ -64,6 +64,7 @@ export class Player {
     timeline: PracticeTimeline | null;
   } | null = null;
   private countIn: OscillatorNode[] = [];
+  private countBeat = 0;
   private clicks: AudioBuffer | null = null;
   private clickSource: AudioBufferSourceNode | null = null;
   playing = false;
@@ -114,6 +115,10 @@ export class Player {
 
   get playbackDelay() {
     return this.playing ? Math.max(0, this.origin - this.context.currentTime) : 0;
+  }
+
+  get remainingBeats() {
+    return this.countBeat ? Math.min(this.countIn.length, Math.ceil(this.playbackDelay / this.countBeat)) : 0;
   }
 
   get processingLatency() {
@@ -341,6 +346,7 @@ export class Player {
   }
 
   private scheduleCountIn(start: number, beat: number) {
+    this.countBeat = beat;
     this.countIn = Array.from({ length: 4 }, (_, index) => {
       const at = start + beat * index;
       const click = this.context.createOscillator();

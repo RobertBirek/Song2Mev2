@@ -9,6 +9,14 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 3. Dostosuj **Transpozycję odsłuchu** do głosu. Wybierz próg kapodastra, aby zmienić tylko pokazywane chwyty. Dla brzmiącego D z kapodastrem na II progu zagraj C. Diagram pokazuje struny od najgrubszej do najcieńszej, progi od kapodastra. Pianino zawsze pokazuje dźwięki odsłuchu.
 4. **Pobierz PDF** zapisuje tekst i symbole akordów z bieżącymi ustawieniami. Plik powstaje w przeglądarce z osadzoną czcionką Lato (SIL OFL 1.1, `web/public/Lato-LICENSE.txt`).
 
+### Tryb sceniczny
+
+Otwórz gotowy utwór w studiu i wybierz **Tryb sceniczny**. Jeśli korzystasz z drabinki tempa, najpierw ją zakończ. Wejście na scenę wstrzymuje odsłuch i wyłącza pętlę A–B. **Pełny ekran** ukrywa interfejs przeglądarki, jeśli urządzenie na to pozwala. Rozmiar słów i akordów zmienisz przyciskami **A− / A+**. Turkus oznacza bieżący chwyt i słowo, żółty zapowiada kolejny chwyt. Kliknij słowo lub akord, aby przejść do niego.
+
+W pauzie ustaw tempo i transpozycję w półtonach. Kapodaster zmienia wyświetlane chwyty. Przeglądarka zapamiętuje te trzy ustawienia osobno dla każdego projektu. Przy pierwszym wejściu scena przejmuje tempo i transpozycję miksera. Odliczanie to cztery uderzenia przed startem od początku utworu, zgodnie z BPM miksera (domyślnie 120) i wybranym tempem. Wznowienie w środku utworu jest natychmiastowe.
+
+Pedał Bluetooth powinien działać jak klawiatura: **spacja** włącza lub wstrzymuje podkład, **Page Up / Page Down** wybiera poprzedni lub następny gotowy utwór aktywnej setlisty. **Automatycznie dalej** po zakończeniu utworu wczytuje i uruchamia następny, a po ostatnim zatrzymuje odtwarzanie. Przed występem zapisz zmiany miksu, tekstu i akordów. **Wyjdź** zatrzymuje odsłuch i wraca do studia.
+
 ### Asystent gitarzysty
 
 W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik**. Zdejmij kapodaster i szarpnij jedną pustą strunę. Tryb **Auto** wybiera najbliższą strunę w stroju E2–A2–D3–G3–B3–E4 (A4 = 440 Hz). Jeśli gitara jest mocno rozstrojona, wybierz strunę ręcznie. Wskazanie „Nastrojona” oznacza odchylenie do 5 centów. Stroik analizuje sygnał lokalnie, bez zapisu. Rozpoczęcie odsłuchu, otwarcie nagrywania albo ukrycie karty wyłącza mikrofon stroika.

@@ -7,6 +7,7 @@ import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
+import { readSound, type Concert, type Sound } from "./Stage";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
@@ -119,6 +120,8 @@ function App() {
   const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [harmonyOpen, setHarmonyOpen] = useState(false);
   const [bookOpen, setBookOpen] = useState(false);
+  const [concert, setConcert] = useState<Concert | null>(null);
+  const [beats, setBeats] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
@@ -218,7 +221,7 @@ function App() {
         window.focus();
         notice.close();
         // A notification can outlive the render that created it.
-        if (document.querySelector("dialog.recording[open]")) return;
+        if (document.querySelector("dialog.recording[open], dialog.stage[open]")) return;
         engine.current?.pause();
         setPlaying(false);
         setPreviewId(project.id);
@@ -283,6 +286,7 @@ function App() {
       const player = engine.current;
       if (!player) return;
       const position = player.time;
+      if (concert) setBeats(player.remainingBeats);
       setTime(position);
       if (position >= player.duration) {
         player.pause();
@@ -293,7 +297,7 @@ function App() {
     }
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing]);
+  }, [playing, concert]);
 
   async function action(label: string, run: () => Promise<void>) {
     setBusy(label);
@@ -353,7 +357,7 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  async function open(project: Project, target?: SetlistTarget) {
+  async function open(project: Project, target?: SetlistTarget, nextConcert?: Concert) {
     const sameProject = active?.id === project.id;
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
     if (sameProject && project.refinement?.status === active?.refinement?.status) {
@@ -376,6 +380,12 @@ function App() {
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
       }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
       const player = new Player(audio, buffers);
+      if (nextConcert) {
+        await prepareStage(player, nextConcert, controller.signal);
+        if (controller.signal.aborted) { player.dispose(); return; }
+        setConcert(nextConcert);
+        setBeats(0);
+      }
       if (sameProject) player.setRhythm(rhythm);
       else {
         setRhythm(defaultRhythm);
@@ -641,6 +651,52 @@ function App() {
   const setlistPosition = setlistProjects.findIndex(({ id }) => id === active?.id);
   const nextProject = setlistPosition >= 0 ? setlistProjects[setlistPosition + 1] : undefined;
 
+  async function prepareStage(player: Player, sound: Sound, signal?: AbortSignal) {
+    if (player.tempo === sound.tempo && player.semitones === sound.semitones) return;
+    const correction = await player.prepareTempo(sound.tempo, sound.semitones);
+    if (signal?.aborted || !mix) { correction?.node.port.close(); return; }
+    player.semitones = sound.semitones;
+    player.setTempo(sound.tempo, correction, mix, false);
+  }
+
+  function enterStage() {
+    const player = engine.current;
+    if (!active || !player || busy || player.practiceProgress) return;
+    player.pause();
+    setTime(player.time);
+    setPlaying(false);
+    const sound = readSound(active.id, player.tempo, player.semitones);
+    void action(tempoBusy, async () => {
+      await prepareStage(player, sound);
+      if (engine.current !== player) return;
+      setLoop(false);
+      setBeats(0);
+      setConcert({ ...sound, auto: false, count: true, size: 36, autoplay: false });
+    });
+  }
+
+  function stageToggle() {
+    const player = engine.current;
+    if (busy || !player || !mix || !concert) return;
+    if (player.playing) player.pause();
+    else {
+      const start = player.time >= player.duration ? 0 : player.time;
+      player.play(start, mix, false, concert.count && start === 0 ? rhythm.bpm : null);
+    }
+    setBeats(0);
+    setPlaying(player.playing);
+    setTime(player.time);
+  }
+
+  function moveStage(direction: number, autoplay: boolean) {
+    if (!concert || busy || setlistPosition < 0) return;
+    const entry = setlistProjects[setlistPosition + direction];
+    const project = entry && projectsById.get(entry.id);
+    if (!project) return;
+    void action(`Wczytywanie: ${project.name}`, () => open(project, undefined,
+      { ...concert, ...readSound(project.id), autoplay }));
+  }
+
   function downloadSetlist(matchLevel: boolean) {
     const songs = setlist.flatMap((id) => {
       const project = projectsById.get(id);
@@ -823,6 +879,7 @@ function App() {
            </div>}
             <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
              <button type="button" onClick={() => setBookOpen(!bookOpen)} aria-expanded={bookOpen}>Śpiewnik</button>
+             <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={enterStage}>Tryb sceniczny</button>
              <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={() => {
                engine.current?.pause();
                setPlaying(false);
@@ -842,10 +899,31 @@ function App() {
                   updateLoop(true, { ...mix, start, end }, start);
                 }}
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
-             {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+             {(harmonyOpen || bookOpen || concert) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+               stage={concert ? {
+                 project: active.id, title: active.name.replace(/\.[^.]+$/, ""), words, playing, concert, beats: playing ? beats : 0, busy, error,
+                 position: setlistPosition < 0 ? "" : `${setlistPosition + 1}/${setlistProjects.length}`,
+                 previous: setlistProjects[setlistPosition - 1]?.name, next: nextProject?.name,
+                 move: moveStage, toggle: stageToggle,
+                 cancel: loadingProject ? () => pendingLoad.current?.abort() : undefined,
+                 update: settings => {
+                   if (settings.tempo === concert.tempo && settings.semitones === concert.semitones) setConcert(settings);
+                   else void action(tempoBusy, async () => {
+                     await prepareStage(engine.current!, settings);
+                     setConcert(settings);
+                   });
+                 },
+                 exit: () => {
+                   engine.current?.pause();
+                   setTime(engine.current?.time ?? 0);
+                   setPlaying(false);
+                   setConcert(null);
+                   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+                 },
+               } : undefined}
                editorOpen={harmonyOpen} book={bookOpen ? {
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
-                  recordingOpen: recordOpen,
+                  recordingOpen: recordOpen || !!concert,
                  disabled: !playing && busy === tempoBusy,
                } : undefined}
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}

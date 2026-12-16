@@ -38,35 +38,12 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
   const [follow, setFollow] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
-  const lines = useRef<HTMLDivElement>(null);
   const capo = guitar ? fret : 0;
   const sheet = useMemo(() => arrange(words, changes, semitones, capo), [words, changes, semitones, capo]);
   const suggestion = useMemo(() => sheet.markers.some(m => m.sound)
     ? recommend(sheet.markers.map(m => m.sound)) : null, [sheet]);
   const current = currentIndex(sheet.markers, time);
   const next = useMemo(() => sheet.markers.findIndex(m => m.index > current && !!m.chord), [sheet, current]);
-  const started = currentIndex(sheet.cells, time);
-  const firstActive = currentIndex(sheet.ends, time) + 1;
-  const singing = firstActive <= started;
-  const cell = singing ? firstActive : started;
-
-  // Only update the active elements, not the entire lyric sheet on every audio frame.
-  useEffect(() => {
-    const root = lines.current!;
-    const now = root.querySelector(`[data-marker="${current}"]`);
-    const upcoming = root.querySelector(`[data-marker="${next}"]`);
-    now?.setAttribute("aria-current", "true");
-    upcoming?.classList.add("next");
-    return () => { now?.removeAttribute("aria-current"); upcoming?.classList.remove("next"); };
-  }, [sheet, current, next]);
-
-  useEffect(() => {
-    const root = lines.current!;
-    const item = root.getElementsByClassName("sheet-cell")[cell] as HTMLElement | undefined;
-    if (singing) item?.classList.add("singing");
-    if (follow) root.scrollTop = item ? item.offsetTop - root.clientHeight / 3 : 0;
-    return () => item?.classList.remove("singing");
-  }, [sheet, cell, singing, follow]);
 
   async function exportPdf() {
     setExporting(true);
@@ -108,10 +85,39 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
       <div className="sheet-diagrams">{[current, next].map((index, i) =>
         <ChordDiagram key={i} next={!!i} guitar={guitar} easy={easy} chord={sheet.markers[index]?.chord ?? ""}
           sound={sheet.markers[index]?.sound ?? ""} />)}</div>}
-    <div ref={lines} className="sheet-lines" tabIndex={0}>
-      <Lines sheet={sheet} seek={seek} />
-    </div>
+    <FollowSheet {...{ sheet, seek, time, follow, current, next }} />
     <small>Kliknij słowo lub akord, aby przejść do tego miejsca. Przejście poza A–B wyłączy pętlę.{guitar && " × pomiń strunę · ○ pusta struna."}
       {capo > 0 && " Chwyty i progi liczone od kapodastra."}</small>
   </section>;
+}
+
+export function FollowSheet({ sheet, seek, time, follow, current, next, size }: {
+  sheet: Sheet; seek: Props["seek"]; time: number; follow: boolean; current: number; next: number; size?: number;
+}) {
+  const lines = useRef<HTMLDivElement>(null);
+  const started = currentIndex(sheet.cells, time);
+  const firstActive = currentIndex(sheet.ends, time) + 1;
+  const singing = firstActive <= started;
+  const cell = singing ? firstActive : started;
+
+  // Only update the active elements, not the entire lyric sheet on every audio frame.
+  useEffect(() => {
+    const root = lines.current!;
+    const now = root.querySelector(`[data-marker="${current}"]`);
+    const upcoming = root.querySelector(`[data-marker="${next}"]`);
+    now?.setAttribute("aria-current", "true");
+    upcoming?.classList.add("next");
+    return () => { now?.removeAttribute("aria-current"); upcoming?.classList.remove("next"); };
+  }, [sheet, current, next]);
+
+  useEffect(() => {
+    const root = lines.current!;
+    const item = root.getElementsByClassName("sheet-cell")[cell] as HTMLElement | undefined;
+    if (singing) item?.classList.add("singing");
+    if (follow) root.scrollTop = item ? item.offsetTop - root.clientHeight / 3 : 0;
+    return () => item?.classList.remove("singing");
+  }, [sheet, cell, singing, follow, size]);
+  return <div ref={lines} className="sheet-lines" style={{ fontSize: size }} tabIndex={0}>
+    <Lines sheet={sheet} seek={seek} />
+  </div>;
 }
