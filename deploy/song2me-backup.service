@@ -1,0 +1,27 @@
+[Unit]
+Description=Song2Me - kopia i kontrolne odtworzenie projektów
+StartLimitIntervalSec=3h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/song2me
+ExecStart=/usr/bin/python3 -B -m deploy.backup
+StateDirectory=song2me-backup
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=20min
+TimeoutStartSec=45min
+Nice=15
+CPUQuota=100%
+MemoryMax=2G
+Environment=GOMAXPROCS=2
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/backups/song2me-restic
+# SQLite in WAL mode may need to create -shm even with mode=ro.
+ReadWritePaths=/var/lib/docker/volumes/song2me_projects/_data
+NoNewPrivileges=yes

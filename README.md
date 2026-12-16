@@ -82,7 +82,25 @@ W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach.
 - `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsze zadanie może trwać dłużej ze względu na pobranie wag modelu do wolumenu `models`.
 - `SONG2ME_EXTENDED_HARMONY=1` w środowisku Compose udostępnia rozszerzone rozpoznawanie akordów. Najpierw zaktualizuj obraz workera, gdy kolejka jest pusta. LV Chordia korzysta z tej samej kolejki i analizuje ścieżki lokalnie, bez wysyłania nagrania. Po analizie trzeba wczytać propozycję do edytora i jawnie ją zapisać.
 - Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Czas i obecność ścieżki audio sprawdzamy przy imporcie, liczbę próbek dodatkowo podczas dekodowania. Każdy etap separacji 4s → 6s ma limit 60 minut. Biblioteka ma 5 miejsc (starsze projekty porównawcze zajmują dwa). Przy imporcie wymaga 1 GiB wolnego miejsca na nowy projekt oraz po 1 GiB na każdy trwający import i projekt oczekujący na separację lub przetwarzany.
-- `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite; kopie wykonuj razem, najlepiej przy zatrzymanym Song2Me.
+- `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite.
+
+### Kopie projektów na VPS
+
+`deploy/song2me-backup.timer` uruchamia usługę codziennie o 05:30 czasu serwera. Skrypt tworzy kopię SQLite z WAL i katalogami projektów, odrzuca zmiany bazy podczas kopiowania i aktywne zadania. Systemd ponawia nieudaną próbę do trzech razy co 20 minut. Wymaga rezerwy 8 GiB poza miejscem na dwie kopie danych. Po odtworzeniu z `--verify`, kontroli SQLite, WAV i `restic check` zachowuje ostatnie 3 kopie, 7 dziennych i 4 tygodniowe.
+
+Repozytorium i hasło są lokalne. Przechowuj też niezależną kopię repozytorium i osobno hasło poza serwerem. Kopia nie zawiera `.env`, `.secrets`, modeli ani danych przeglądarki.
+
+Na nowym serwerze z Restic 0.16.4 i Pythonem 3.12 utwórz jako root prywatne katalogi `/etc/song2me` i `/opt/backups/song2me-restic` (0700), zapisz losowe hasło w `/etc/song2me/restic-password` (0600). Dla nowego repozytorium wykonaj `restic -r /opt/backups/song2me-restic -p /etc/song2me/restic-password init`. Z `/opt/song2me`:
+
+```sh
+install -m 644 deploy/song2me-backup.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl start song2me-backup.service
+journalctl -u song2me-backup.service -n 10
+systemctl enable --now song2me-backup.timer
+```
+
+Odtwarzanie: jako root ustaw `export RESTIC_REPOSITORY=/opt/backups/song2me-restic RESTIC_PASSWORD_FILE=/etc/song2me/restic-password`. Wybierz sprawdzony identyfikator z dziennika i `restic snapshots`. Użyj `restic restore ID --verify --target /ścieżka/do/pustego/katalogu`. Sprawdź `python3 -c 'from deploy.backup import verify, Path; print(verify(Path("/ścieżka/do/pustego/katalogu")))'`. Dopiero po kontroli zatrzymaj timer, usługę kopii i oba kontenery, zachowaj dotychczasowe dane, przenieś zawartość odtworzonego katalogu do pustego wolumenu `song2me_projects`, ustaw właściciela 10001:10001 rekurencyjnie. Uruchom `docker compose up -d --no-build --wait`, sprawdź projekty i włącz ponownie timer.
 
 ## Wersje i stan usług
 
