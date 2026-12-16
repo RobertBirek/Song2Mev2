@@ -60,18 +60,13 @@ export function Tuner() {
       analyser.fftSize = 4096;
       context.createMediaStreamSource(stream).connect(analyser);
       const data = new Float32Array(analyser.fftSize);
-      const samples = new Float32Array(Math.floor(data.length / 7));
-      const rate = context.sampleRate / 7;
+      // Keep the full sample rate: short E4 periods need sub-cent precision.
+      const rate = context.sampleRate;
       const detect = pitchDetector(rate);
       setReady(true);
       const timer = window.setInterval(() => {
         analyser.getFloatTimeDomainData(data);
-        for (let i = 0; i < samples.length; i++) {
-          let sum = 0;
-          for (let k = 0; k < 7; k++) sum += data[i * 7 + k];
-          samples[i] = sum / 7;
-        }
-        const found = detect(samples, samples.length / (2 * rate));
+        const found = detect(data, data.length / (2 * rate));
         setNote(found >= 34 && found <= 70 ? found : 0);
       }, 100);
       signal.addEventListener("abort", () => clearInterval(timer));
