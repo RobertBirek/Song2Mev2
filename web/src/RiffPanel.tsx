@@ -19,6 +19,7 @@ type Props = {
   seek: (time: number) => void;
   readPlayhead: () => number;
   setGuide: (guide: RiffGuide | null) => void;
+  openCoach?: (instrument: RiffInstrument, notes: RiffNote[]) => void;
   rehearsalPhase: number | null;
   ladderTempo?: number;
   startRehearsal: (instrument: RiffInstrument, ladder?: boolean) => void;
@@ -59,7 +60,7 @@ export function RiffPanel(props: Props) {
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
-  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo }:
+  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
@@ -81,6 +82,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   const timeline = useMemo(() => notes
     .filter((note) => validRiffNote(note, { start, end }, instrument))
     .sort((a, b) => a.time - b.time), [notes, start, end, instrument]);
+  const simultaneous = timeline.some((note, i) => i > 0 && note.time === timeline[i - 1].time);
   let current: RiffNote | undefined;
   let next: RiffNote | undefined;
   for (const note of timeline) {
@@ -238,6 +240,9 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       <button type="button" disabled={!notes.length || !valid || overlap}
         onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, "fragment.mid"))
           .catch(() => setError("Nie udało się zapisać pliku MIDI."))}>Pobierz MIDI</button>
+      {timeline.length > 0 && <button type="button" disabled={!openCoach || !valid || simultaneous}
+        onClick={() => openCoach?.(instrument, timeline)}>Trener riffu</button>}
+      {simultaneous && <small>Trener wymaga pojedynczych nut zamiast akordów.</small>}
       {timeline.length > 0 && <div className="riff-follow" role="group" aria-label="Nuty podczas odtwarzania">
         <strong>Teraz: {current ? fingeringLabel(current) : "pauza"}</strong>
         <span>{wraps ? "Po powrocie do A" : "Następna"}: {next ? fingeringLabel(next) : "—"}</span>

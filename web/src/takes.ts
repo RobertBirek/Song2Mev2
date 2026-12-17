@@ -7,9 +7,10 @@ export type Take = Settings & {
   name: string; samples: Float32Array; latency: number; shift: number; gain: number;
 };
 
+type CaptureSettings = Omit<Settings, "part"> & { part: Settings["part"] | "bass" };
 const modules = new WeakMap<AudioContext, Promise<void>>();
 
-function backing(mix: Mix, part: Settings["part"], original = false) {
+function backing(mix: Mix, part: CaptureSettings["part"], original = false) {
   const tracks = { ...mix.tracks };
   // C is the six-way decomposition of A Other. Substitute its stems in
   // the recording mix only, so the guitar can actually be removed.
@@ -32,7 +33,7 @@ function backing(mix: Mix, part: Settings["part"], original = false) {
   return { ...mix, tracks };
 }
 
-async function prepare(context: AudioContext, buffers: Buffers, mix: Mix, settings: Settings, signal: AbortSignal) {
+async function prepare(context: AudioContext, buffers: Buffers, mix: Mix, settings: CaptureSettings, signal: AbortSignal) {
   await context.resume();
   signal.throwIfAborted();
   const player = new Player(context, buffers);
@@ -51,7 +52,7 @@ type Capture = {
   progress: (seconds: number, peak: number) => void;
 };
 
-export async function capture(context: AudioContext, buffers: Buffers, mix: Mix, settings: Settings,
+export async function capture(context: AudioContext, buffers: Buffers, mix: Mix, settings: CaptureSettings,
   { signal, started, progress }: Capture) {
   if (!navigator.mediaDevices?.getUserMedia || !context.audioWorklet)
     throw new Error("Nagrywanie wymaga obsługi mikrofonu i AudioWorklet przez przeglądarkę.");
