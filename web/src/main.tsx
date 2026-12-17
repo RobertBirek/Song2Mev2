@@ -7,6 +7,7 @@ import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
+import { riffBuffer } from "./audio";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
@@ -924,6 +925,7 @@ function App() {
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
              {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
                editorOpen={harmonyOpen} book={bookOpen ? {
+                  rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
                   recordingOpen: recordOpen,
                   disabled: !playing && busy === tempoBusy,
@@ -939,6 +941,7 @@ function App() {
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
             <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
            {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}
+              vocals={engine.current.buffers.vocals ?? engine.current.buffers.a_vocals}
              duration={duration} startVocalTiming={() => {
                const player = engine.current;
                if (!player) throw new Error("Otwórz utwór w mikserze.");

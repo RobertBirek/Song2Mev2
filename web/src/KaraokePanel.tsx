@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import type { VocalTiming } from "./audio";
 import { LineTiming } from "./LineTiming";
+import { alignVocals } from "./musicTiming";
 
 export type LyricWord = { text: string; start: number; end: number; line: number };
 type Job = { status: string; error: string | null; result: { words: LyricWord[] } | null };
 type Props = {
+  vocals?: AudioBuffer;
   projectId: string;
   words: LyricWord[];
   setWords: (words: LyricWord[]) => void;
@@ -41,7 +43,11 @@ function compareWords(words: LyricWord[], reference: string[]) {
   return { different, missing };
 }
 
-export function KaraokePanel({ projectId, words, setWords, duration, previewVocal, startVocalTiming, openDisplay, request }: Props) {
+export function KaraokePanel({ projectId, words, setWords, duration, previewVocal, startVocalTiming, openDisplay, request, vocals }: Props) {
+  const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[] } | null>(null);
+  const adjusted = proposal?.source === words ? proposal.adjusted : null;
+  const corrections = useMemo(() => adjusted?.flatMap((word, i) => word === words[i] ? [] : [i]) ?? [], [adjusted, words]);
+  const [choice, setChoice] = useState(0);
   const [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -127,6 +133,32 @@ export function KaraokePanel({ projectId, words, setWords, duration, previewVoca
     {job?.status === "failed" && <p role="alert">{job.error || "Transkrypcja nie powiodła się."}</p>}
     {message && <p role="status">{message}</p>}
     {error && <p role="alert" className="error">{error}</p>}
+    {!!words.length && vocals && <div className="karaoke-word-timing">
+      <button disabled={busy} onClick={() => {
+        setMessage(""); setError(""); setChoice(0);
+        setProposal({ source: words, adjusted: alignVocals(vocals, words) });
+      }}>Dopasuj do wokalu</button>
+      <small>Wyszukaj wejścia i pauzy do 0,25 s od granic słów. Sprawdź propozycję przed zapisem.</small>
+      {adjusted && (corrections.length ? <>
+        <label>Zmiany ({corrections.length}) <select aria-label="Propozycje czasów" value={choice}
+          onChange={e => setChoice(Number(e.target.value))}>
+          {corrections.map((index, i) => <option key={index} value={i}>{index + 1}. {words[index].text.slice(0, 20)}</option>)}
+        </select></label>
+        <span>{[words, adjusted].map(list => {
+          const w = list[corrections[choice]];
+          return `${w.start.toFixed(2)}–${w.end.toFixed(2)} s`;
+        }).join(" → ")}</span>
+        <button disabled={busy} onClick={() => void run(async () => {
+          const w = adjusted[corrections[choice]];
+          previewVocal(w.start, w.end);
+        })}>Odsłuchaj propozycję</button>
+        <button disabled={busy} onClick={() => {
+          setWords(adjusted); setProposal(null);
+          setMessage("Zastosowano propozycje w edytorze. Aby je zachować, wybierz „Zapisz tekst”.");
+        }}>Zastosuj czasy słów</button>
+        <button onClick={() => setProposal(null)}>Odrzuć propozycje</button>
+      </> : <span role="status">Brak pewnych zmian czasu.</span>)}
+    </div>}
     {!!words.length && <LineTiming words={words} duration={duration} startVocal={startVocalTiming}
       onApply={(adjusted) => {
         setWords(adjusted);
