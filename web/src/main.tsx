@@ -15,7 +15,8 @@ import { clearTakes } from "./takeStorage";
 import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
 import { RiffCoach } from "./RiffCoach";
-import { clearResults, resultKey } from "./riffProgress";
+import { clearResults, resultKey, type PracticeBlock } from "./riffProgress";
+import { DailyPractice } from "./DailyPractice";
 import { riffDraftKey } from "./riffs";
 import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
@@ -375,11 +376,27 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  async function open(project: Project, target?: SetlistTarget, nextConcert?: Concert) {
+  function openBlock(block: PracticeBlock, current: Mix) {
+    const { fragment, instrument } = block;
+    const player = engine.current!;
+    player.stopPractice();
+    player.pause(fragment.start);
+    history.edit({ ...current, start: fragment.start, end: fragment.end });
+    setLoop(true);
+    setPlaying(false);
+    setTime(fragment.start);
+    setSelectedFragment(fragment);
+    setRestoredExercise(previous => ({ fragment: fragment.id, instrument, version: (previous?.version ?? 0) + 1,
+      guide: false, tempo: player.tempo, muted: [], solo: [] }));
+    setRiffOpen(true);
+  }
+
+  async function open(project: Project, target?: SetlistTarget | PracticeBlock, nextConcert?: Concert) {
     const sameProject = active?.id === project.id;
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
     if (sameProject && project.refinement?.status === active?.refinement?.status) {
       if (target === "lyrics") setKaraokeOpen(true);
+      if (typeof target === "object" && mix) openBlock(target, mix);
       setView("studio");
       return;
     }
@@ -423,12 +440,14 @@ function App() {
       setSelectedFragment(null);
       setRestoredExercise(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
-      history.reset({
+      const initialMix = {
         master: saved?.master,
         tracks: projectTracks({ ...project, mix: saved }, projectStems),
         start: Math.min(saved?.start ?? 0, player.duration),
         end: Math.min(saved?.end ?? player.duration, player.duration),
-      }, sameProject && dirty);
+      };
+      history.reset(initialMix, sameProject && dirty);
+      if (typeof target === "object") openBlock(target, initialMix);
       setActive(project);
       setView("studio");
     } catch (problem) {
@@ -1230,6 +1249,10 @@ function App() {
           <div className="library-card"><div className="library-heading"><div><span className="section-label">BIBLIOTEKA</span><h3>Ostatnie projekty <span>{projects.length}</span></h3></div><label className="search"><span>⌕</span><input aria-label="Szukaj projektów" placeholder="Szukaj utworu" value={search} onChange={(event) => setSearch(event.target.value)} /></label></div>
           {projectList.length ? list : <div className="library-empty">{projects.length ? "Nie znaleziono pasujących projektów." : "Nie masz jeszcze żadnych projektów. Dodaj pierwszy utwór."}</div>}</div></div></section>}
        {view === "practice" && <section className="practice-view"><div className="page-intro"><span className="section-kicker">ĆWICZ PO SWOJEMU</span><h2>Więcej miejsca na Twój rozwój.</h2><p>Przygotuj podkład z własnych akordów albo otwórz utwór w mikserze i przećwicz wybraną partię.</p></div>
+         <DailyPractice projects={projects} request={request} start={block => {
+           const project = projectsById.get(block.project);
+           if (project && !busy) void action("Wczytywanie ćwiczenia…", () => open(project, block));
+         }} />
          <BackingPanel download={downloadBlob} />
          <div className="preview-grid"><article className="preview-card feature-preview"><div className="preview-visual tempo-visual"><span>60%</span><strong>75%</strong><span>90%</span></div><h3>Tempo bez zmiany tonacji</h3><p>Ustaw pętlę A–B i otwórz drabinkę tempa w mikserze.</p></article>
            <article className="preview-card"><div className="preview-visual marker-visual"><span>0:42 — 1:08 <strong>Refren</strong></span><span>1:34 — 1:48 <strong>Przejście</strong></span></div><h3>Zapisane pętle i markery</h3><p>Zachowuj fragmenty i wracaj do nich podczas kolejnej próby.</p></article>

@@ -1,5 +1,6 @@
 import type { Attack } from "./riffCoach.worker";
-import type { RiffNote } from "./riffs";
+import type { RiffInstrument, RiffNote } from "./riffs";
+import type { Fragment } from "./SavedFragments";
 
 export function assess(notes: RiffNote[], attacks: Attack[], start: number, tempo: number, semitones: number, shift: number) {
   // Split neighbouring onset windows at their midpoint so an attack cannot count twice.
@@ -51,4 +52,29 @@ export function clearResults(project: string, fragment?: string) {
     const start = prefix(project, fragment);
     for (const key of Object.keys(localStorage)) if (key.startsWith(start)) localStorage.removeItem(key);
   } catch { /* Project deletion does not require local storage. */ }
+}
+
+export type PracticeEntry = {
+  project: string; title: string; fragment: Fragment; instrument: RiffInstrument; results: Result[];
+};
+export type PracticeBlock = PracticeEntry & { seconds: number; mastered: number };
+
+export function hasResults(project: string) {
+  try { return Object.keys(localStorage).some(key => key.startsWith(prefix(project))); }
+  catch { return false; }
+}
+
+export function dailyPlan(entries: PracticeEntry[]): PracticeBlock[] {
+  const score = (r: Result) => Math.min(r.pitch, r.rhythm) / r.total;
+  const selected = entries.filter(e => e.results.length).sort((a, b) =>
+    score(a.results[0]) - score(b.results[0]) || a.results[0].date - b.results[0].date).slice(0, 3);
+  return selected.map(entry => {
+    let mastered = 0;
+    entry.results.forEach((result, i) => {
+      const previous = entry.results[i + 1];
+      if (previous?.tempo === result.tempo && score(previous) > .9 && score(result) > .9)
+        mastered = Math.max(mastered, result.tempo);
+    });
+    return { ...entry, mastered, seconds: 900 / selected.length };
+  });
 }
