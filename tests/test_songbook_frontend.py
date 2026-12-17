@@ -161,6 +161,63 @@ class SongbookTest(unittest.TestCase):
         self.assertEqual(symbols[:2], lyrics[:2])
         self.assertGreater(symbols[1], symbols[0])
 
+    def test_adjust_chord(self):
+        p, book = self.page, self.book
+        puts = []
+
+        def harmony(route):
+            if route.request.method == "PUT":
+                puts.append(route.request.post_data_json)
+                route.fulfill(json={})
+            else:
+                route.fulfill(json=puts[-1])
+
+        p.route("**/api/projects/test/harmony", harmony)
+        p.set_viewport_size({"width": 360, "height": 800})
+        book.get_by_role("combobox", name="Kapodaster", exact=True).select_option("2")
+        adjust = book.get_by_role("button", name="Dopasuj akordy")
+        expect(adjust).to_be_visible(timeout=2000)
+        adjust.click()
+        book.get_by_role("button", name="F", exact=True).click()
+        book.get_by_role("button", name="+50 ms").press("Enter")
+        expect(book).to_contain_text("1,550 s")
+        book.get_by_role("button", name="Cofnij").click()
+        expect(book).to_contain_text("1,500 s")
+        book.get_by_role("button", name="gęś", exact=True).click()
+        expect(book.get_by_role("alert")).to_contain_text("zajęty")
+        book.get_by_role("button", name="żółć", exact=True).click()
+        expect(book).to_contain_text("1,450 s")
+        self.assertEqual(puts, [])
+        self.assertEqual(p.evaluate("document.documentElement.scrollWidth"), 360)
+        book.get_by_role("button", name="Zapisz akordy").click()
+        expect(book).to_contain_text("Zapisano tonację i akordy.")
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(puts[0]["changes"][2], {"time": 1.45, "chord": "G"})
+        self.assertEqual(len(puts[0]["changes"]), 6)
+        show = p.get_by_role("button", name="Śpiewnik", exact=True)
+        show.click()
+        show.click()
+        book.get_by_role("button", name="G", exact=True).click()
+        expect(p.get_by_label("Pozycja odtwarzania")).to_have_value("1.45")
+
+    def test_failed_save_keeps_timing_and_loop_for_preview(self):
+        p, book = self.page, self.book
+        p.route("**/api/projects/test/harmony", lambda r: r.fulfill(status=503, json={"detail": "Spróbuj ponownie"}))
+        loop = p.locator(".loop button").last
+        loop.click()
+        book.get_by_role("button", name="Dopasuj akordy").click()
+        book.get_by_role("button", name="G", exact=True).click()
+        book.get_by_role("button", name="−50 ms").click()
+        book.get_by_role("button", name="Zapisz akordy").click()
+        expect(book.get_by_role("alert")).to_have_text("Spróbuj ponownie")
+        expect(book).to_contain_text("1,450 s")
+        book.get_by_role("button", name="Odsłuchaj").click()
+        expect(loop).to_have_attribute("aria-pressed", "true")
+        expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("G")
+        book.get_by_role("button", name="Wstrzymaj utwór").click()
+        book.get_by_role("button", name="Cofnij").click()
+        expect(book).to_contain_text("1,500 s")
+
     def test_scroll_and_pdf(self):
         p, book = self.page, self.book
         p.set_viewport_size({"width": 320, "height": 844})
