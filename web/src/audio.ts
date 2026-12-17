@@ -395,13 +395,13 @@ export class Player {
     });
   }
 
-  previewVocal(start: number, end: number) {
+  previewVocal(start: number, end: number, exact = false) {
     const buffer = this.buffers.vocals ?? this.buffers.a_vocals;
     if (!buffer || !(0 <= start && start < end && end <= buffer.duration)) {
       throw new Error("Nie można odsłuchać tego zakresu wokalu.");
     }
-    const from = Math.max(0, start - 0.35);
-    const to = Math.min(buffer.duration, end + 0.35, from + 4);
+    const from = exact ? start : Math.max(0, start - 0.35);
+    const to = exact ? end : Math.min(buffer.duration, end + 0.35, from + 4);
     this.playPreview(buffer, from, to);
   }
 

@@ -11,7 +11,7 @@ type Props = {
   words: LyricWord[];
   setWords: (words: LyricWord[]) => void;
   duration: number;
-  previewVocal: (start: number, end: number) => void;
+  previewVocal: (start: number, end: number, exact?: boolean) => void;
   startVocalTiming: () => VocalTiming;
   openDisplay: () => void;
   request: (path: string, init?: RequestInit) => Promise<Response>;
@@ -150,7 +150,7 @@ export function KaraokePanel({ projectId, words, setWords, duration, previewVoca
         }).join(" → ")}</span>
         <button disabled={busy} onClick={() => void run(async () => {
           const w = adjusted[corrections[choice]];
-          previewVocal(w.start, w.end);
+          previewVocal(w.start, w.end, true);
         })}>Odsłuchaj propozycję</button>
         <button disabled={busy} onClick={() => {
           setWords(adjusted); setProposal(null);

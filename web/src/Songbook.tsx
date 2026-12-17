@@ -127,8 +127,8 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
       <div className="sheet-diagrams">{[current, next].map((index, i) =>
         <ChordDiagram key={i} next={!!i} guitar={guitar} easy={easy} chord={sheet.markers[index]?.chord ?? ""}
           sound={sheet.markers[index]?.sound ?? ""} />)}</div>}
-    {guitar && (guitarTrack ? <Strumming audio={guitarTrack} rhythm={rhythm} time={time} />
-      : <small>Rozpoznawanie bicia wymaga wydzielonej ścieżki gitary.</small>)}
+    <div hidden={!guitar}>{guitarTrack ? <Strumming audio={guitarTrack} rhythm={rhythm} time={time} />
+      : <small>Rozpoznawanie bicia wymaga wydzielonej ścieżki gitary.</small>}</div>
     {editing && <section className="sheet-timing" aria-label="Korekta czasu">
       <small>Wybierz akord, potem sylabę. Czasy sylab są przybliżone. Zmiany w projekcie wprowadzi „Zapisz akordy”.</small>
       {chosen && <div>

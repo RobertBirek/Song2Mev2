@@ -949,10 +949,10 @@ function App() {
                setPlaying(false);
                setTime(player.time);
                return timing;
-             }} previewVocal={(start, end) => {
+             }} previewVocal={(start, end, exact) => {
                const player = engine.current;
                if (!player) return;
-               player.previewVocal(start, end);
+               player.previewVocal(start, end, exact);
                setPlaying(false);
                setTime(player.time);
              }} openDisplay={() => {

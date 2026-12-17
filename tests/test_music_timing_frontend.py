@@ -14,7 +14,8 @@ def pulses(events):
         samples = bytearray(4 * 8000 * 2)
         for start, end, amplitude in events:
             for i in range(round(start * 8000), round(end * 8000)):
-                struct.pack_into("<h", samples, 2 * i, round(amplitude * math.sin(i * math.pi / 20)))
+                volume = amplitude(i / 8000 - start) if callable(amplitude) else amplitude
+                struct.pack_into("<h", samples, 2 * i, round(volume * math.sin(i * math.pi / 20)))
         target.writeframes(samples)
     return data.getvalue()
 
@@ -50,7 +51,17 @@ class MusicTimingTest(unittest.TestCase):
         p.get_by_role("button", name="Dopasuj do wokalu").click(timeout=3000)
         start = p.get_by_label("Początek 1", exact=True)
         expect(start).to_have_value("0.87")
+        p.evaluate("""() => {
+          const begin = AudioBufferSourceNode.prototype.start;
+          AudioBufferSourceNode.prototype.start = function(...args) {
+            window.preview = args.slice(1);
+            return begin.apply(this, args);
+          }
+        }""")
         p.get_by_role("button", name="Odsłuchaj propozycję").click()
+        offset, length = p.evaluate("window.preview")
+        self.assertAlmostEqual(offset, 1, delta=.02)
+        self.assertAlmostEqual(length, .5, delta=.02)
         p.get_by_role("button", name="Zastosuj czasy słów").click()
         self.assertAlmostEqual(float(start.input_value()), 1, delta=.02)
         self.assertAlmostEqual(float(p.get_by_label("Koniec 1", exact=True).input_value()), 1.5, delta=.02)
@@ -64,6 +75,15 @@ class MusicTimingTest(unittest.TestCase):
         p.get_by_role("button", name="Karaoke", exact=True).click()
         p.get_by_role("button", name="Dopasuj do wokalu").click()
         expect(p.get_by_text("Brak pewnych zmian czasu.")).to_be_visible()
+
+    def test_soft_onset(self):
+        self.events["vocals"] = [(1, 1.5, lambda t: 6000 * min(1, t / .1))]
+        self.open()
+        p = self.page
+        p.get_by_role("button", name="Karaoke", exact=True).click()
+        p.get_by_role("button", name="Dopasuj do wokalu").click()
+        p.get_by_role("button", name="Zastosuj czasy słów").click(timeout=3000)
+        self.assertAlmostEqual(float(p.get_by_label("Początek 1", exact=True).input_value()), 1, delta=.03)
 
     def test_guitar_pattern(self):
         p = self.page
@@ -80,6 +100,9 @@ class MusicTimingTest(unittest.TestCase):
         expect(beats.nth(3)).to_have_attribute("aria-current", "true")
         beats.nth(3).click()
         expect(beats.nth(3)).to_contain_text("↓")
+        p.get_by_label("Instrument śpiewnika").select_option("piano")
+        p.get_by_label("Instrument śpiewnika").select_option("guitar")
+        expect(beats.nth(3)).to_contain_text("↓", timeout=2000)
         p.get_by_label("Pozycja odtwarzania").fill("2.1")
         expect(grid).to_contain_text("Takt 2")
         expect(grid).to_contain_text("Brak wyraźnych uderzeń")

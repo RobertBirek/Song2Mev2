@@ -24,19 +24,22 @@ export function alignVocals(audio: AudioBuffer, words: LyricWord[]) {
   const levels = envelope(audio);
   function boundary(time: number, direction: 1 | -1) {
     const center = Math.round(time * 100);
-    const low = Math.max(4, center - 25), high = Math.min(levels.length - 5, center + 25);
+    const low = Math.max(7, center - 25), high = Math.min(levels.length - 8, center + 25);
     let peak = 0;
     for (let i = low; i <= high; i++) peak = Math.max(peak, levels[i]);
     if (peak < .008) return time;
     let best = time, distance = Infinity;
     for (let i = low; i <= high; i++) {
       const first = direction === 1 ? i : i - 1;
+      // Allow a soft attack to build over 30 ms, but require a single
+      // threshold crossing so we don't trim the start of a loud vowel.
+      if (levels[first] < peak * .10 || levels[first - direction] >= peak * .10) continue;
       let quiet = 0, loud = Infinity;
       for (let j = 0; j < 4; j++) {
-        quiet = Math.max(quiet, levels[first - direction * (j + 1)]);
-        loud = Math.min(loud, levels[first + direction * j]);
+        quiet = Math.max(quiet, levels[first - direction * (j + 4)]);
+        loud = Math.min(loud, levels[first + direction * (j + 2)]);
       }
-      if (loud < peak * .12 || quiet > loud * .3) continue;
+      if (loud < peak * .12 || quiet > Math.min(peak * .08, loud * .3)) continue;
       const delta = Math.abs(i / 100 - time);
       if (delta < distance && delta <= .25) { best = i / 100; distance = delta; }
     }
