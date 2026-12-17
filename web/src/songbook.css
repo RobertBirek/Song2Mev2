@@ -14,6 +14,15 @@
 .songbook header, .sheet-diagram { justify-content: space-between; }
 .songbook h3 { margin: 0; font: 600 1.4rem "Space Grotesk",sans-serif; overflow-wrap: anywhere; }
 .songbook small, .songbook p { color: var(--muted); }
+.strum { margin: 14px 0; }
+.strum > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.strum strong { grid-column: 1 / -1; }
+.strum section { display: grid; gap: 3px; margin: 8px 0; }
+.strum section button { padding: 3px 0; font-size: .95rem; color: var(--muted); }
+.strum section button:nth-of-type(odd) { border-top: 2px solid var(--teal); }
+.strum section b { display: block; font-size: 1.55rem; color: var(--teal); }
+.strum section [aria-current=true], .strum section [aria-current=true] b { background: var(--teal); color: #121927; }
+.strum section small { grid-column: 1 / -1; }
 .sheet-controls { margin: 16px 0; font-size: .9rem; }
 .sheet-controls select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: #121927; }
 .sheet-controls input { accent-color: var(--teal); }

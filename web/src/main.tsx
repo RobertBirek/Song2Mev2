@@ -9,6 +9,7 @@ import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
 import { readSound, type Concert, type Sound } from "./Stage";
+import { riffBuffer } from "./audio";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
@@ -1015,6 +1016,7 @@ function App() {
                  },
                } : undefined}
                editorOpen={harmonyOpen} book={bookOpen ? {
+                  rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
                   recordingOpen: recordOpen || !!concert,
                   disabled: !playing && busy === tempoBusy,
@@ -1030,6 +1032,7 @@ function App() {
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
             <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
            {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}
+              vocals={engine.current.buffers.vocals ?? engine.current.buffers.a_vocals}
              duration={duration} startVocalTiming={() => {
                const player = engine.current;
                if (!player) throw new Error("Otwórz utwór w mikserze.");
