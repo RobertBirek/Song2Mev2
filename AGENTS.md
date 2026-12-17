@@ -9,4 +9,4 @@
 
 Po każdej ukończonej funkcji, poprawce lub operacji zmieniającej repozytorium Song2Me obowiązkowo użyj skilla `song2me-finish` przed końcowym raportem. Jeśli narzędzie go nie widzi, przeczytaj i wykonaj [.opencode/skills/song2me-finish/SKILL.md](.opencode/skills/song2me-finish/SKILL.md).
 
-Użytkownik wybrał na stałe: weryfikacja, scalenie lokalne z `main`, push do GitHub `origin/main` i bezpieczne porządki. Nie pytaj ponownie o wybór sposobu integracji. Nowsze polecenie użytkownika ma pierwszeństwo. Samo wypchnięcie zmian nie upoważnia do wdrożenia na produkcję.
+Użytkownik wybrał na stałe: weryfikacja, scalenie lokalne z `main`, push do GitHub `origin/main`, wdrożenie zmian aplikacji na `song2me.birek.online`, kontrola działania i dopiero potem bezpieczne porządki. Nie pytaj ponownie o zgodę na standardową integrację i wdrożenie. Nowsze polecenie użytkownika ma pierwszeństwo. Zmiany wyłącznie dokumentacji, testów lub instrukcji agenta bez wpływu na aplikację nie wymagają restartu usług.
