@@ -22,11 +22,13 @@ type Props = SongbookControls & {
 
 const Lines = memo(function Lines({ sheet, seek }: { sheet: Sheet; seek: Props["seek"] }) {
   return sheet.lines.map((line, i) => <div className="sheet-line" key={i}>
-    {line.map(({ markers, word }, j) => <div className="sheet-cell" key={j}>
-      <div>{markers.map(m => <button key={m.index} data-marker={m.index} type="button"
+    {line.map(({ parts, word }, j) => <div className="sheet-cell" key={j}
+      style={{ gridTemplateColumns: `repeat(${parts.length}, minmax(0, auto))` }}>
+      {parts.map(part => <div key={part.offset}>{part.markers.map(m => <button key={m.index} data-marker={m.index} type="button"
         className={m.chord ? "sheet-chord" : "sheet-rest"} aria-label={m.chord ? undefined : "Brak rozpoznanego akordu"}
-        onClick={() => seek(m.time, true)}>{m.chord || "—"}</button>)}</div>
-      {word && <button className="sheet-word" type="button" onClick={() => seek(word.start, true)}>{word.text}</button>}
+        onClick={() => seek(m.time, true)}>{m.chord || "—"}</button>)}</div>)}
+      {word && <button className="sheet-word" type="button" aria-label={word.text} onClick={() => seek(word.start, true)}>
+        {parts.map(part => <span key={part.offset}>{part.text}</span>)}</button>}
     </div>)}
   </div>);
 });

@@ -2,8 +2,37 @@ import type { LyricWord } from "./KaraokePanel";
 import { transpose, type Harmony } from "./harmony";
 
 type Marker = { time: number; chord: string; sound: string; index: number };
-type Cell = { word?: LyricWord; markers: Marker[]; time: number };
+type Segment = { text: string; markers: Marker[]; offset: number; time: number };
+type Cell = { word?: LyricWord; markers: Marker[]; time: number; parts: Segment[] };
 export type Sheet = { lines: Cell[][]; markers: Marker[]; cells: Cell[]; ends: { time: number }[] };
+
+const graphemes = new Intl.Segmenter("pl", { granularity: "grapheme" });
+
+// Only word boundaries are measured. Estimate equal syllable durations without
+// changing the recorded times or splitting a grapheme or Polish digraph.
+export function segments(text: string, start: number, end: number, markers: Marker[]): Segment[] {
+  const letters = Array.from(graphemes.segment(text));
+  const offsets = [0];
+  let previous = -1;
+  for (let i = 0; i < letters.length; i++) {
+    if (!/^[aąeęioóuy]/iu.test(letters[i].segment.normalize())) continue;
+    if (previous >= 0 && i > previous + 1 && end > start) {
+      let cut = i - 1;
+      if (cut > previous + 1 && /^(ch|cz|dz|dź|dż|rz|sz)$/iu.test(letters[cut - 1].segment + letters[cut].segment)) cut--;
+      offsets.push(letters[cut].index);
+    }
+    previous = i;
+  }
+  const parts: Segment[] = offsets.map((offset, i) => ({
+    offset, text: text.slice(offset, offsets[i + 1]), markers: [],
+    time: start + (end - start) * i / offsets.length,
+  }));
+  for (const marker of markers) {
+    const nearest = end > start ? Math.round((marker.time - start) * parts.length / (end - start)) : 0;
+    parts[Math.max(0, Math.min(parts.length - 1, nearest))].markers.push(marker);
+  }
+  return parts;
+}
 
 export function arrange(words: LyricWord[], changes: Harmony["changes"], semitones: number, capo: number): Sheet {
   const markers = changes.filter(c => c.time >= 0).sort((a, b) => a.time - b.time)
@@ -17,7 +46,7 @@ export function arrange(words: LyricWord[], changes: Harmony["changes"], semiton
     while (cursor < markers.length && markers[cursor].time < until) {
       const marker = markers[cursor++];
       if (!lines.length || lastLine !== undefined || lines.at(-1)!.length === 8) lines.push([]);
-      lines.at(-1)!.push({ time: marker.time, markers: [marker] });
+      lines.at(-1)!.push({ time: marker.time, markers: [marker], parts: segments("", marker.time, marker.time, [marker]) });
       lastLine = undefined;
     }
   }
@@ -27,12 +56,13 @@ export function arrange(words: LyricWord[], changes: Harmony["changes"], semiton
     instrumental(word.start - 0.18);
     if (word.line !== lastLine) lines.push([]);
     lastLine = word.line;
-    const cell: Cell = { word, markers: [], time: word.start };
+    const cell: Cell = { word, markers: [], time: word.start, parts: [] };
     const end = Math.min(word.end, sorted[i + 1]?.start ?? Infinity);
     while (cursor < markers.length && (markers[cursor].time <= word.start || markers[cursor].time < end)) {
       const marker = markers[cursor++];
       cell.markers.push(marker);
     }
+    cell.parts = segments(word.text, word.start, end, cell.markers);
     lines.at(-1)!.push(cell);
   });
   instrumental(Infinity);

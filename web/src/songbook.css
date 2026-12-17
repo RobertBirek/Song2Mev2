@@ -38,8 +38,10 @@
   scrollbar-color: #506079 transparent;
 }
 .sheet-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .6em .35em; padding: 10px 0; }
-.sheet-cell { min-width: 0; max-width: 100%; }
-.sheet-cell > div { min-height: 28px; display: flex; flex-wrap: wrap; gap: 4px; }
+.sheet-cell { display: grid; min-width: 0; max-width: 100%; }
+.sheet-cell > div { min-height: 28px; display: flex; align-items: end; flex-wrap: wrap; gap: 4px; }
+.sheet-lines .sheet-word { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 0; text-align: left; }
+.sheet-word span { min-width: 0; }
 .sheet-lines button {
   min-height: 28px;
   padding: 1px 3px;
@@ -50,7 +52,7 @@
   overflow-wrap: anywhere;
   max-width: 100%;
 }
-.sheet-lines .sheet-chord { font: 700 1rem "Space Grotesk",sans-serif; color: var(--teal); }
+.sheet-lines .sheet-chord { font: 700 1rem "Space Grotesk",sans-serif; color: var(--teal); padding-left: 0; }
 .sheet-lines .sheet-chord.next { color: #e1c66c; text-decoration: underline; text-underline-offset: 3px; }
 .sheet-lines .sheet-chord[aria-current=true], .sheet-lines .singing .sheet-word { background: var(--teal); color: #121927; }
 .sheet-lines button:hover { text-decoration: underline; }
