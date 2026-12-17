@@ -82,7 +82,7 @@ export function LearningView({ title, projectId, request, notes, instrument, pos
         <Fretboard instrument={instrument} highest={Math.max(...notes.map(n => n.fret ?? 0))} current={current} next={next} />
         <div className="learn-tab" aria-label="Przewijana tabulatura">
           {strings.map((pitch, i) => <div key={pitch}><b>{i + 1}</b></div>)}
-          {[0, bounds.end - bounds.start].map(offset => notes.map((n, i) => {
+          {(children ? [0] : [0, bounds.end - bounds.start]).map(offset => notes.map((n, i) => {
             const x = (n.time + offset - position) / tempo;
             if (x < -1.25 || x > 3.75 || !n.string) return null;
             return <b key={i} style={{ top: `${(n.string - .5) * 100 / strings.length}%`, left: `${25 + x * 20}%` }}
@@ -100,7 +100,7 @@ export function LearningView({ title, projectId, request, notes, instrument, pos
       {notes.length > 0 && <button aria-label="Poprzednia nuta" onClick={() => jump(-1)}>‹</button>}
       <button className="learn-play" onClick={toggle}>{playing ? "Pauza" : "Odtwórz"}</button>
       {notes.length > 0 && <button aria-label="Następna nuta" onClick={() => jump(1)}>›</button>}
-      <button onClick={() => restart(countIn)}>Start od A</button>
+      <button onClick={() => restart(countIn)}>{children ? "Powtórz część" : "Start od A"}</button>
       <label><input type="checkbox" checked={countIn} onChange={e => setCountIn(e.target.checked)} /> Odlicz 4 uderzenia</label>
       <small>Spacja / pedał: graj lub wstrzymaj · PgUp / PgDn: nuty · Esc: wróć</small>
     </footer>
