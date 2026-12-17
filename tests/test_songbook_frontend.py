@@ -77,6 +77,79 @@ class SongbookTest(unittest.TestCase):
         easy.uncheck()
         expect(book.locator(".sheet-diagram title").last).to_have_text("× · 2 · 4 · 2 · 3 · 2")
 
+    def test_live_chords(self):
+        p, book = self.page, self.book
+        book.get_by_label("Kapodaster").select_option("2")
+        p.evaluate("""() => {
+          navigator.mediaDevices.getUserMedia = async () => {
+            const ctx = new AudioContext(), out = ctx.createMediaStreamDestination();
+            window.mic = out.stream.getAudioTracks()[0];
+            let tones = [];
+            window.playNotes = notes => {
+              tones.forEach(t => t.stop());
+              tones = notes.map(frequency => {
+                const t = new OscillatorNode(ctx, {frequency});
+                t.connect(new GainNode(ctx, {gain: .12})).connect(out);
+                t.start();
+                return t;
+              });
+            };
+            await ctx.resume();
+            return out.stream;
+          };
+        }""")
+        start = book.get_by_role("button", name="Włącz trenera")
+        expect(start).to_be_visible(timeout=1500)
+        start.click()
+        panel = book.get_by_role("region", name="Trener akordów na żywo")
+        expect(panel).to_contain_text("Zagraj akord")
+        p.evaluate("playNotes([146.83,220,293.66,369.99])")
+        expect(panel).to_contain_text("Zgodny")
+        expect(panel).to_contain_text("Słyszę D")
+        p.evaluate("playNotes([220])")
+        expect(panel).to_contain_text("Zagraj akord")
+        p.evaluate("playNotes([130.81,164.81,196,261.63,329.63])")
+        expect(panel).to_contain_text("Inny akord")
+        p.get_by_label("Pozycja odtwarzania").fill("5.7")
+        book.get_by_role("button", name="Graj utwór").click()
+        p.wait_for_function("document.querySelector('[aria-label=\"Pozycja odtwarzania\"]').valueAsNumber > 6.35")
+        p.evaluate("playNotes([130.81,164.81,196,246.94])")
+        expect(panel).to_contain_text("Za późno")
+        expect(book.get_by_role("button", name="Wstrzymaj utwór")).to_be_visible()
+        p.get_by_label("Pozycja odtwarzania").fill("20")
+        expect(panel).not_to_contain_text("Za późno")
+        p.evaluate("playNotes([])")
+        expect(panel).to_contain_text("Zagraj akord")
+        p.evaluate("playNotes([130.81,164.81,196,246.94])")
+        expect(panel).to_contain_text("Zgodny")
+        self.assertNotIn("Za późno", panel.inner_text())
+        p.set_viewport_size({"width": 360, "height": 800})
+        self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
+        book.get_by_role("button", name="Wyłącz trenera").click()
+        p.wait_for_function("mic.readyState==='ended'")
+
+    def test_live_permission(self):
+        p, book = self.page, self.book
+        start = book.get_by_role("button", name="Włącz trenera")
+        expect(start).to_be_visible(timeout=1500)
+        p.evaluate("""() => {
+          navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotAllowedError') };
+        }""")
+        start.click()
+        expect(book.get_by_role("alert")).to_contain_text("Zezwól")
+        p.evaluate("""() => {
+          navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
+            const stream = new AudioContext().createMediaStreamDestination().stream;
+            window.mic = stream.getTracks()[0];
+            window.allowMic = () => resolve(stream);
+          });
+        }""")
+        start.click()
+        p.wait_for_function("!!window.allowMic")
+        book.get_by_label("Instrument śpiewnika").select_option("piano")
+        p.evaluate("allowMic()")
+        p.wait_for_function("mic.readyState==='ended'")
+
     def test_tuner_pitch_silence_and_release(self):
         p, book = self.page, self.book
         start = book.get_by_role("button", name="Włącz stroik")

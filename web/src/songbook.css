@@ -14,6 +14,12 @@
 .songbook header, .sheet-diagram { justify-content: space-between; }
 .songbook h3 { margin: 0; font: 600 1.4rem "Space Grotesk",sans-serif; overflow-wrap: anywhere; }
 .songbook small, .songbook p { color: var(--muted); }
+.live-chords, .live-chords [role=status] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.live-chords { margin: 12px 0; }
+.live-chords [role=status] { border-left: 3px solid var(--teal); padding-left: 12px; font-variant-numeric: tabular-nums; }
+.live-chords strong { font: 700 1.4rem "Space Grotesk",sans-serif; }
+.live-chords b, .live-chords [role=alert] { color: #ffca80; }
+.live-chords .hit { color: var(--teal); }
 .strum { margin: 14px 0; }
 .strum > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .strum strong { grid-column: 1 / -1; }

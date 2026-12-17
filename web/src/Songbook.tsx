@@ -3,13 +3,14 @@ import type { LyricWord } from "./KaraokePanel";
 import type { Harmony } from "./harmony";
 import { ChordDiagram } from "./ChordDiagram";
 import { recommend } from "./guitar";
-import { Tuner } from "./Tuner";
+import { LiveChords } from "./LiveChords";
 import { arrange, currentIndex, type Sheet } from "./songbook";
 import "./songbook.css";
 import { Strumming } from "./Strumming";
 import type { Rhythm } from "./beat";
 
 export type SongbookControls = {
+  tempo: number;
   guitarTrack?: AudioBuffer;
   rhythm: Rhythm;
   words: LyricWord[];
@@ -45,7 +46,7 @@ const Lines = memo(function Lines({ sheet, seek, edit }: { sheet: Sheet; seek: P
   </div>);
 });
 
-export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, recordingOpen, disabled, download, timing, listen, guitarTrack, rhythm }: Props) {
+export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, recordingOpen, disabled, download, timing, listen, guitarTrack, rhythm, tempo }: Props) {
   const [editing, setEditing] = useState(false);
   const [guitar, setGuitar] = useState(true);
   const [fret, setFret] = useState(0);
@@ -119,7 +120,7 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
         timing.pick(-1); setEditing(!editing);
       }}>Dopasuj akordy</button>}
     </div>
-    {guitar && !recordingOpen && !playing && !editing && <Tuner />}
+    {guitar && !recordingOpen && !editing && <LiveChords markers={sheet.markers} time={time} playing={playing} tempo={tempo} />}
     {guitar && suggestion !== null && <p>Propozycja: {suggestion ? `kapodaster na ${suggestion}. progu` : "bez kapodastra"}.
       {" "}Dobór włączy łatwiejsze chwyty i zachowa tonację odsłuchu.</p>}
     {!words.length && <p>Dodaj tekst i czasy słów w panelu „Karaoke”.</p>}
