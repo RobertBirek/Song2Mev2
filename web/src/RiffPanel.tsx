@@ -6,8 +6,10 @@ import type { Buffers, Mix, RiffGuide } from "./audio";
 import type { ExerciseResume } from "./practiceResume";
 import { gridFor, RiffRhythm } from "./RiffRhythm";
 import { Fretboard } from "./Fretboard";
+import { LearningView, type LearningTransport } from "./LearningView";
 
 type Props = {
+  learning?: LearningTransport;
   projectId: string;
   fragmentId: string | null;
   canRefine: boolean;
@@ -61,13 +63,14 @@ export function RiffPanel(props: Props) {
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
-  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach }:
+  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
   const { notes, rhythm } = draft;
   const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
   const [guideEnabled, setGuideEnabled] = useState(restoreGuide);
+  const [learn, setLearn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(fragmentId));
   const [error, setError] = useState("");
@@ -242,6 +245,11 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       <button type="button" disabled={!notes.length || !valid || overlap}
         onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, "fragment.mid"))
           .catch(() => setError("Nie udało się zapisać pliku MIDI."))}>Pobierz MIDI</button>
+      {timeline.length > 0 && <button type="button" disabled={!learning} onClick={() => setLearn(true)}>Tryb nauki</button>}
+      {timeline.length > 0 && !looping && <small>Włącz pętlę A–B, aby otworzyć tryb nauki.</small>}
+      {learn && learning && <LearningView {...learning} projectId={projectId} request={request}
+        position={position} bounds={bounds} notes={timeline} instrument={instrument} current={current} next={next}
+        close={() => setLearn(false)} seek={seek} />}
       {timeline.length > 0 && <button type="button" disabled={!openCoach || !valid || simultaneous}
         onClick={() => openCoach?.(instrument, timeline)}>Trener riffu</button>}
       {simultaneous && <small>Trener wymaga pojedynczych nut zamiast akordów.</small>}
