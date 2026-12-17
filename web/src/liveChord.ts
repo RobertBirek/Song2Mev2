@@ -10,7 +10,7 @@ const templates = editableChords.map(name => {
 export function detectChord(spectrum: Float32Array, binHz: number): string {
   const chroma = new Float32Array(12);
   let bass = -1;
-  let fundamental = 0, independent = false;
+  const frequencies = new Float32Array(12);
   const end = Math.min(spectrum.length - 1, Math.ceil(1000 / binHz));
   let peak = -Infinity;
   for (let i = Math.floor(75 / binHz); i < end; i++) peak = Math.max(peak, spectrum[i]);
@@ -21,22 +21,25 @@ export function detectChord(spectrum: Float32Array, binHz: number): string {
     const hz = (i + .5 * (left - right) / (left + right - 2 * mid)) * binHz;
     const note = 69 + 12 * Math.log2(hz / 440);
     if (!Number.isFinite(note) || Math.abs(note - Math.round(note)) > .42) continue;
-    // A single vibrating string can supply root, fifth and major third
-    // through its first five partials. Require a second independent pitch.
-    if (mid >= peak - 18) {
-      if (!fundamental) fundamental = hz;
-      const ratio = hz / fundamental;
-      if (Math.abs(ratio - Math.round(ratio)) > .025 * ratio) independent = true;
-    }
     const pitch = Math.round(note) % 12;
     if (bass < 0 && mid >= peak - 16) bass = pitch;
-    chroma[pitch] = Math.max(chroma[pitch], 10 ** ((mid - peak) / 20) / Math.sqrt(Math.max(1, hz / 400)));
+    const strength = 10 ** ((mid - peak) / 20) / Math.sqrt(Math.max(1, hz / 400));
+    if (strength > chroma[pitch]) {
+      chroma[pitch] = strength;
+      frequencies[pitch] = hz;
+    }
   }
-  if (!independent) return "";
   const total = chroma.reduce((a, b) => a + b, 0);
   let best = .72, result = "";
   for (const { name, notes } of templates) {
     if (notes.some(n => chroma[n] < .11)) continue;
+    // Test only the chord's own pitches: background notes and remnants of
+    // the previous chord cannot turn one string's partials into a triad.
+    const lowest = Math.min(...notes.map(n => frequencies[n]));
+    if (notes.every(n => {
+      const ratio = frequencies[n] / lowest;
+      return Math.abs(ratio - Math.round(ratio)) <= .025 * ratio;
+    })) continue;
     const share = notes.reduce((sum, n) => sum + chroma[n], 0) / total;
     const score = share + (bass === notes[0] ? .06 : 0) - (notes.length - 3) * .08;
     if (score > best) { best = score; result = name; }

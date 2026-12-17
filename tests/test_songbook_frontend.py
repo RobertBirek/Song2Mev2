@@ -122,7 +122,8 @@ class SongbookTest(unittest.TestCase):
           new MutationObserver(() => {
             if (el.innerText.includes('Słyszę A')) window.falseHit = true;
           }).observe(el, {childList:true,subtree:true,characterData:true});
-          playNotes([110,220,330,440,550], true);
+          // A faint unrelated tone must not make one string sound like a major triad.
+          playNotes([110,220,330,440,550,146.83], true);
         }""")
         self.page.wait_for_function("mic.readyState==='live' && performance.now() > window.until",
                                     timeout=3000)
