@@ -12,9 +12,9 @@ import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
 import { RiffPanel } from "./RiffPanel";
 import { riffDraftKey } from "./riffs";
-import type { RiffDraft } from "./riffs";
+import type { RiffDraft, RiffInstrument } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
-import type { PracticeSettings } from "./practice";
+import { riffLadder, type PracticeSettings } from "./practice";
 import type { ExerciseResume } from "./practiceResume";
 import { storeExercise } from "./practiceResume";
 import type { LyricWord } from "./KaraokePanel";
@@ -288,6 +288,7 @@ function App() {
       if (!player) return;
       if (player.riffRehearsalPhase === 4) {
         const end = latestKaraoke.current.mix?.end ?? player.time;
+        player.stopPractice();
         player.pause(end);
         setTime(end);
         setPlaying(false);
@@ -532,7 +533,7 @@ function App() {
     }
   }
 
-  async function startPractice(settings: PracticeSettings) {
+  async function startPractice(settings: PracticeSettings, instrument?: RiffInstrument) {
     const player = engine.current;
     if (!player || !mix || mix.end - mix.start < 0.05) return;
     if (settings.targetPercent < settings.startPercent) {
@@ -549,7 +550,7 @@ function App() {
         correction.node.port.close();
         return;
       }
-      player.startPractice(settings, correction, current);
+      player.startPractice(settings, correction, current, instrument);
       setLoop(true);
       setPlaying(true);
       setTime(player.time);
@@ -985,9 +986,11 @@ function App() {
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                    setGuide={setRiffGuide}
                    rehearsalPhase={engine.current!.riffRehearsalPhase}
-                   startRehearsal={(instrument) => {
+                   ladderTempo={engine.current!.practiceProgress?.tempo}
+                   startRehearsal={(instrument, ladder) => {
                      const player = engine.current;
                      if (!player || !loop || busy) return;
+                     if (ladder) return void action(tempoBusy, () => startPractice(riffLadder, instrument));
                      pendingPractice.current?.abort();
                      setMessage("");
                      player.startRiffRehearsal(mix, instrument);

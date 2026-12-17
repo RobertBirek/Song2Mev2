@@ -20,7 +20,8 @@ type Props = {
   readPlayhead: () => number;
   setGuide: (guide: RiffGuide | null) => void;
   rehearsalPhase: number | null;
-  startRehearsal: (instrument: RiffInstrument) => void;
+  ladderTempo?: number;
+  startRehearsal: (instrument: RiffInstrument, ladder?: boolean) => void;
   exercisePlaying: boolean;
   exerciseTempo: number;
   exerciseTracks: Mix["tracks"];
@@ -58,7 +59,7 @@ export function RiffPanel(props: Props) {
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
-  rememberExercise, rehearsalPhase, startRehearsal }:
+  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
@@ -246,10 +247,13 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         {looping && guideEnabled && <div>
           <button type="button" disabled={rehearsalPhase !== null}
             onClick={() => startRehearsal(instrument)}>Posłuchaj i zagraj</button>
-          <div><small>Jedna pętla z tabulaturą, trzy z podkładem. Wybrany instrument jest na ten czas wyciszony.</small></div>
+          <button type="button" disabled={rehearsalPhase !== null}
+            onClick={() => startRehearsal(instrument, true)}>Drabinka 1+3: 60–100%</button>
+          <div><small>Jedna pętla z tabulaturą, trzy z podkładem. Wybrany instrument jest na ten czas wyciszony.
+            Drabinka powtarza cykl przy 60%, 70%, 80%, 90% i 100% tempa.</small></div>
         </div>}
         {rehearsalPhase !== null && rehearsalPhase < 4 &&
-          <span role="status">{rehearsalPhase === 0 ? "Posłuchaj tabulatury: 1 z 1" : `Graj z podkładem: ${rehearsalPhase} z 3`}</span>}
+          <span role="status">{ladderTempo && `${Math.round(ladderTempo * 100)}% · `}{rehearsalPhase === 0 ? "Posłuchaj tabulatury: 1 z 1" : `Graj z podkładem: ${rehearsalPhase} z 3`}</span>}
       </div>}
       {notes.length > 0 && <div className="riff-table"><table>
         <caption>Tabulatura · struna 1 jest najwyższa</caption>
