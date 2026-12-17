@@ -15,6 +15,16 @@ class RiffCoachTest(unittest.TestCase):
             browser = pw.chromium.launch()
             page = browser.new_page()
             page.add_init_script("""
+              window.loops = [];
+              const start = AudioBufferSourceNode.prototype.start;
+              AudioBufferSourceNode.prototype.start = function(...args) {
+                if (this.loop) {
+                  const entry = {a: this.loopStart, b: this.loopEnd, ended: false};
+                  this.addEventListener("ended", () => entry.ended = true);
+                  loops.push(entry);
+                }
+                return start.apply(this, args);
+              };
               window.AudioContext = class extends AudioContext {
                 constructor(...args) { super(...args); window.audio = this; }
               };
@@ -56,13 +66,42 @@ class RiffCoachTest(unittest.TestCase):
             expect(dialog).to_contain_text("Trafione wysokości: 1 z 3", timeout=25000)
             expect(dialog).to_contain_text("2 półtony za nisko")
             expect(dialog).to_contain_text("Brak nuty")
+            expect(dialog.get_by_role("button", name="Zatrzymaj pętlę")).to_be_visible(timeout=3000)
+            loops = page.evaluate("loops")
+            self.assertEqual(len(loops), 4)
+            for loop in loops:
+                self.assertLessEqual(1, loop["a"])
+                self.assertLess(loop["a"], 2.12)
+                self.assertGreater(loop["b"], 2.42)
+                self.assertLess(loop["b"], 4)
+            dialog.get_by_role("button", name="Zatrzymaj pętlę").click()
+            page.wait_for_function("loops.every(l => l.ended)")
+            dialog.get_by_role("button", name="Zapętl nutę 3").click()
+            page.wait_for_function("loops.length === 8")
+            self.assertEqual(page.evaluate("loops.at(-1).b"), 4)
             dialog.get_by_label("Korekta nagrania (ms)").fill("130")
             expect(dialog).to_contain_text("ms za późno")
             dialog.get_by_label("Korekta nagrania (ms)").fill("500")
             expect(dialog).to_contain_text("Trafione wysokości: 0 z 3")
+            expect(dialog.get_by_role("button", name="Zatrzymaj pętlę")).to_have_count(0)
             self.assertEqual(page.evaluate("mic.readyState"), "ended")
             start.click()
             page.wait_for_function("mic.readyState === 'live'")
             page.keyboard.press("Escape")
             page.wait_for_function("mic.readyState === 'ended'")
+            page.reload()
+            page.get_by_role("button", name="Otwórz", exact=True).click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_role("button", name="Zwrotka", exact=True).click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_role("button", name="Trener riffu", exact=True).click()
+            dialog.get_by_text("Historia prób (1)", exact=True).click()
+            expect(dialog).to_contain_text("0/3")
+            dialog.get_by_role("button", name="Wyczyść historię").click()
+            expect(dialog).to_contain_text("Brak zapisanych wyników")
+            dialog.get_by_label("Po próbie zapętl pierwszy błąd z podkładem").uncheck()
+            start.click()
+            expect(dialog).to_contain_text("Trafione wysokości: 1 z 3", timeout=25000)
+            self.assertEqual(page.evaluate("loops.length"), 0)
+            expect(dialog).to_contain_text("Historia prób (1)")
             browser.close()

@@ -46,6 +46,14 @@ async function prepare(context: AudioContext, buffers: Buffers, mix: Mix, settin
   return player;
 }
 
+export async function loopPassage(context: AudioContext, buffers: Buffers, mix: Mix,
+  settings: CaptureSettings, signal: AbortSignal) {
+  const player = await prepare(context, buffers, mix, settings, signal);
+  signal.throwIfAborted();
+  const passage = { ...mix, start: settings.start, end: settings.end };
+  player.play(settings.start, backing(passage, settings.part), true);
+}
+
 type Capture = {
   signal: AbortSignal;
   started: (stop: () => void) => void;
