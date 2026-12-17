@@ -225,7 +225,7 @@ function App() {
         window.focus();
         notice.close();
         // A notification can outlive the render that created it.
-        if (document.querySelector("dialog.recording[open]")) return;
+        if (document.querySelector("dialog[open]")) return;
         engine.current?.pause();
         setPlaying(false);
         setPreviewId(project.id);
@@ -996,6 +996,16 @@ function App() {
                   restoredExercise={restored} rememberExercise={rememberExercise}
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                    setGuide={setRiffGuide}
+                   learning={!loop || busy || engine.current!.practiceProgress ? undefined : {
+                     title: selectedFragment?.name ?? active.name, words, tempo: engine.current!.tempo,
+                     semitones: engine.current!.semitones, playing, toggle,
+                     pause: () => { engine.current!.pause(); setPlaying(false); setTime(engine.current!.time); },
+                     restart: count => {
+                       engine.current!.play(mix.start, mix, true, count ? rhythm.bpm : null);
+                       setTime(mix.start);
+                       setPlaying(true);
+                     },
+                   }}
                    openCoach={busy || engine.current!.practiceProgress ? undefined : (instrument, notes) => {
                      engine.current?.pause();
                      setPlaying(false);

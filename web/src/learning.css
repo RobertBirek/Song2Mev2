@@ -1,0 +1,28 @@
+dialog.learning {
+  position: fixed; inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none;
+  margin: 0; padding: clamp(10px, 2vw, 32px); background: var(--bg); color: #eef4f7; border: 0;
+  font-variant-numeric: tabular-nums;
+}
+.learning[open] { display: flex; flex-direction: column; gap: 12px; }
+.learning header, .learning footer, .learn-cues, .learn-lyrics {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px 14px;
+}
+.learning header strong { margin-right: auto; overflow-wrap: anywhere; }
+.learn-stage { margin: auto 0; }
+.learn-lyrics { min-height: 1.5em; font: 600 clamp(20px, 3vw, 48px) "Space Grotesk", sans-serif; text-align: center; }
+.learn-lyrics strong, .learn-cues span:first-child { color: var(--teal); }
+.learning .neck-string { height: clamp(22px, 4vh, 48px); }
+.learning .neck-string i { width: min(4vw, 3.6vh); height: min(4vw, 3.6vh); }
+.learning .neck-section { background: var(--panel); }
+.learn-tab { overflow: hidden; position: relative; margin: 2vh 0; }
+.learn-tab > div { height: clamp(20px, 4vh, 42px); display: flex; align-items: center; }
+.learn-tab > div::after { content: ""; height: 1px; background: #536078; flex: 1; }
+.learn-tab > div b { padding-right: 6px; color: var(--muted); background: var(--bg); z-index: 1; }
+.learn-tab::before { content: ""; position: absolute; inset: 0 auto 0 25%; width: 2px; background: var(--teal); }
+.learn-tab > b { position: absolute; transform: translate(-50%,-50%); background: var(--panel2); padding: 1px 5px;
+  border-radius: 4px; font-size: clamp(14px, 2.4vh, 26px); }
+.learn-tab > b[aria-current=true], .learning .learn-play { color: var(--bg); background: var(--teal); }
+.learn-cues { font-size: clamp(15px, 1.7vw, 28px); }
+.learning footer input[type=range], .learning footer small { flex-basis: 100%; text-align: center; }
+.learning footer small { color: var(--muted); }
+.learning footer { padding-bottom: env(safe-area-inset-bottom); }
