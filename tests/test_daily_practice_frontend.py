@@ -36,9 +36,25 @@ class DailyPracticeTest(unittest.TestCase):
               }
             }""")
             page.reload()
+            page.evaluate("""() => {
+              const original = window.fetch;
+              window.loads = 0;
+              window.fetch = async (...args) => {
+                if (String(args[0]).endsWith('/fragments')) {
+                  window.loads++;
+                  await new Promise(resolve => window.finish = resolve);
+                }
+                return original(...args);
+              };
+            }""")
             show.click()
+            page.wait_for_function("window.loads === 1", timeout=5000)
+            with page.expect_response("**/api/projects"):
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.evaluate("window.finish()")
             items = plan.get_by_role("article")
             expect(items).to_have_count(2)
+            self.assertEqual(page.evaluate("window.loads"), 1)
             expect(items.first).to_contain_text("Refren")
             expect(items.first).to_contain_text("Opanowane tempo: 80%")
             seconds = items.evaluate_all("rows => rows.map(row => Number(row.dataset.seconds))")
