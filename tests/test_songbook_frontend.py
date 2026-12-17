@@ -1,4 +1,5 @@
 import io
+import re
 import unittest
 import wave
 
@@ -135,6 +136,30 @@ class SongbookTest(unittest.TestCase):
         book.get_by_role("button", name="Wyłącz stroik").click()
         p.evaluate("allowMic()")
         p.wait_for_function("mic.readyState==='ended'", timeout=3000)
+
+    def test_inner_word_changes(self):
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        book = self.book
+        word = book.get_by_role("button", name="Zażółć", exact=True)
+        parts = word.locator("span").all_text_contents()
+        self.assertEqual(parts, ["Za", "żółć"])
+        for i, chord in enumerate(["Bm7", "G"]):
+            marker = book.get_by_role("button", name=chord, exact=True)
+            self.assertAlmostEqual(marker.bounding_box()["x"], word.locator("span").nth(i).bounding_box()["x"], delta=1)
+        expect(book.locator(".sheet-line").first).to_have_text("D")
+        expect(book.locator(".sheet-rest")).to_have_text("—")
+        self.assertTrue(book.locator(".sheet-lines").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        with self.page.expect_download() as download:
+            book.get_by_role("button", name="Pobierz PDF").click()
+        # Compare actual PDF text origins, independent of embedded font glyph IDs.
+        pdf = download.value.path().read_bytes().split(b"endstream", 1)[0]
+        origins = [(float(x), float(y)) for x, y in re.findall(rb"([\d.]+) ([\d.]+) Td\s*<[\da-fA-F]+> Tj", pdf)]
+        first, second = sorted({y for x, y in origins}, reverse=True)[3:5]
+        symbols = sorted(x for x, y in origins if y == first)
+        lyrics = sorted(x for x, y in origins if y == second)
+        self.assertGreaterEqual(len(symbols), 2)
+        self.assertEqual(symbols[:2], lyrics[:2])
+        self.assertGreater(symbols[1], symbols[0])
 
     def test_scroll_and_pdf(self):
         p, book = self.page, self.book

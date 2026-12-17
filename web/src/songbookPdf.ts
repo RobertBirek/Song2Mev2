@@ -33,18 +33,29 @@ export async function songbookPdf(sheet: Sheet, title: string, guitar: boolean, 
   for (const line of sheet.lines) {
     let x = left;
     for (const cell of line) {
-      const chords: string[] = doc.setFontSize(11).splitTextToSize(cell.markers.map(m => m.chord || "—").join("  "), width);
-      const words: string[] = doc.setFontSize(14).splitTextToSize(cell.word?.text ?? "", width);
-      // Keep symbols and their lyric together across line and page breaks.
-      for (let i = 0; i < Math.max(chords.length, words.length); i++) {
-        const chord = chords[i] ?? "", text = words[i] ?? "";
-        const size = Math.max(doc.setFontSize(11).getTextWidth(chord), doc.setFontSize(14).getTextWidth(text));
-        if (x > left && x + size > right) { x = left; y += 14; }
-        if (y + 6 > 282) { doc.addPage(); header(); x = left; }
-        if (chord) doc.setFontSize(11).setTextColor("#006652").text(chord, x, y);
-        if (text) doc.setFontSize(14).setTextColor("#152436").text(text, x, y + 6);
-        x += size + 2;
+      const columns = cell.parts.map(part => {
+        const chord = part.markers.map(m => m.chord || "—").join("  ");
+        const size = Math.max(chord ? doc.setFontSize(11).getTextWidth(chord) + 1 : 0,
+          doc.setFontSize(14).getTextWidth(part.text));
+        return { chord, text: part.text, size };
+      });
+      const total = columns.reduce((sum, column) => sum + column.size, 0);
+      if (x > left && x + total > right) { x = left; y += 14; }
+      for (const column of columns) {
+        const chords: string[] = doc.setFontSize(11).splitTextToSize(column.chord, width);
+        const words: string[] = doc.setFontSize(14).splitTextToSize(column.text, width);
+        // Only a word wider than an entire line can break across rows.
+        for (let i = 0; i < Math.max(chords.length, words.length); i++) {
+          const chord = chords[i] ?? "", text = words[i] ?? "";
+          const size = Math.min(width, column.size);
+          if (x > left && x + size > right) { x = left; y += 14; }
+          if (y + 6 > 282) { doc.addPage(); header(); x = left; }
+          if (chord) doc.setFontSize(11).setTextColor("#006652").text(chord, x, y);
+          if (text) doc.setFontSize(14).setTextColor("#152436").text(text, x, y + 6);
+          x += size;
+        }
       }
+      x += 2;
     }
     y += 15;
   }
