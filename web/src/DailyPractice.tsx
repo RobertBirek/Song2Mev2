@@ -31,15 +31,18 @@ function Trend({ results }: PracticeEntry) {
 export function DailyPractice({ projects, request, start }: Props) {
   const [blocks, setBlocks] = useState<PracticeBlock[] | null>(null);
   const [incomplete, setIncomplete] = useState(false);
+  // Polling replaces the project array even when no relevant song has changed.
+  const ready = JSON.stringify(projects.filter(p => p.status === "ready" && hasResults(p.id))
+    .map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id)));
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
       const entries: PracticeEntry[] = [];
       let failed = false;
-      for (const project of projects) {
+      const songs: { id: string; name: string }[] = JSON.parse(ready);
+      for (const project of songs) {
         if (signal.aborted) return;
-        if (project.status !== "ready" || !hasResults(project.id)) continue;
         try {
           const response = await request(`/api/projects/${project.id}/fragments`, { signal });
           const fragments: Fragment[] = await response.json();
@@ -56,7 +59,7 @@ export function DailyPractice({ projects, request, start }: Props) {
     }
     void load();
     return () => controller.abort();
-  }, [projects, request]);
+  }, [ready, request]);
   return <section className="daily" aria-label="Plan na 15 minut">
     <h3>Plan na 15 minut</h3>
     {incomplete && <p>Nie udało się pobrać części fragmentów.</p>}
