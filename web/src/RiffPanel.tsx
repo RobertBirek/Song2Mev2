@@ -5,6 +5,7 @@ import { riffBuffer } from "./audio";
 import type { Buffers, Mix, RiffGuide } from "./audio";
 import type { ExerciseResume } from "./practiceResume";
 import { gridFor, RiffRhythm } from "./RiffRhythm";
+import { Fretboard } from "./Fretboard";
 
 type Props = {
   projectId: string;
@@ -83,6 +84,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
     .filter((note) => validRiffNote(note, { start, end }, instrument))
     .sort((a, b) => a.time - b.time), [notes, start, end, instrument]);
   const simultaneous = timeline.some((note, i) => i > 0 && note.time === timeline[i - 1].time);
+  const highest = useMemo(() => Math.max(0, ...timeline.map(note => note.fret ?? 0)), [timeline]);
   let current: RiffNote | undefined;
   let next: RiffNote | undefined;
   for (const note of timeline) {
@@ -246,6 +248,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       {timeline.length > 0 && <div className="riff-follow" role="group" aria-label="Nuty podczas odtwarzania">
         <strong>Teraz: {current ? fingeringLabel(current) : "pauza"}</strong>
         <span>{wraps ? "Po powrocie do A" : "Następna"}: {next ? fingeringLabel(next) : "—"}</span>
+        <Fretboard instrument={instrument} highest={highest} current={current} next={next} />
         <label><input type="checkbox" checked={guideEnabled} onChange={(event) => setGuideEnabled(event.target.checked)} />
           Odtwarzaj nuty z tabulatury</label>
         {guideEnabled && <small>Aby ćwiczyć z samą tabulaturą i podkładem, wycisz oryginalną partię przyciskiem M.</small>}
