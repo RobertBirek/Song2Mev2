@@ -93,6 +93,8 @@ export class Player {
       : this.manualTempo);
   }
 
+  get exerciseTempo() { return this.manualTempo; }
+
   get practiceProgress() {
     if (!this.practice) return null;
     return {

@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SectionsPanel } from "./SectionsPanel";
 import type { Buffers } from "./audio";
 import type { Rhythm } from "./beat";
 import type { Section } from "./sections";
+import { readExercise, removeExercise } from "./practiceResume";
+import type { ExerciseResume } from "./practiceResume";
 
 type Bounds = { start: number; end: number };
 export type Fragment = Bounds & { id: string; name: string };
@@ -15,6 +17,9 @@ type Props = {
   duration: number;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   onSelect: (fragment: Fragment) => void;
+  onResume: (fragment: Fragment, settings: ExerciseResume) => void;
+  exerciseVersion: number;
+  resumeBusy: boolean;
   onSaved?: (fragment: Fragment) => void;
   onDeleted?: (id: string) => void;
   formatTime: (seconds: number) => string;
@@ -22,7 +27,8 @@ type Props = {
 
 const mutation = { "X-Song2Me-Request": "1" };
 
-export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, duration, request, onSelect, onSaved, onDeleted, formatTime }: Props) {
+export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, duration, request, onSelect, onSaved,
+  onDeleted, onResume, exerciseVersion, resumeBusy, formatTime }: Props) {
   const details = useRef<HTMLDetailsElement>(null);
   const [opened, setOpened] = useState(false);
   const [fragments, setFragments] = useState<Fragment[] | null>(null);
@@ -34,6 +40,8 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, 
   const path = `/api/projects/${projectId}/fragments`;
   const valid = ({ start, end }: Bounds) => start >= 0 && end <= duration && end - start >= 0.05;
   const loaded = fragments !== null;
+  const exercises = useMemo(() => new Map(fragments?.map(({ id }) => [id, readExercise(projectId, id)])),
+    [fragments, projectId, exerciseVersion]);
 
   useEffect(() => {
     mounted.current = true;
@@ -90,16 +98,22 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, 
     {!loaded && !error && <p role="status">Wczytywanie fragmentów…</p>}
     {fragments?.length === 0 && <p>Ustaw A i B w mikserze, aby zapisać pierwszy fragment.</p>}
     {fragments && fragments.length > 0 && <ul>
-      {fragments.map((fragment) => <li key={fragment.id}>
-        <button type="button" disabled={!valid(fragment)} onClick={() => onSelect(fragment)}>{fragment.name}</button>
-        <span>{formatTime(fragment.start)}–{formatTime(fragment.end)}</span>
-        <button type="button" disabled={busy} aria-label={`Usuń fragment: ${fragment.name}`}
-          onClick={() => void change(async () => {
-            await request(`${path}/${fragment.id}`, { method: "DELETE", headers: mutation });
-            setFragments((items) => items?.filter((item) => item.id !== fragment.id) ?? []);
-            if (mounted.current) onDeleted?.(fragment.id);
-          })}>Usuń</button>
-      </li>)}
+      {fragments.map((fragment) => {
+        const exercise = exercises.get(fragment.id);
+        return <li key={fragment.id}>
+          <button type="button" disabled={!valid(fragment)} onClick={() => onSelect(fragment)}>{fragment.name}</button>
+          <span>{formatTime(fragment.start)}–{formatTime(fragment.end)}</span>
+          {exercise && <button type="button" aria-label={`Wznów ćwiczenie: ${fragment.name}`}
+            disabled={busy || resumeBusy || !valid(fragment)} onClick={() => onResume(fragment, exercise)}>Wznów ćwiczenie</button>}
+          <button type="button" disabled={busy} aria-label={`Usuń fragment: ${fragment.name}`}
+            onClick={() => void change(async () => {
+              await request(`${path}/${fragment.id}`, { method: "DELETE", headers: mutation });
+              removeExercise(projectId, fragment.id);
+              setFragments((items) => items?.filter((item) => item.id !== fragment.id) ?? []);
+              if (mounted.current) onDeleted?.(fragment.id);
+            })}>Usuń</button>
+        </li>;
+      })}
     </ul>}
     </details>
   </>;

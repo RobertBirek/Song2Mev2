@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, validRiffNote } from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
-import type { Buffers, RiffGuide } from "./audio";
+import type { Buffers, Mix, RiffGuide } from "./audio";
+import type { ExerciseResume } from "./practiceResume";
 import { gridFor, RiffRhythm } from "./RiffRhythm";
 
 type Props = {
@@ -18,6 +19,11 @@ type Props = {
   seek: (time: number) => void;
   readPlayhead: () => number;
   setGuide: (guide: RiffGuide | null) => void;
+  exercisePlaying: boolean;
+  exerciseTempo: number;
+  exerciseTracks: Mix["tracks"];
+  restoredExercise: ExerciseResume | null;
+  rememberExercise: (project: string, fragment: string, settings: ExerciseResume) => void;
   listen: (instrument: RiffInstrument, note: RiffNote) => void;
   listenPitch: (pitch: number) => void;
   download: (blob: Blob, name: string) => void;
@@ -26,33 +32,43 @@ type Props = {
 export function RiffPanel(props: Props) {
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
-  const [instrument, setInstrument] = useState<RiffInstrument>(guitar ? "guitar" : "bass");
+  const [instrument, setInstrument] = useState<RiffInstrument>(() => {
+    if (props.restoredExercise?.instrument === "bass" && bass) return "bass";
+    return guitar ? "guitar" : "bass";
+  });
+  const [restoreGuide, setRestoreGuide] = useState(
+    props.restoredExercise?.instrument === instrument && props.restoredExercise.guide,
+  );
   const buffer = instrument === "guitar" ? guitar : bass;
   return <section className="karaoke-panel riff-panel" aria-label="Nuty i tabulatura">
-    <label>Instrument <select value={instrument} onChange={(event) => setInstrument(event.target.value as RiffInstrument)}>
+    <label>Instrument <select value={instrument} onChange={(event) => {
+      setRestoreGuide(false);
+      setInstrument(event.target.value as RiffInstrument);
+    }}>
       <option value="guitar" disabled={!guitar}>Gitara</option>
       <option value="bass" disabled={!bass}>Bas</option>
     </select></label>
     {!guitar && <p>Do analizy gitary potrzebna jest osobna ścieżka.{" "}
       {props.canRefine && <a href="#refinement">Przejdź do wydzielania gitary</a>}</p>}
-    {buffer && <RiffEditor key={instrument} {...props} instrument={instrument} buffer={buffer} />}
+    {buffer && <RiffEditor key={instrument} {...props} instrument={instrument} buffer={buffer} restoreGuide={restoreGuide} />}
   </section>;
 }
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
-  readPlayhead, setGuide, listen, listenPitch, download }:
-  Props & { instrument: RiffInstrument; buffer: AudioBuffer }) {
+  readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
+  rememberExercise }: Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean }) {
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
   const { notes, rhythm } = draft;
   const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
-  const [guideEnabled, setGuideEnabled] = useState(false);
+  const [guideEnabled, setGuideEnabled] = useState(restoreGuide);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(fragmentId));
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const workerRef = useRef<Worker | null>(null);
   const active = useRef(false);
+  const hasPracticed = useRef(false);
   const path = fragmentId ? `/api/projects/${projectId}/fragments/${fragmentId}/riffs/${instrument}` : null;
   const rangeValid = bounds.end - bounds.start >= 0.05 && bounds.end - bounds.start <= 30.000001;
   const valid = notes.every((note) => validRiffNote(note, bounds, instrument));
@@ -81,6 +97,20 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
     setGuide({ start, end, notes: timeline });
     return () => setGuide(null);
   }, [guideEnabled, hasGuide, setGuide, start, end, timeline]);
+
+  useEffect(() => {
+    if (exercisePlaying && looping) hasPracticed.current = true;
+    if (!fragmentId || loading || !rangeValid || !looping || !hasPracticed.current) return;
+    const tracks = Object.entries(exerciseTracks);
+    rememberExercise(projectId, fragmentId, {
+      instrument,
+      tempo: exerciseTempo,
+      muted: tracks.filter(([, track]) => track?.mute).map(([id]) => id),
+      solo: tracks.filter(([, track]) => track?.solo).map(([id]) => id),
+      guide: guideEnabled && hasGuide,
+    });
+  }, [exercisePlaying, exerciseTempo, exerciseTracks, fragmentId, guideEnabled, hasGuide,
+    instrument, loading, looping, projectId, rangeValid, rememberExercise]);
 
   useEffect(() => {
     active.current = true;

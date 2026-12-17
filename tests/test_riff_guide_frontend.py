@@ -6,6 +6,66 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffGuideTest(unittest.TestCase):
+    def test_resumes_a_saved_fragment_with_its_last_exercise_settings(self):
+        source = io.BytesIO()
+        with wave.open(source, "wb") as audio:
+            audio.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            audio.writeframes(bytes(44100 * 2 * 4))
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/projects", lambda route: route.fulfill(json=[{
+                "id": "test", "name": "Zespół.wav", "status": "ready", "stem_count": 6,
+            }]))
+            page.route("**/stems/*", lambda route: route.fulfill(body=source.getvalue(), content_type="audio/wav"))
+            page.route("**/api/projects/test/fragments", lambda route: route.fulfill(json=[
+                {"id": "part", "name": "Riff", "start": 1, "end": 2.4},
+                {"id": "other", "name": "Solo", "start": 2.4, "end": 3.4},
+            ]))
+            page.route("**/api/projects/test/fragments/part/riffs/guitar", lambda route: route.fulfill(json=None))
+            page.route("**/api/projects/test/fragments/part/riffs/bass", lambda route: route.fulfill(json={"notes": [
+                {"time": 1.25, "duration": 0.14, "pitch": 33, "string": 3, "fret": 0},
+            ]}))
+            writes = []
+            page.on("request", lambda request: writes.append(request.url) if request.method == "PUT" else None)
+
+            def open_fragments():
+                page.get_by_role("button", name="Otwórz", exact=True).click()
+                page.get_by_text("Zapisane fragmenty", exact=True).click()
+
+            page.goto("http://127.0.0.1:5173/")
+            open_fragments()
+            page.get_by_role("button", name="Riff", exact=True).click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            instrument = page.get_by_role("combobox", name="Instrument", exact=True)
+            instrument.select_option("bass")
+            page.get_by_role("button", name="Wycisz: Bas", exact=True).click()
+            tempo = page.get_by_label("Tempo ćwiczeń", exact=True)
+            tempo.select_option("0.75")
+            guide = page.get_by_role("checkbox", name="Odtwarzaj nuty z tabulatury", exact=True)
+            guide.check()
+            page.get_by_role("button", name="Odtwórz", exact=True).click()
+            expect(page.get_by_role("button", name="Pauza", exact=True)).to_be_visible()
+            page.get_by_role("button", name="Pauza", exact=True).click()
+            resume = page.get_by_role("button", name="Wznów ćwiczenie: Riff", exact=True)
+            expect(resume).to_be_visible(timeout=2500)
+
+            page.reload()
+            open_fragments()
+            expect(page.get_by_role("button", name="Wznów ćwiczenie: Solo", exact=True)).to_have_count(0)
+            resume.click()
+            expect(tempo).to_have_value("0.75")
+            expect(instrument).to_have_value("bass")
+            expect(guide).to_be_checked()
+            expect(page.get_by_role("button", name="Wycisz: Bas", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(page.get_by_role("button", name="Wycisz: Perkusja", exact=True)).to_have_attribute("aria-pressed", "false")
+            expect(page.get_by_role("button", name="↻ A–B", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(page.get_by_label("Pozycja odtwarzania", exact=True)).to_have_value("1")
+            expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_visible()
+            self.assertEqual(writes, [])
+            browser.close()
+
     def test_tab_guide_shares_backing_clock_and_can_be_switched_during_playback(self):
         source = io.BytesIO()
         with wave.open(source, "wb") as audio:

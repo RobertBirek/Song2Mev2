@@ -15,6 +15,8 @@ import { riffDraftKey } from "./riffs";
 import type { RiffDraft } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
 import type { PracticeSettings } from "./practice";
+import type { ExerciseResume } from "./practiceResume";
+import { storeExercise } from "./practiceResume";
 import type { LyricWord } from "./KaraokePanel";
 import { KaraokeDisplay } from "./KaraokeDisplay";
 import { SavedFragments } from "./SavedFragments";
@@ -122,6 +124,8 @@ function App() {
   const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
+  const [exerciseVersion, setExerciseVersion] = useState(0);
+  const [restoredExercise, setRestoredExercise] = useState<(ExerciseResume & { fragment: string; version: number }) | null>(null);
   const [words, setWords] = useState<LyricWord[]>([]);
   const [channelId, setChannelId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -392,6 +396,7 @@ function App() {
       setRecordOpen(false);
       setRiffOpen(false);
       setSelectedFragment(null);
+      setRestoredExercise(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
       history.reset({
         master: saved?.master,
@@ -483,6 +488,41 @@ function App() {
   }, [mix, loop]);
 
   const setRiffGuide = useCallback((guide: RiffGuide | null) => engine.current?.setRiffGuide(guide), []);
+  const rememberExercise = useCallback((project: string, fragment: string, settings: ExerciseResume) => {
+    if (storeExercise(project, fragment, settings)) setExerciseVersion((version) => version + 1);
+  }, []);
+
+  async function resumeExercise(fragment: Fragment, settings: ExerciseResume) {
+    const player = engine.current;
+    if (!player) return;
+    pendingPractice.current?.abort();
+    const resume = new AbortController();
+    pendingPractice.current = resume;
+    try {
+      const correction = await player.prepareTempo(settings.tempo);
+      const current = latestKaraoke.current.mix;
+      if (resume.signal.aborted || engine.current !== player || !current) {
+        correction?.node.port.close();
+        return;
+      }
+      const tracks = { ...current.tracks };
+      for (const id of Object.keys(tracks) as TrackId[]) {
+        tracks[id] = { ...tracks[id]!, mute: settings.muted.includes(id), solo: settings.solo.includes(id) };
+      }
+      const updated = { ...current, tracks, start: fragment.start, end: fragment.end };
+      player.pause(fragment.start);
+      player.setTempo(settings.tempo, correction, updated, true);
+      setPlaying(false);
+      setTime(player.time);
+      history.edit(updated);
+      setLoop(true);
+      setSelectedFragment(fragment);
+      setRestoredExercise((previous) => ({ ...settings, fragment: fragment.id, version: (previous?.version ?? 0) + 1 }));
+      setRiffOpen(true);
+    } finally {
+      if (pendingPractice.current === resume) pendingPractice.current = null;
+    }
+  }
 
   async function startPractice(settings: PracticeSettings) {
     const player = engine.current;
@@ -533,7 +573,9 @@ function App() {
 
   function applyLoop(enabled: boolean, updated: Mix, position?: number) {
     const shouldLoop = enabled && updated.end - updated.start >= 0.05;
-    const changed = !shouldLoop || updated.start !== mix?.start || updated.end !== mix?.end;
+    const changedBounds = updated.start !== mix?.start || updated.end !== mix?.end;
+    const changed = !shouldLoop || changedBounds;
+    if (changedBounds) setRestoredExercise(null);
     if (changed) pendingPractice.current?.abort();
     setLoop(shouldLoop);
     const player = engine.current;
@@ -896,6 +938,8 @@ function App() {
                 updateLoop(true, { ...mix, start, end }, start);
               }}
               duration={duration} request={request} formatTime={formatTime}
+              exerciseVersion={exerciseVersion} resumeBusy={!!busy}
+              onResume={(fragment, settings) => void action("Wczytywanie ćwiczenia…", () => resumeExercise(fragment, settings))}
               onSaved={(fragment) => {
                 const current = latestKaraoke.current.mix;
                 if (!current || current.start !== fragment.start || current.end !== fragment.end) return;
@@ -912,16 +956,24 @@ function App() {
               }}
               onDeleted={(id) => setSelectedFragment((fragment) => fragment?.id === id ? null : fragment)}
               onSelect={(fragment) => {
+                pendingPractice.current?.abort();
+                setRestoredExercise(null);
                 setSelectedFragment(fragment);
                 updateLoop(true, { ...mix, start: fragment.start, end: fragment.end }, fragment.start);
               }} />
-             <button type="button" aria-expanded={riffOpen} onClick={() => setRiffOpen(!riffOpen)}>Nuty i tabulatura</button>
+              <button type="button" aria-expanded={riffOpen} onClick={() => {
+                if (riffOpen) setRestoredExercise(null);
+                setRiffOpen(!riffOpen);
+              }}>Nuty i tabulatura</button>
              {riffOpen && (() => {
-               const fragmentId = selectedFragment?.start === mix.start && selectedFragment.end === mix.end
-                 ? selectedFragment.id : null;
-               return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}`}
-                 projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
-                 bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
+                const fragmentId = selectedFragment?.start === mix.start && selectedFragment.end === mix.end
+                  ? selectedFragment.id : null;
+                const restored = restoredExercise?.fragment === fragmentId ? restoredExercise : null;
+                return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}-${restored?.version ?? 0}`}
+                  projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
+                  bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
+                  exercisePlaying={playing} exerciseTempo={engine.current!.exerciseTempo} exerciseTracks={mix.tracks}
+                  restoredExercise={restored} rememberExercise={rememberExercise}
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                    setGuide={setRiffGuide}
                   download={downloadBlob} listen={(instrument, note) => {
