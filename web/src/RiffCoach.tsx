@@ -3,7 +3,7 @@ import type { Buffers, Mix } from "./audio";
 import type { RiffInstrument, RiffNote } from "./riffs";
 import type { Attack } from "./riffCoach.worker";
 import { capture, loopPassage } from "./takes";
-import { assess, readResults } from "./riffProgress";
+import { assess, nextTempo, readResults } from "./riffProgress";
 
 type Props = {
   context: AudioContext; buffers: Buffers; mix: Mix; tempo: number; semitones: number;
@@ -18,14 +18,16 @@ function feedback(delta: number, ms: number) {
   return `${pitch} · ${timing}`;
 }
 
-export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument, notes, historyKey, close }: Props) {
+export function RiffCoach({ context, buffers, mix, tempo: manual, semitones, instrument, notes, historyKey, close }: Props) {
+  const [adaptive, setAdaptive] = useState(false);
+  const [tempo, setTempo] = useState(manual);
   const dialog = useRef<HTMLDialogElement>(null);
   const session = useRef<AbortController | null>(null);
   const [seconds, setSeconds] = useState<number | null>(null);
   const playback = useRef<AbortController | null>(null);
   const [automatic, setAutomatic] = useState(true);
   const [playing, setPlaying] = useState<number | null>(null);
-  const [attempt, setAttempt] = useState<{ id: string; date: number; attacks: Attack[] } | null>(null);
+  const [attempt, setAttempt] = useState<{ id: string; date: number; attacks: Attack[]; tempo: number } | null>(null);
   const [report, setReport] = useState<ReturnType<typeof assess>>([]);
   const [history, setHistory] = useState(() => readResults(historyKey));
   const [storageError, setStorageError] = useState(false);
@@ -63,13 +65,13 @@ export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument,
       end: Math.min(mix.end, note.time + note.duration + 0.55) };
   }
 
-  async function playLoop(index: number) {
+  async function playLoop(index: number, rate: number) {
     stopLoop();
     const controller = new AbortController();
     playback.current = controller;
     setPlaying(index);
     try {
-      await loopPassage(context, buffers, mix, { ...passage(index), part: instrument, tempo, semitones }, controller.signal);
+      await loopPassage(context, buffers, mix, { ...passage(index), part: instrument, tempo: rate, semitones }, controller.signal);
     } catch {
       if (controller.signal.aborted) return;
       stopLoop();
@@ -78,12 +80,14 @@ export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument,
   }
 
   function updateResult(trial: NonNullable<typeof attempt>, correction: number) {
+    const tempo = trial.tempo;
     const rows = assess(notes, trial.attacks, mix.start, tempo, semitones, correction);
     setReport(rows);
     const score = { id: trial.id, date: trial.date, tempo, semitones, total: notes.length,
       pitch: rows.filter(row => row?.delta === 0).length,
       rhythm: rows.filter(row => row && Math.abs(row.ms) <= 80).length };
     const results = [score, ...readResults(historyKey).filter(item => item.id !== trial.id)].slice(0, 30);
+    if (adaptive) setTempo(nextTempo(tempo, score, trial.attacks.length > 0));
     setHistory(results);
     try {
       localStorage.setItem(historyKey, JSON.stringify(results));
@@ -115,11 +119,11 @@ export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument,
           worker.postMessage({ samples, rate: context.sampleRate }, [samples.buffer]);
         });
         signal.throwIfAborted();
-        const trial = { id: crypto.randomUUID(), date: Date.now(), attacks: result };
+        const trial = { id: crypto.randomUUID(), date: Date.now(), attacks: result, tempo };
         setAttempt(trial);
         const rows = updateResult(trial, shift);
         const first = rows.findIndex(needsPractice);
-        if (automatic && first >= 0 && !document.hidden) void playLoop(first);
+        if (automatic && first >= 0 && !document.hidden) void playLoop(first, tempo);
       } finally {
         worker.terminate();
       }
@@ -144,6 +148,16 @@ export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument,
       Mikrofon działa tylko podczas próby. Nagranie analizujemy lokalnie i nie zapisujemy go.</p>
     <label className="take-row"><input type="checkbox" checked={automatic} disabled={seconds !== null}
       onChange={e => setAutomatic(e.target.checked)} /> Po próbie zapętl pierwszy błąd z podkładem</label>
+    <label className="take-row"><input type="checkbox" checked={adaptive} disabled={seconds !== null}
+      onChange={e => { setAdaptive(e.target.checked); setTempo(manual); }} /> Dopasuj tempo do wyniku</label>
+    {adaptive && <>
+      <p>Liczy się słabszy wynik: rytm lub wysokość. Powyżej 90% przyspieszasz, poniżej 70% zwalniasz.</p>
+      {attempt && !attempt.attacks.length && <p>Nie wykryto nut. Tempo bez zmian.</p>}
+      {seconds === null && <div className="take-row"><strong>Kolejna próba: {Math.round(tempo * 100)}%</strong>
+        {attempt && tempo !== attempt.tempo && <button onClick={() => setTempo(attempt.tempo)}>
+          Powtórz tempo {Math.round(attempt.tempo * 100)}%</button>}
+      </div>}
+    </>}
     {seconds === null ? <button className="take-record" onClick={record}>Nagraj próbę</button> : <>
       <p role="status">{seconds < 0 ? "Przygotowanie mikrofonu…" : seconds >= duration ? "Analiza…" : "Nagrywanie…"}</p>
       <progress aria-label="Postęp próby" value={Math.max(0, seconds)} max={duration} />
@@ -156,6 +170,7 @@ export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument,
     </div>}
     {attempt && <section>
       <h3>Trafione wysokości: {report.filter(row => row?.delta === 0).length} z {notes.length}</h3>
+      <p>Rytm: {report.filter(row => row && Math.abs(row.ms) <= 80).length} z {notes.length} · Tempo próby: {Math.round(attempt.tempo * 100)}%</p>
       <p>Ocena orientacyjna. Szukamy wejść do 250 ms od nuty. Krótkie lub połączone dźwięki mogą pozostać niewykryte.</p>
       <label>Korekta nagrania (ms) <input type="number" min="-500" max="500" value={shift}
         onChange={e => {
@@ -166,7 +181,7 @@ export function RiffCoach({ context, buffers, mix, tempo, semitones, instrument,
         }} /></label>
       <ol>{report.map((row, i) => <li key={i}>{notes[i].time.toFixed(2)} s · {row ? feedback(row.delta, row.ms) : "Brak nuty"}{" "}
         {needsPractice(row) && <button aria-pressed={playing === i} aria-label={`Zapętl nutę ${i + 1}`}
-          onClick={() => playing === i ? stopLoop() : void playLoop(i)}>Zapętl</button>}</li>)}</ol>
+          onClick={() => playing === i ? stopLoop() : void playLoop(i, attempt.tempo)}>Zapętl</button>}</li>)}</ol>
     </section>}
     <section>
       <details>

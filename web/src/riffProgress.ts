@@ -19,6 +19,15 @@ export type Result = {
   id: string; date: number; tempo: number; semitones: number; total: number; pitch: number; rhythm: number;
 };
 
+export function nextTempo(tempo: number, score: Result, hasSignal: boolean) {
+  if (!hasSignal || !score.total) return tempo;
+  const percent = 100 * Math.min(score.pitch, score.rhythm) / score.total;
+  const levels = [.6, .7, .8, .9, 1];
+  if (percent > 90) return levels.find(value => value > tempo) ?? 1;
+  if (percent < 70) return levels.filter(value => value < tempo).at(-1) ?? .6;
+  return tempo;
+}
+
 function prefix(project: string, fragment?: string) {
   const root = `song2me:riff-results:v1:${encodeURIComponent(project)}:`;
   return fragment === undefined ? root : `${root}${encodeURIComponent(fragment)}:`;
