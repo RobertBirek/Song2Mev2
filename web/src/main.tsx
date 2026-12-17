@@ -1016,7 +1016,7 @@ function App() {
                  },
                } : undefined}
                editorOpen={harmonyOpen} book={bookOpen ? {
-                  rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
+                  tempo: engine.current.tempo, rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
                   recordingOpen: recordOpen || !!concert,
                   disabled: !playing && busy === tempoBusy,
