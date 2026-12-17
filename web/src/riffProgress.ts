@@ -1,0 +1,45 @@
+import type { Attack } from "./riffCoach.worker";
+import type { RiffNote } from "./riffs";
+
+export function assess(notes: RiffNote[], attacks: Attack[], start: number, tempo: number, semitones: number, shift: number) {
+  // Split neighbouring onset windows at their midpoint so an attack cannot count twice.
+  const targets = notes.map(note => (note.time - start) / tempo);
+  return notes.map((note, i) => {
+    const target = targets[i];
+    const left = Math.max(target - 0.25, i ? (target + targets[i - 1]) / 2 : -Infinity);
+    const right = Math.min(target + 0.25, i + 1 < notes.length ? (target + targets[i + 1]) / 2 : Infinity);
+    const offset = shift / 1000;
+    const match = attacks.filter(a => a.time + offset >= left && a.time + offset < right)
+      .sort((a, b) => Math.abs(a.time + offset - target) - Math.abs(b.time + offset - target))[0];
+    return match && { delta: match.pitch - note.pitch - semitones, ms: Math.round((match.time + offset - target) * 1000) };
+  });
+}
+
+export type Result = {
+  id: string; date: number; tempo: number; semitones: number; total: number; pitch: number; rhythm: number;
+};
+
+function prefix(project: string, fragment?: string) {
+  const root = `song2me:riff-results:v1:${encodeURIComponent(project)}:`;
+  return fragment === undefined ? root : `${root}${encodeURIComponent(fragment)}:`;
+}
+
+export function resultKey(project: string, fragment: string | null, instrument: string, start: number, end: number) {
+  return `${prefix(project, fragment ?? "")}${instrument}:${start}:${end}`;
+}
+
+export function readResults(key: string): Result[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(data)) return data.filter(r => r && typeof r.id === "string" &&
+      [r.date, r.tempo, r.semitones, r.total, r.pitch, r.rhythm].every(Number.isFinite)).slice(0, 30);
+  } catch { /* Local storage may be unavailable. */ }
+  return [];
+}
+
+export function clearResults(project: string, fragment?: string) {
+  try {
+    const start = prefix(project, fragment);
+    for (const key of Object.keys(localStorage)) if (key.startsWith(start)) localStorage.removeItem(key);
+  } catch { /* Project deletion does not require local storage. */ }
+}

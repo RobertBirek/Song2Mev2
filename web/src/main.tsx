@@ -15,6 +15,7 @@ import { clearTakes } from "./takeStorage";
 import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
 import { RiffCoach } from "./RiffCoach";
+import { clearResults, resultKey } from "./riffProgress";
 import { riffDraftKey } from "./riffs";
 import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
@@ -129,7 +130,7 @@ function App() {
   const [beats, setBeats] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
-  const [coach, setCoach] = useState<{ instrument: RiffInstrument; notes: RiffNote[] } | null>(null);
+  const [coach, setCoach] = useState<{ instrument: RiffInstrument; notes: RiffNote[]; historyKey: string } | null>(null);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [exerciseVersion, setExerciseVersion] = useState(0);
   const [restoredExercise, setRestoredExercise] = useState<(ExerciseResume & { fragment: string; version: number }) | null>(null);
@@ -649,6 +650,7 @@ function App() {
   async function remove(project: Project) {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
     await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
+    clearResults(project.id);
     void clearTakes(project.id).catch(() => setError("Nie udało się usunąć lokalnych nagrań projektu."));
     try { localStorage.removeItem(studioKey(project.id)); } catch { /* Local storage is optional. */ }
     if (previewId === project.id) setPreviewId(null);
@@ -1057,7 +1059,10 @@ function App() {
                 setSelectedFragment((selected) => selected?.start === fragment.start && selected.end === fragment.end
                   ? selected : fragment);
               }}
-              onDeleted={(id) => setSelectedFragment((fragment) => fragment?.id === id ? null : fragment)}
+               onDeleted={(id) => {
+                 clearResults(active.id, id);
+                 setSelectedFragment((fragment) => fragment?.id === id ? null : fragment);
+               }}
               onSelect={(fragment) => {
                 pendingPractice.current?.abort();
                 setRestoredExercise(null);
@@ -1085,7 +1090,7 @@ function App() {
                    openCoach={busy || engine.current!.practiceProgress ? undefined : (instrument, notes) => {
                      engine.current?.pause();
                      setPlaying(false);
-                     setCoach({ instrument, notes });
+                     setCoach({ instrument, notes, historyKey: resultKey(active.id, fragmentId, instrument, mix.start, mix.end) });
                    }}
                    rehearsalPhase={engine.current!.riffRehearsalPhase}
                    ladderTempo={engine.current!.practiceProgress?.tempo}
