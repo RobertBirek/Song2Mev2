@@ -30,6 +30,7 @@ export async function songbookPdf(sheet: Sheet, title: string, guitar: boolean, 
     y += 12;
   }
   header();
+  const top = y;
   for (const line of sheet.lines) {
     let x = left;
     for (const cell of line) {
@@ -44,16 +45,27 @@ export async function songbookPdf(sheet: Sheet, title: string, guitar: boolean, 
       for (const column of columns) {
         const chords: string[] = doc.setFontSize(11).splitTextToSize(column.chord, width);
         const words: string[] = doc.setFontSize(14).splitTextToSize(column.text, width);
-        // Only a word wider than an entire line can break across rows.
-        for (let i = 0; i < Math.max(chords.length, words.length); i++) {
-          const chord = chords[i] ?? "", text = words[i] ?? "";
-          const size = Math.min(width, column.size);
-          if (x > left && x + size > right) { x = left; y += 14; }
-          if (y + 6 > 282) { doc.addPage(); header(); x = left; }
-          if (chord) doc.setFontSize(11).setTextColor("#006652").text(chord, x, y);
-          if (text) doc.setFontSize(14).setTextColor("#152436").text(text, x, y + 6);
-          x += size;
+        const size = Math.min(width, column.size);
+        if (x > left && x + size > right) { x = left; y += 14; }
+        // Stack dense changes above the lyric. Repeat its label on a page
+        // break only if this single column is taller than a whole page.
+        const height = 6 * (chords.length + Math.max(1, words.length) - 1);
+        if (y + height > 282 && y > top) { doc.addPage(); header(); x = left; }
+        for (let i = 0; i < chords.length; i++) {
+          if (i) {
+            if (y + 12 > 282) {
+              if (words[0]) doc.setFontSize(14).setTextColor("#152436").text(words[0], x, y + 6);
+              doc.addPage(); header(); x = left;
+            } else y += 6;
+          }
+          if (chords[i]) doc.setFontSize(11).setTextColor("#006652").text(chords[i], x, y);
         }
+        for (let i = 0; i < words.length; i++) {
+          if (i) y += 6;
+          if (y + 6 > 282) { doc.addPage(); header(); x = left; }
+          if (words[i]) doc.setFontSize(14).setTextColor("#152436").text(words[i], x, y + 6);
+        }
+        x += size;
       }
       x += 2;
     }

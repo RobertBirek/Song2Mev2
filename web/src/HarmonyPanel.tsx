@@ -159,6 +159,7 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
     setError("");
     setWarning("");
     const target = restoring ? time : Math.round(time * 1000) / 1000;
+    if (changes[index].time === target) return;
     if (target < 0 || target >= duration) return setWarning("Wybierz czas w obrębie utworu.");
     if (changes.some((item, i) => i !== index && item.time === target))
       return setWarning("Ten czas jest już zajęty. Wybierz inną sylabę lub przesuń akord o 50 ms.");
@@ -172,7 +173,11 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
   // Keep the memoized lyric grid stable as the playback clock advances.
   const timing = useMemo(() => ({
     selected, busy: busy || !valid, message, error: warning || error,
-    pick: (index: number) => { setPicked(changes[index] ?? null); setWarning(""); setUndo(null); },
+    pick: (index: number) => {
+      setPicked(changes[index] ?? null);
+      setWarning("");
+      if (index !== selected) setUndo(null);
+    },
     move: (time: number) => moveMarker(selected, time), save,
     undo: undo?.changes === changes ? () => moveMarker(selected, undo.time, true) : undefined,
   }), [selected, busy, valid, message, warning, error, changes, undo, draft, duration, request, path]);

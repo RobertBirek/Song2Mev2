@@ -27,9 +27,15 @@ export function segments(text: string, start: number, end: number, markers: Mark
     offset, text: text.slice(offset, offsets[i + 1]), markers: [],
     time: start + (end - start) * i / offsets.length,
   }));
-  for (const marker of markers) {
+  let minimum = 0;
+  for (const [i, marker] of markers.entries()) {
     const nearest = end > start ? Math.round((marker.time - start) * parts.length / (end - start)) : 0;
-    parts[Math.max(0, Math.min(parts.length - 1, nearest))].markers.push(marker);
+    // Reserve room for later changes when the word has enough syllables.
+    const distinct = markers.length <= parts.length;
+    const maximum = distinct ? parts.length - markers.length + i : parts.length - 1;
+    const index = Math.max(minimum, Math.min(maximum, nearest));
+    parts[index].markers.push(marker);
+    if (distinct) minimum = index + 1;
   }
   return parts;
 }
@@ -53,7 +59,7 @@ export function arrange(words: LyricWord[], changes: Harmony["changes"], semiton
   const sorted = words.filter(w => w.text.trim() && w.start >= 0).sort((a, b) => a.start - b.start);
   sorted.forEach((word, i) => {
     // Keep pickups close to the syllable, but preserve instrumental passages.
-    instrumental(word.start - 0.18);
+    instrumental((Math.round(word.start * 1000) - 180) / 1000);
     if (word.line !== lastLine) lines.push([]);
     lastLine = word.line;
     const cell: Cell = { word, markers: [], time: word.start, parts: [] };

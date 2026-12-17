@@ -161,6 +161,72 @@ class SongbookTest(unittest.TestCase):
         self.assertEqual(symbols[:2], lyrics[:2])
         self.assertGreater(symbols[1], symbols[0])
 
+    def reopen_with_changes(self, changes):
+        self.page.route("**/api/projects/test/harmony", lambda r: r.fulfill(json={
+            "key": "D", "uncertain": False, "changes": changes,
+        }))
+        show = self.page.get_by_role("button", name="Śpiewnik", exact=True)
+        show.click()
+        show.click()
+        expect(self.book.get_by_text("Zażółć", exact=True)).to_be_visible()
+
+    def test_close_changes_use_separate_syllables(self):
+        self.reopen_with_changes([{"time": 1, "chord": "D"}, {"time": 1.2, "chord": "G"}])
+        word = self.book.get_by_role("button", name="Zażółć", exact=True)
+        chord = self.book.get_by_role("button", name="G", exact=True)
+        self.assertAlmostEqual(chord.bounding_box()["x"], word.locator("span").last.bounding_box()["x"], delta=1)
+
+    def test_pickup_boundary_and_instrumental_break(self):
+        self.reopen_with_changes([{"time": .82, "chord": "D"}, {"time": 1.2, "chord": "G"},
+                                  {"time": 64.5, "chord": "C"}])
+        expect(self.book.locator(".sheet-cell").first).to_contain_text("Zażółć")
+        expect(self.book.locator(".sheet-line").last).to_have_text("C")
+
+    def test_pdf_places_lyrics_below_all_chord_rows(self):
+        self.reopen_with_changes([{"time": 3 + i / 100, "chord": "Cmaj7"} for i in range(60)])
+        with self.page.expect_download() as download:
+            self.book.get_by_role("button", name="Pobierz PDF").click()
+        stream = download.value.path().read_bytes().split(b"endstream", 1)[0]
+        rows = [(float(y), len(glyphs)) for y, glyphs in re.findall(rb"[\d.]+ ([\d.]+) Td\s*<([\da-fA-F]+)> Tj", stream)]
+        dense = [y for y, length in rows[3:] if length > 160]
+        self.assertGreater(len(dense), 1)
+        # Skip the four-glyph fragment "żółć" on the preceding lyric line.
+        lyric = next(y for y, length in rows if length == 16 and y < max(dense))
+        self.assertLess(lyric, min(dense))
+
+    def test_reselecting_does_not_discard_undo(self):
+        book = self.book
+        book.get_by_role("button", name="Dopasuj akordy").click()
+        for _ in range(2):
+            book.get_by_role("button", name="G", exact=True).click()
+            book.get_by_role("button", name="żółć", exact=True).click()
+        book.get_by_role("button", name="Cofnij").click()
+        expect(book).to_contain_text("1,500 s", timeout=1500)
+
+    def test_pdf_wraps_at_page_edge_with_chords_and_lyrics_together(self):
+        # A long final word at the bottom of page one forces a new row.
+        words = [{"text": "Raz", "start": i, "end": i + .9, "line": min(i, 16)} for i in range(33)]
+        words.append({"text": "Zażółć", "start": 33, "end": 33.9, "line": 16})
+        self.page.route("**/api/projects", lambda r: r.fulfill(json=[{
+            "id": "test", "name": "Światło.wav", "status": "ready", "stem_count": 2, "lyrics": {"words": words},
+        }]))
+        self.page.reload()
+        self.page.get_by_role("button", name="Otwórz", exact=True).click()
+        self.page.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.reopen_with_changes([{"time": 33, "chord": "Cmaj7"}, {"time": 33.5, "chord": "Cmaj7"}])
+        expect(self.book.locator(".sheet-chord")).to_have_count(2)
+        with self.page.expect_download() as download:
+            self.book.get_by_role("button", name="Pobierz PDF").click()
+        pdf = download.value.path().read_bytes()
+        streams = re.findall(rb"stream\n(.*?)endstream", pdf, re.S)
+        page = streams[1]
+        origins = re.findall(rb"([\d.]+) ([\d.]+) Td\s*<[\da-fA-F]+> Tj", page)
+        self.assertGreaterEqual(len(origins), 7)
+        a, b, c, d = origins[-4:]
+        self.assertEqual((a[0], c[0]), (b[0], d[0]))
+        self.assertEqual((a[1], b[1]), (c[1], d[1]))
+        self.assertGreater(float(a[1]), float(b[1]))
+
     def test_adjust_chord(self):
         p, book = self.page, self.book
         puts = []
