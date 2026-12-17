@@ -10,7 +10,7 @@ export type Take = Settings & {
 type CaptureSettings = Omit<Settings, "part"> & { part: Settings["part"] | "bass" };
 const modules = new WeakMap<AudioContext, Promise<void>>();
 
-function backing(mix: Mix, part: CaptureSettings["part"], original = false) {
+export function backing(mix: Mix, part: CaptureSettings["part"], original = false) {
   const tracks = { ...mix.tracks };
   // C is the six-way decomposition of A Other. Substitute its stems in
   // the recording mix only, so the guitar can actually be removed.

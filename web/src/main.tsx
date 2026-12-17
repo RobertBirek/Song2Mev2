@@ -14,6 +14,8 @@ import { RiffPanel } from "./RiffPanel";
 import { RiffCoach } from "./RiffCoach";
 import { clearResults, resultKey, type PracticeBlock } from "./riffProgress";
 import { DailyPractice } from "./DailyPractice";
+import { SongPractice } from "./SongPractice";
+import type { Section } from "./sections";
 import { riffDraftKey } from "./riffs";
 import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
@@ -126,6 +128,8 @@ function App() {
   const [bookOpen, setBookOpen] = useState(false);
   const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
+  const [session, setSession] = useState<{ parts: Section[]; instrument: RiffInstrument | null } | null>(null);
+  const closeSession = useCallback(() => setSession(null), []);
   const [coach, setCoach] = useState<{ instrument: RiffInstrument; notes: RiffNote[]; historyKey: string } | null>(null);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [exerciseVersion, setExerciseVersion] = useState(0);
@@ -424,6 +428,7 @@ function App() {
       setBookOpen(false);
       setRecordOpen(false);
       setRiffOpen(false);
+      setSession(null);
       setCoach(null);
       setSelectedFragment(null);
       setRestoredExercise(null);
@@ -965,7 +970,17 @@ function App() {
                   end: Math.min(saved.end, duration),
                 });
               }} />
+             {session && context.current && <SongPractice key={`session-${active.id}`} {...session} projectId={active.id}
+               title={active.name} context={context.current} buffers={engine.current.buffers} mix={mix} words={words}
+               bpm={rhythm.bpm} tempo={engine.current.tempo} semitones={engine.current.semitones}
+               close={closeSession} request={request} />}
              <SavedFragments key={active.id} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
+              startSession={busy || engine.current.practiceProgress ? undefined : (parts, instrument) => {
+                engine.current!.pause();
+                setTime(engine.current!.time);
+                setPlaying(false);
+                setSession({ parts, instrument });
+              }}
               buffers={engine.current.buffers} rhythm={rhythm} onSection={({ start, end }) => {
                 setSelectedFragment(null);
                 updateLoop(true, { ...mix, start, end }, start);

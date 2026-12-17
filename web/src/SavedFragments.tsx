@@ -3,6 +3,7 @@ import { SectionsPanel } from "./SectionsPanel";
 import type { Buffers } from "./audio";
 import type { Rhythm } from "./beat";
 import type { Section } from "./sections";
+import type { RiffInstrument } from "./riffs";
 import { readExercise, removeExercise } from "./practiceResume";
 import type { ExerciseResume } from "./practiceResume";
 
@@ -13,6 +14,7 @@ type Props = {
   buffers: Buffers;
   rhythm: Rhythm;
   onSection: (section: Section) => void;
+  startSession?: (parts: Section[], instrument: RiffInstrument | null) => void;
   bounds: Bounds;
   duration: number;
   request: (path: string, init?: RequestInit) => Promise<Response>;
@@ -27,7 +29,7 @@ type Props = {
 
 const mutation = { "X-Song2Me-Request": "1" };
 
-export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, duration, request, onSelect, onSaved,
+export function SavedFragments({ projectId, buffers, rhythm, onSection, startSession, bounds, duration, request, onSelect, onSaved,
   onDeleted, onResume, exerciseVersion, resumeBusy, formatTime }: Props) {
   const details = useRef<HTMLDetailsElement>(null);
   const [opened, setOpened] = useState(false);
@@ -69,7 +71,7 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, bounds, 
 
   return <>
     <SectionsPanel key={`${rhythm.bpm}:${rhythm.beats}:${rhythm.anchor}:${Object.keys(buffers).length}`}
-      buffers={buffers} rhythm={rhythm} formatTime={formatTime} onSelect={(section) => {
+      buffers={buffers} rhythm={rhythm} formatTime={formatTime} startSession={startSession} onSelect={(section) => {
         onSection(section);
         setDraft({ name: section.name });
         details.current!.open = true;
