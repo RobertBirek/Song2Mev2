@@ -14,8 +14,9 @@ import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
 import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
+import { RiffCoach } from "./RiffCoach";
 import { riffDraftKey } from "./riffs";
-import type { RiffDraft, RiffInstrument } from "./riffs";
+import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
 import { riffLadder, type PracticeSettings } from "./practice";
 import type { ExerciseResume } from "./practiceResume";
@@ -128,6 +129,7 @@ function App() {
   const [beats, setBeats] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
+  const [coach, setCoach] = useState<{ instrument: RiffInstrument; notes: RiffNote[] } | null>(null);
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [exerciseVersion, setExerciseVersion] = useState(0);
   const [restoredExercise, setRestoredExercise] = useState<(ExerciseResume & { fragment: string; version: number }) | null>(null);
@@ -416,6 +418,7 @@ function App() {
       setBookOpen(false);
       setRecordOpen(false);
       setRiffOpen(false);
+      setCoach(null);
       setSelectedFragment(null);
       setRestoredExercise(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
@@ -1065,6 +1068,9 @@ function App() {
                 if (riffOpen) setRestoredExercise(null);
                 setRiffOpen(!riffOpen);
               }}>Nuty i tabulatura</button>
+             {coach && context.current && view === "studio" && <RiffCoach {...coach} context={context.current}
+               buffers={engine.current.buffers} mix={mix} tempo={engine.current.tempo} semitones={engine.current.semitones}
+               close={() => setCoach(null)} />}
              {riffOpen && (() => {
                 const fragmentId = selectedFragment?.start === mix.start && selectedFragment.end === mix.end
                   ? selectedFragment.id : null;
@@ -1076,6 +1082,11 @@ function App() {
                   restoredExercise={restored} rememberExercise={rememberExercise}
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                    setGuide={setRiffGuide}
+                   openCoach={busy || engine.current!.practiceProgress ? undefined : (instrument, notes) => {
+                     engine.current?.pause();
+                     setPlaying(false);
+                     setCoach({ instrument, notes });
+                   }}
                    rehearsalPhase={engine.current!.riffRehearsalPhase}
                    ladderTempo={engine.current!.practiceProgress?.tempo}
                    startRehearsal={(instrument, ladder) => {
