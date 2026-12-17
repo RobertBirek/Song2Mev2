@@ -19,6 +19,18 @@ type Props = LearningTransport & {
 export function LearningView({ title, projectId, request, notes, instrument, position, bounds, words, current, next,
   playing, tempo, semitones, toggle, restart, pause, seek, close, children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const ownsFullscreen = useRef(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
+  async function fullscreen() {
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else {
+        await document.documentElement.requestFullscreen();
+        ownsFullscreen.current = true;
+      }
+    } catch { setFullscreenError(true); }
+  }
   const [countIn, setCountIn] = useState(false);
   const [changes, setChanges] = useState<Harmony["changes"]>([]);
   useEffect(() => {
@@ -29,7 +41,8 @@ export function LearningView({ title, projectId, request, notes, instrument, pos
       .then(response => response.json()).then(data => setChanges(data?.changes ?? [])).catch(() => {});
     return () => {
       controller.abort();
-      if (document.fullscreenElement === node) void document.exitFullscreen();
+      if (ownsFullscreen.current && document.fullscreenElement === document.documentElement)
+        void document.exitFullscreen().catch(() => {});
       node.close();
     };
   }, [projectId, request]);
@@ -39,21 +52,26 @@ export function LearningView({ title, projectId, request, notes, instrument, pos
       : notes.filter(n => n.time < position - 0.001).at(-1) ?? notes.at(-1);
     if (destination) seek(destination.time);
   }
-  const chord = changes.filter(c => c.time <= position).at(-1);
-  const line = words.find(w => w.start <= position && w.end > position)?.line;
-  const strings = riffTunings[instrument];
-  return <dialog ref={dialog} className="learning" aria-label="Tryb nauki" onCancel={exit}
-    onKeyDown={e => {
+  useEffect(() => {
+    function pedal(e: KeyboardEvent) {
+      if (!dialog.current?.open) return;
       if (e.altKey || e.ctrlKey || e.metaKey || ![" ", "PageUp", "PageDown"].includes(e.key)) return;
-      if (e.key === " " && e.target instanceof HTMLInputElement) return;
+      if (e.key === " " && e.target instanceof HTMLInputElement && e.target.type === "checkbox") return;
       e.preventDefault();
       if (e.repeat) return;
       if (e.key === " ") toggle();
       else jump(e.key === "PageDown" ? 1 : -1);
-    }}>
+    }
+    document.addEventListener("keydown", pedal);
+    return () => document.removeEventListener("keydown", pedal);
+  });
+  const chord = changes.filter(c => c.time <= position).at(-1);
+  const line = words.find(w => w.start <= position && w.end > position)?.line;
+  const strings = riffTunings[instrument];
+  return <dialog ref={dialog} className="learning" aria-label="Tryb nauki" onCancel={exit}>
     <header><strong>{title}</strong><span>{Math.round(tempo * 100)}%</span>
-      {document.fullscreenEnabled && <button onClick={() => void (document.fullscreenElement
-        ? document.exitFullscreen() : dialog.current!.requestFullscreen()).catch(() => {})}>Pełny ekran</button>}
+      {document.fullscreenEnabled && <button onClick={fullscreen}>Pełny ekran</button>}
+      {fullscreenError && <span role="alert">Przeglądarka nie pozwoliła zmienić trybu ekranu.</span>}
       <button onClick={exit}>Zamknij</button></header>
     <div className="learn-stage">
       <div className="learn-lyrics">
