@@ -7,6 +7,9 @@ export type PracticeSettings = {
 };
 
 type PlaybackLeg = { at: number; position: number; tempo: number };
+export const riffLadder: PracticeSettings = {
+  startPercent: 60, targetPercent: 100, stepPercent: 10, repetitions: 4, bpm: null,
+};
 type Leg = PlaybackLeg & { completed: number; firstFullAt: number };
 
 export type PracticePlayback = { clock: number; start: number; end: number; legs: PlaybackLeg[] };
@@ -56,5 +59,11 @@ export class PracticeTimeline {
       completed,
       partial: now < leg.firstFullAt - length / leg.tempo - 0.000001,
     };
+  }
+
+  rehearsalEnd() {
+    const last = this.legs[this.legs.length - 1];
+    const remaining = riffLadder.repetitions - last.completed % riffLadder.repetitions;
+    return last.firstFullAt + (remaining - 1) * (this.end - this.start) / last.tempo;
   }
 }

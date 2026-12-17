@@ -48,7 +48,7 @@ export class Player {
   private readonly meterData = new Float32Array(4096);
   private previewSource: AudioBufferSourceNode | null = null;
   private riffGuide: (Bounds & { buffer: AudioBuffer }) | null = null;
-  private riffVoice: AudioBufferSourceNode | null = null;
+  private riffVoices = new Set<AudioBufferSourceNode>();
   private riffRehearsal: { instrument: RiffInstrument; listenUntil: number; endAt: number; lapDuration: number } | null = null;
   private origin = 0;
   private offset = 0;
@@ -58,6 +58,7 @@ export class Player {
   private manualTempo = 1;
   semitones = 0;
   private practice: {
+    instrument?: RiffInstrument;
     settings: PracticeSettings;
     correction: PitchCorrection;
     completed: number;
@@ -98,6 +99,11 @@ export class Player {
   get exerciseTempo() { return this.manualTempo; }
 
   get riffRehearsalPhase() {
+    if (this.practice?.instrument) {
+      const progress = this.practiceProgress!;
+      if (this.riffRehearsal && this.context.currentTime >= this.riffRehearsal.endAt) return 4;
+      return progress.completed % this.practice.settings.repetitions;
+    }
     const rehearsal = this.riffRehearsal;
     if (!rehearsal) return null;
     const now = this.context.currentTime;
@@ -220,9 +226,9 @@ export class Player {
     if (wasPlaying) this.play(position, mix, looping);
   }
 
-  startPractice(settings: PracticeSettings, correction: PitchCorrection, mix: Mix) {
+  startPractice(settings: PracticeSettings, correction: PitchCorrection, mix: Mix, instrument?: RiffInstrument) {
     this.stopPractice();
-    this.practice = { settings, correction, completed: 0, partial: false, timeline: null };
+    this.practice = { settings, correction, instrument, completed: 0, partial: false, timeline: null };
     this.play(mix.start, mix, true, settings.bpm);
   }
 
@@ -250,10 +256,15 @@ export class Player {
     const lead = this.context.currentTime + 0.035 + (correction?.latency ?? 0);
     const beat = countInBpm ? 60 / countInBpm / this.tempo : 0;
     this.origin = lead + 4 * beat;
+    const tempo = this.tempo;
+    const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
+      this.practice.completed, this.practice.partial, this.practice.settings) : null;
+    if (this.practice) this.practice.timeline = timeline;
+    rehearsalInstrument ??= this.practice?.instrument;
     if (rehearsalInstrument) {
       const lapDuration = (mix.end - mix.start) / this.tempo;
       this.riffRehearsal = { instrument: rehearsalInstrument, lapDuration,
-        listenUntil: this.origin + lapDuration, endAt: this.origin + 4 * lapDuration };
+        listenUntil: this.origin + lapDuration, endAt: timeline?.rehearsalEnd() ?? this.origin + 4 * lapDuration };
     }
     const start = this.origin - (correction?.latency ?? 0);
     if (beat) this.scheduleCountIn(lead, beat);
@@ -261,10 +272,6 @@ export class Player {
     if (stopAfter !== undefined) bus.gain.setValueAtTime(0, this.origin + stopAfter);
     if (this.riffRehearsal) bus.gain.setValueAtTime(0, this.riffRehearsal.endAt);
     const destination = correction?.node ?? bus;
-    const tempo = this.tempo;
-    const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
-      this.practice.completed, this.practice.partial, this.practice.settings) : null;
-    if (this.practice) this.practice.timeline = timeline;
     if (correction) {
       // Keep old processor tails inaudible while a seek or restart fills the new latency window.
       const output = this.context.createGain();
@@ -448,10 +455,27 @@ export class Player {
     // All sources feed the stretch processor on its input clock, including a guide enabled mid-play.
     const at = Math.max(this.context.currentTime, this.origin - latency);
     const heardAt = at + latency;
+    const timeline = this.practice?.timeline;
+    if (timeline && this.practice?.instrument) {
+      // Schedule each listen lap on the stretch processor's input clock, even in a hidden tab.
+      for (const leg of timeline.legs) {
+        if (leg.completed % this.practice.settings.repetitions || heardAt >= leg.firstFullAt) continue;
+        const from = Math.max(heardAt, leg.at);
+        const source = this.context.createBufferSource();
+        source.buffer = guide.buffer;
+        source.loop = true;
+        source.loopEnd = guide.end - guide.start;
+        source.playbackRate.value = leg.tempo;
+        source.connect(this.practice.correction.node);
+        this.trackRiffVoice(source);
+        source.start(from - latency, this.positionAt(from) - guide.start);
+        source.stop(leg.firstFullAt - latency);
+      }
+      return;
+    }
     if (this.riffRehearsal && heardAt >= this.riffRehearsal.listenUntil) return;
     const position = this.positionAt(heardAt);
     if (position >= guide.end) return;
-    const timeline = this.practice?.timeline;
     const tempo = timeline?.progress(heardAt).tempo ?? this.tempo;
     const source = this.context.createBufferSource();
     source.buffer = guide.buffer;
@@ -464,22 +488,26 @@ export class Player {
       source.loopEnd = guide.end - guide.start;
     }
     source.connect(correction?.node ?? this.output!);
-    source.onended = () => {
-      source.disconnect();
-      if (this.riffVoice === source) this.riffVoice = null;
-    };
-    this.riffVoice = source;
+    this.trackRiffVoice(source);
     source.start(at + Math.max(0, guide.start - position) / tempo, Math.max(0, position - guide.start));
     if (this.riffRehearsal) source.stop(this.riffRehearsal.listenUntil - latency);
   }
 
+  private trackRiffVoice(source: AudioBufferSourceNode) {
+    this.riffVoices.add(source);
+    source.onended = () => {
+      source.disconnect();
+      this.riffVoices.delete(source);
+    };
+  }
+
   private stopRiffVoice() {
-    const source = this.riffVoice;
-    if (!source) return;
-    this.riffVoice = null;
-    source.onended = null;
-    source.stop();
-    source.disconnect();
+    for (const source of this.riffVoices) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+    }
+    this.riffVoices.clear();
   }
 
   startVocalTiming(): VocalTiming {
