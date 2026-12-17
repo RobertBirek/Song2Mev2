@@ -1,0 +1,9 @@
+.daily { margin-bottom: 24px; }
+.daily > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.daily article { background: var(--panel); border: 1px solid var(--line); padding: 18px; border-radius: 12px; overflow-wrap: anywhere; }
+.daily h4 { margin: 8px 0; font-size: 1.1rem; }
+.daily svg { width: 100%; max-height: 120px; }
+.daily span { color: var(--teal); white-space: nowrap; font-size: .85rem; }
+.daily span:nth-child(2) { color: var(--accent); }
+.daily span:nth-child(3) { color: #eeaa7d; }
+.daily p, .daily small { color: var(--muted); }
