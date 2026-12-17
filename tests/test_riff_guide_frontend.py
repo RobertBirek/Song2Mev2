@@ -95,12 +95,16 @@ class RiffGuideTest(unittest.TestCase):
                         };
                         window.sources.push(entry);
                         instances.set(this, entry);
+                        this.addEventListener("ended", () => { entry.stopped = true; }, { once: true });
                     }
                     return start.call(this, when, offset, ...args);
                 };
                 AudioBufferSourceNode.prototype.stop = function (...args) {
                     const entry = instances.get(this);
-                    if (entry) entry.stopped = true;
+                    if (entry) {
+                        if (args.length) entry.stopAt = args[0];
+                        else entry.stopped = true;
+                    }
                     return stop.apply(this, args);
                 };
             })();""")
@@ -168,4 +172,16 @@ class RiffGuideTest(unittest.TestCase):
             self.assertEqual(running(), sources)
             page.get_by_role("button", name="Pauza", exact=True).click()
             self.assertEqual(running(), [])
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            guide.check()
+            page.get_by_role("button", name="Posłuchaj i zagraj", exact=True).click(timeout=2500)
+            active = running()
+            synthetic = next(entry for entry in active if entry["duration"] < 2)
+            self.assertAlmostEqual(synthetic["stopAt"] - active[0]["when"], 1.4 / 0.75, delta=0.005)
+            self.assertTrue(all("stopAt" not in entry for entry in active if entry["duration"] == 4))
+            expect(page.get_by_text("Graj z podkładem: 1 z 3", exact=True)).to_be_visible(timeout=5000)
+            expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_visible(timeout=10000)
+            self.assertEqual(running(), [])
+            expect(page.get_by_label("Pozycja odtwarzania", exact=True)).to_have_value("2.4")
+            expect(guide).to_be_checked()
             browser.close()

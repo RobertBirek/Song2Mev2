@@ -49,6 +49,7 @@ export class Player {
   private previewSource: AudioBufferSourceNode | null = null;
   private riffGuide: (Bounds & { buffer: AudioBuffer }) | null = null;
   private riffVoice: AudioBufferSourceNode | null = null;
+  private riffRehearsal: { instrument: RiffInstrument; listenUntil: number; endAt: number; lapDuration: number } | null = null;
   private origin = 0;
   private offset = 0;
   private loop: [number, number] | null = null;
@@ -95,6 +96,25 @@ export class Player {
   }
 
   get exerciseTempo() { return this.manualTempo; }
+
+  get riffRehearsalPhase() {
+    const rehearsal = this.riffRehearsal;
+    if (!rehearsal) return null;
+    const now = this.context.currentTime;
+    if (now >= rehearsal.endAt) return 4;
+    return now < rehearsal.listenUntil ? 0 : 1 + Math.floor((now - rehearsal.listenUntil) / rehearsal.lapDuration);
+  }
+
+  startRiffRehearsal(mix: Mix, instrument: RiffInstrument) {
+    if (mix.end - mix.start < 0.05 || this.riffGuide?.start !== mix.start || this.riffGuide.end !== mix.end) return;
+    this.stopPractice();
+    this.play(mix.start, mix, true, null, undefined, instrument);
+  }
+
+  private rehearsalTrack(stem: TrackId) {
+    const instrument = this.riffRehearsal?.instrument;
+    return instrument !== undefined && (stem === instrument || stem.slice(2) === instrument);
+  }
 
   get practiceProgress() {
     if (!this.practice) return null;
@@ -153,7 +173,7 @@ export class Player {
 
   update(mix: Mix) {
     this.nodes.forEach(({ gain, pan, stem }) => {
-      gain.gain.setTargetAtTime(volume(mix, stem), this.context.currentTime, 0.008);
+      gain.gain.setTargetAtTime(this.rehearsalTrack(stem) ? 0 : volume(mix, stem), this.context.currentTime, 0.008);
       pan.pan.setTargetAtTime(mix.tracks[stem]!.pan ?? 0, this.context.currentTime, 0.008);
     });
   }
@@ -220,7 +240,8 @@ export class Player {
     if (wasPlaying) this.play(position, mix, looping);
   }
 
-  play(position: number, mix: Mix, looping: boolean, countInBpm: number | null = null, stopAfter?: number) {
+  play(position: number, mix: Mix, looping: boolean, countInBpm: number | null = null, stopAfter?: number,
+    rehearsalInstrument?: RiffInstrument) {
     this.pause(position);
     this.loop = looping && mix.end - mix.start >= 0.05 ? [mix.start, mix.end] : null;
     if (this.loop && (position < this.loop[0] || position >= this.loop[1])) position = this.loop[0];
@@ -229,10 +250,16 @@ export class Player {
     const lead = this.context.currentTime + 0.035 + (correction?.latency ?? 0);
     const beat = countInBpm ? 60 / countInBpm / this.tempo : 0;
     this.origin = lead + 4 * beat;
+    if (rehearsalInstrument) {
+      const lapDuration = (mix.end - mix.start) / this.tempo;
+      this.riffRehearsal = { instrument: rehearsalInstrument, lapDuration,
+        listenUntil: this.origin + lapDuration, endAt: this.origin + 4 * lapDuration };
+    }
     const start = this.origin - (correction?.latency ?? 0);
     if (beat) this.scheduleCountIn(lead, beat);
     const bus = this.connectOutput();
     if (stopAfter !== undefined) bus.gain.setValueAtTime(0, this.origin + stopAfter);
+    if (this.riffRehearsal) bus.gain.setValueAtTime(0, this.riffRehearsal.endAt);
     const destination = correction?.node ?? bus;
     const tempo = this.tempo;
     const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
@@ -267,6 +294,7 @@ export class Player {
         [source.loopStart, source.loopEnd] = this.loop;
       }
       const track = connectTrack(this.context, source, destination, mix, stem);
+      if (this.rehearsalTrack(stem)) track.gain.gain.value = 0;
       source.start(start, this.offset);
       return track;
     });
@@ -277,6 +305,7 @@ export class Player {
   }
 
   pause(position = this.time) {
+    this.riffRehearsal = null;
     this.stopClicks();
     if (this.practice?.timeline && this.playing) {
       const { completed, partial } = this.practice.timeline.progress(this.context.currentTime);
@@ -337,6 +366,7 @@ export class Player {
     }
     source.connect(this.context.destination);
     source.start(at, this.positionAt(at));
+    if (this.riffRehearsal) source.stop(this.riffRehearsal.endAt);
     this.clickSource = source;
   }
 
@@ -418,6 +448,7 @@ export class Player {
     // All sources feed the stretch processor on its input clock, including a guide enabled mid-play.
     const at = Math.max(this.context.currentTime, this.origin - latency);
     const heardAt = at + latency;
+    if (this.riffRehearsal && heardAt >= this.riffRehearsal.listenUntil) return;
     const position = this.positionAt(heardAt);
     if (position >= guide.end) return;
     const timeline = this.practice?.timeline;
@@ -439,6 +470,7 @@ export class Player {
     };
     this.riffVoice = source;
     source.start(at + Math.max(0, guide.start - position) / tempo, Math.max(0, position - guide.start));
+    if (this.riffRehearsal) source.stop(this.riffRehearsal.listenUntil - latency);
   }
 
   private stopRiffVoice() {

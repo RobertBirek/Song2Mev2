@@ -291,6 +291,14 @@ function App() {
     function tick() {
       const player = engine.current;
       if (!player) return;
+      if (player.riffRehearsalPhase === 4) {
+        const end = latestKaraoke.current.mix?.end ?? player.time;
+        player.pause(end);
+        setTime(end);
+        setPlaying(false);
+        setMessage("Ćwiczenie zakończone.");
+        return;
+      }
       const position = player.time;
       if (concert) setBeats(player.remainingBeats);
       setTime(position);
@@ -1067,6 +1075,16 @@ function App() {
                   restoredExercise={restored} rememberExercise={rememberExercise}
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                    setGuide={setRiffGuide}
+                   rehearsalPhase={engine.current!.riffRehearsalPhase}
+                   startRehearsal={(instrument) => {
+                     const player = engine.current;
+                     if (!player || !loop || busy) return;
+                     pendingPractice.current?.abort();
+                     setMessage("");
+                     player.startRiffRehearsal(mix, instrument);
+                     setTime(player.time);
+                     setPlaying(player.playing);
+                   }}
                   download={downloadBlob} listen={(instrument, note) => {
                    const player = engine.current;
                    if (!player) return;
