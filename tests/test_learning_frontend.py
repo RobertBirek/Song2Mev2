@@ -42,6 +42,12 @@ class LearningTest(unittest.TestCase):
                 page.get_by_role("button", name="Tryb nauki", exact=True).click(timeout=4000)
                 view = page.get_by_role("dialog", name="Tryb nauki")
                 expect(view.get_by_role("img", name="Gryf basu")).to_be_visible()
+                if page.evaluate("document.fullscreenEnabled"):
+                    fullscreen = view.get_by_role("button", name="Pełny ekran")
+                    fullscreen.click()
+                    page.wait_for_function("!!document.fullscreenElement", timeout=2500)
+                    fullscreen.click()
+                    page.wait_for_function("!document.fullscreenElement", timeout=2500)
                 page.keyboard.press("PageDown")
                 expect(view.locator('[data-now="3:2"]')).to_be_visible()
                 if lyrics:
@@ -54,6 +60,7 @@ class LearningTest(unittest.TestCase):
                 view.get_by_label("Odlicz 4 uderzenia").check()
                 view.get_by_role("button", name="Start od A").click()
                 self.assertEqual(len(page.evaluate("clicks")), 4)
+                view.get_by_label("Pozycja w ćwiczeniu").focus()
                 page.keyboard.press("Space")
                 expect(view.get_by_role("button", name="Odtwórz", exact=True)).to_be_visible()
                 self.assertTrue(view.evaluate("el => el.scrollWidth <= el.clientWidth"))
