@@ -132,6 +132,12 @@ class PracticeTest(unittest.TestCase):
             for left, right in zip(clicks, clicks[1:]):
                 self.assertAlmostEqual(right - left, 60 / 120 / 0.6)
             expect(progress).not_to_contain_text("Odliczanie", timeout=15000)
+            # The live playhead may still be within the 50 ms minimum loop length.
+            page.get_by_role("button", name="Pauza", exact=True).click()
+            page.get_by_label("Pozycja odtwarzania").fill("1.02")
+            page.get_by_role("button", name="B 0:01", exact=True).click()
+            expect(progress).to_be_visible()
+            page.get_by_label("Pozycja odtwarzania").fill("1.25")
             page.get_by_role("button", name="B 0:01", exact=True).click()
             expect(progress).to_have_count(0)
             browser.close()

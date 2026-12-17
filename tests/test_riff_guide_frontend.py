@@ -23,7 +23,10 @@ class RiffGuideTest(unittest.TestCase):
                 {"id": "part", "name": "Riff", "start": 1, "end": 2.4},
                 {"id": "other", "name": "Solo", "start": 2.4, "end": 3.4},
             ]))
-            page.route("**/api/projects/test/fragments/part/riffs/guitar", lambda route: route.fulfill(json=None))
+            page.route("**/api/projects/test/fragments/part/riffs/guitar", lambda route: route.fulfill(json={"notes": [
+                {"time": 1.15, "duration": 0.1, "pitch": 40, "string": 6, "fret": 0},
+                {"time": 1.65, "duration": 0.1, "pitch": 88, "string": 1, "fret": 24},
+            ]}))
             page.route("**/api/projects/test/fragments/part/riffs/bass", lambda route: route.fulfill(json={"notes": [
                 {"time": 1.25, "duration": 0.14, "pitch": 33, "string": 3, "fret": 0},
             ]}))
@@ -39,7 +42,18 @@ class RiffGuideTest(unittest.TestCase):
             page.get_by_role("button", name="Riff", exact=True).click()
             page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
             instrument = page.get_by_role("combobox", name="Instrument", exact=True)
+            page.set_viewport_size({"width": 360, "height": 800})
+            page.get_by_role("button", name="Przejdź do nuty 1", exact=True).click()
+            neck = page.get_by_role("img", name="Gryf gitary")
+            expect(neck.locator('[data-now="6:0"]')).to_be_visible()
+            expect(neck.locator('[data-next="1:24"]')).to_be_visible()
+            self.assertTrue(neck.evaluate("""el => [...el.querySelectorAll('[data-now],[data-next]')].every(m => {
+                const r = m.getBoundingClientRect();
+                return r.left >= 0 && r.right <= innerWidth && r.width >= 12;
+            })"""))
+            page.set_viewport_size({"width": 1280, "height": 720})
             instrument.select_option("bass")
+            expect(page.get_by_role("img", name="Gryf basu").locator('[data-next="3:0"]')).to_be_visible()
             page.get_by_role("button", name="Wycisz: Bas", exact=True).click()
             tempo = page.get_by_label("Tempo ćwiczeń", exact=True)
             tempo.select_option("0.75")
