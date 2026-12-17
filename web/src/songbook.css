@@ -57,6 +57,14 @@
 .sheet-lines .sheet-chord[aria-current=true], .sheet-lines .singing .sheet-word { background: var(--teal); color: #121927; }
 .sheet-lines button:hover { text-decoration: underline; }
 .sheet-lines button:focus-visible { outline-offset: -2px; }
+.sheet-timing, .sheet-timing > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sheet-timing { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.sheet-timing strong { color: #e1c66c; font-variant-numeric: tabular-nums; }
+.sheet-lines .sheet-part { padding: 4px; min-height: 40px; border-bottom: 2px solid var(--line); }
+.sheet-lines .sheet-part:hover, .sheet-lines .singing .sheet-part { border-color: var(--teal); }
+.sheet-lines button[aria-pressed=true], .sheet-controls button[aria-pressed=true] {
+  outline: 2px solid #e1c66c; outline-offset: -2px; text-decoration: none;
+}
 @media (max-width: 740px) {
   .sheet-diagram { flex-direction: column; padding: 8px 4px; text-align: center; gap: 4px; }
   .sheet-diagram strong { font-size: 1.5rem; }

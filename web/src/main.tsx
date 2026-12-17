@@ -1017,7 +1017,15 @@ function App() {
                editorOpen={harmonyOpen} book={bookOpen ? {
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
                   recordingOpen: recordOpen || !!concert,
-                 disabled: !playing && busy === tempoBusy,
+                  disabled: !playing && busy === tempoBusy,
+                  listen: position => {
+                    const player = engine.current!;
+                    const inside = loop && position >= mix.start && position < mix.end;
+                    player.stopPractice();
+                    if (!inside) setLoop(false);
+                    player.play(inside ? Math.max(mix.start, position - .5) : Math.max(0, position - .5), mix, inside);
+                    setPlaying(true);
+                  },
                } : undefined}
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
             <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>

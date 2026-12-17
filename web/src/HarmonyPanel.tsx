@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Buffers, TrackId } from "./audio";
 import { chordNames, guitarShape, editableChords, transpose } from "./harmony";
 import { Songbook, type SongbookControls } from "./Songbook";
@@ -53,6 +53,9 @@ function analysisInput(buffers: Buffers) {
 
 export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request, editorOpen, book, stage }: Props) {
   const [draft, setDraft] = useState<Harmony | null>(null);
+  const [picked, setPicked] = useState<Harmony["changes"][number] | null>(null);
+  const [undo, setUndo] = useState<{ changes: Harmony["changes"]; time: number } | null>(null);
+  const [warning, setWarning] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -135,6 +138,7 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
     try {
       await request(path, { method: "PUT", headers: { "X-Song2Me-Request": "1", "Content-Type": "application/json" }, body: JSON.stringify(draft) });
       setMessage("Zapisano tonację i akordy.");
+      setUndo(null);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Nie udało się zapisać akordów.");
     } finally { setBusy(false); }
@@ -150,10 +154,36 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
     if (draft) setDraft({ ...draft, changes: changes.map((item, i) => i === index ? { ...item, ...patch } : item) });
   }
 
+  const selected = picked ? changes.indexOf(picked) : -1;
+  function moveMarker(index: number, time: number, restoring = false) {
+    if (!draft || busy || !valid || index < 0) return;
+    setMessage("");
+    setError("");
+    setWarning("");
+    const target = restoring ? time : Math.round(time * 1000) / 1000;
+    if (target < 0 || target >= duration) return setWarning("Wybierz czas w obrębie utworu.");
+    if (changes.some((item, i) => i !== index && item.time === target))
+      return setWarning("Ten czas jest już zajęty. Wybierz inną sylabę lub przesuń akord o 50 ms.");
+    const moved = { ...changes[index], time: target };
+    const updated = changes.map((item, i) => i === index ? moved : item).sort((a, b) => a.time - b.time);
+    setUndo(restoring ? null : { changes: updated, time: changes[index].time });
+    setDraft({ ...draft, changes: updated });
+    setPicked(moved);
+  }
+
+  // Keep the memoized lyric grid stable as the playback clock advances.
+  const timing = useMemo(() => ({
+    selected, busy: busy || !valid, message, error: warning || error,
+    pick: (index: number) => { setPicked(changes[index] ?? null); setWarning(""); setUndo(null); },
+    move: (time: number) => moveMarker(selected, time), save,
+    undo: undo?.changes === changes ? () => moveMarker(selected, undo.time, true) : undefined,
+  }), [selected, busy, valid, message, warning, error, changes, undo, draft, duration, request, path]);
+
   return <>
     {stage && <Stage {...stage} changes={changes} ready={!!draft || !!error} error={stage.error || error}
       time={time} duration={duration} seek={seek} />}
-    {book && (draft ? <Songbook {...book} changes={changes} time={time} semitones={semitones} seek={seek} />
+    {book && (draft ? <Songbook {...book} changes={changes} time={time} semitones={semitones} seek={seek}
+      timing={timing} />
       : <p role="status">{error || "Wczytywanie śpiewnika…"}</p>)}
     {editorOpen && <section className="karaoke-panel" aria-label="Tonacja i akordy">
     <h3>Tonacja i akordy</h3>
