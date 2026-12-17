@@ -1,4 +1,6 @@
 import io
+import json
+import subprocess
 import unittest
 import wave
 
@@ -6,6 +8,20 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffCoachTest(unittest.TestCase):
+    def test_adaptive_tempo(self):
+        output = subprocess.check_output(["node", "--input-type=module", "-e", """
+            import { nextTempo } from './web/src/riffProgress.ts';
+            const step = (pitch, rhythm, tempo = .8, signal = true) =>
+              Math.round(100 * nextTempo(tempo, {pitch, rhythm, total:100}, signal));
+            console.log(JSON.stringify([
+              [step(69,100),step(100,70),step(90,95),step(99,91)],
+              [step(0,0,.8,false),step(100,0,.6),step(100,100,1)]
+            ]));
+        """])
+        tempos, limits = json.loads(output)
+        self.assertEqual(tempos, [70, 80, 80, 90])
+        self.assertEqual(limits, [80, 60, 100])
+
     def test_low_bass_wrong_pitch_missing_note_and_microphone_release(self):
         data = io.BytesIO()
         with wave.open(data, "wb") as target:
@@ -62,10 +78,12 @@ class RiffCoachTest(unittest.TestCase):
             dialog = page.get_by_role("dialog", name="Trener riffu")
             self.assertTrue(page.evaluate("!window.mic"))
             start = dialog.get_by_role("button", name="Nagraj próbę")
+            dialog.get_by_label("Dopasuj tempo do wyniku").check(timeout=2500)
             start.click()
             expect(dialog).to_contain_text("Trafione wysokości: 1 z 3", timeout=25000)
             expect(dialog).to_contain_text("2 półtony za nisko")
             expect(dialog).to_contain_text("Brak nuty")
+            expect(dialog).to_contain_text("Kolejna próba: 90%")
             expect(dialog.get_by_role("button", name="Zatrzymaj pętlę")).to_be_visible(timeout=3000)
             loops = page.evaluate("loops")
             self.assertEqual(len(loops), 4)
@@ -83,12 +101,16 @@ class RiffCoachTest(unittest.TestCase):
             expect(dialog).to_contain_text("ms za późno")
             dialog.get_by_label("Korekta nagrania (ms)").fill("500")
             expect(dialog).to_contain_text("Trafione wysokości: 0 z 3")
+            expect(dialog).to_contain_text("Kolejna próba: 90%")
+            dialog.get_by_role("button", name="Powtórz tempo 100%").click()
+            expect(dialog).to_contain_text("Kolejna próba: 100%")
             expect(dialog.get_by_role("button", name="Zatrzymaj pętlę")).to_have_count(0)
             self.assertEqual(page.evaluate("mic.readyState"), "ended")
             start.click()
             page.wait_for_function("mic.readyState === 'live'")
             page.keyboard.press("Escape")
             page.wait_for_function("mic.readyState === 'ended'")
+            expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_have_value("1")
             page.reload()
             page.get_by_role("button", name="Otwórz", exact=True).click()
             page.get_by_text("Zapisane fragmenty", exact=True).click()
