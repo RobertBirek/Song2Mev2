@@ -77,7 +77,7 @@ class SongbookTest(unittest.TestCase):
         easy.uncheck()
         expect(book.locator(".sheet-diagram title").last).to_have_text("× · 2 · 4 · 2 · 3 · 2")
 
-    def test_live_chords(self):
+    def start_trainer(self):
         p, book = self.page, self.book
         book.get_by_label("Kapodaster").select_option("2")
         p.evaluate("""() => {
@@ -85,11 +85,11 @@ class SongbookTest(unittest.TestCase):
             const ctx = new AudioContext(), out = ctx.createMediaStreamDestination();
             window.mic = out.stream.getAudioTracks()[0];
             let tones = [];
-            window.playNotes = notes => {
+            window.playNotes = (notes, harmonic = false) => {
               tones.forEach(t => t.stop());
-              tones = notes.map(frequency => {
+              tones = notes.map((frequency, index) => {
                 const t = new OscillatorNode(ctx, {frequency});
-                t.connect(new GainNode(ctx, {gain: .12})).connect(out);
+                t.connect(new GainNode(ctx, {gain: .12 / (harmonic ? index + 1 : 1)})).connect(out);
                 t.start();
                 return t;
               });
@@ -103,6 +103,45 @@ class SongbookTest(unittest.TestCase):
         start.click()
         panel = book.get_by_role("region", name="Trener akordów na żywo")
         expect(panel).to_contain_text("Zagraj akord")
+        return panel
+
+    def test_live_no_targets(self):
+        self.start_trainer()
+        self.page.get_by_role("button", name="Tonacja i akordy", exact=True).click()
+        for _ in range(6):
+            self.page.get_by_role("button", name="Usuń akord 1", exact=True).click()
+        self.page.wait_for_function("mic.readyState==='ended'", timeout=2500)
+
+    def test_live_harmonics(self):
+        panel = self.start_trainer()
+        self.page.evaluate("playNotes([146.83,220,293.66,369.99])")
+        expect(panel).to_contain_text("Zgodny")
+        panel.evaluate("""el => {
+          window.falseHit = false;
+          window.until = performance.now() + 900;
+          new MutationObserver(() => {
+            if (el.innerText.includes('Słyszę A')) window.falseHit = true;
+          }).observe(el, {childList:true,subtree:true,characterData:true});
+          playNotes([110,220,330,440,550], true);
+        }""")
+        self.page.wait_for_function("mic.readyState==='live' && performance.now() > window.until",
+                                    timeout=3000)
+        self.assertFalse(self.page.evaluate("window.falseHit"))
+        expect(panel).to_contain_text("Zagraj akord", timeout=2500)
+
+    def test_live_early(self):
+        panel = self.start_trainer()
+        p = self.page
+        p.get_by_label("Pozycja odtwarzania").fill("4")
+        self.book.get_by_role("button", name="Graj utwór").click()
+        p.wait_for_function("document.querySelector('[aria-label=\"Pozycja odtwarzania\"]').valueAsNumber > 4.5")
+        p.evaluate("playNotes([130.81,164.81,196,246.94])")
+        expect(panel).to_contain_text("Zgodny")
+        expect(panel).to_contain_text("Za wcześnie", timeout=1500)
+
+    def test_live_chords(self):
+        p, book = self.page, self.book
+        panel = self.start_trainer()
         p.evaluate("playNotes([146.83,220,293.66,369.99])")
         expect(panel).to_contain_text("Zgodny")
         expect(panel).to_contain_text("Słyszę D")

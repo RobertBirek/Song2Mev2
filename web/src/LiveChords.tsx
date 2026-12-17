@@ -8,6 +8,7 @@ type Result = { sound: string; timing?: { index: number; ms: number } };
 
 export function LiveChords(props: Props) {
   const { markers, time, playing } = props;
+  const hasTargets = markers.some(m => m.sound);
   const clock = useRef(props);
   useLayoutEffect(() => { clock.current = props; });
   const session = useRef<AbortController | null>(null);
@@ -24,6 +25,7 @@ export function LiveChords(props: Props) {
   }
 
   useEffect(() => () => session.current?.abort(), []);
+  useEffect(() => { if (!hasTargets) stop(); }, [hasTargets]);
 
   async function start() {
     const controller = session.current = new AbortController();
@@ -51,7 +53,7 @@ export function LiveChords(props: Props) {
       const bins = new Float32Array(analyser.frequencyBinCount);
       let previous = clock.current;
       let listeningFrom = previous.time;
-      let candidate = "", stable = "", onset = NaN;
+      let candidate = "", stable = "", onset = NaN, stableOnset = NaN;
       let timing: Result["timing"];
       setResult({ sound: "" });
       const timer = window.setInterval(() => {
@@ -61,7 +63,7 @@ export function LiveChords(props: Props) {
             time < previous.time || time - previous.time > .3) {
           timing = undefined;
           listeningFrom = time;
-          onset = NaN;
+          onset = stableOnset = NaN;
         }
         previous = now;
         analyser.getFloatFrequencyData(bins);
@@ -74,16 +76,19 @@ export function LiveChords(props: Props) {
         }
         if (sound !== stable) {
           stable = sound;
-          if (sound && playing && Number.isFinite(onset)) {
-            const index = currentIndex(markers, onset);
-            const next = markers[index + 1];
-            const target = next?.sound === sound && next.time - onset <= .5 * tempo
-              ? next : markers[index];
-            // Seeking into a sustained chord gives us no evidence about its entry.
-            if (target?.sound === sound && target.index !== timing?.index &&
-                target.time >= listeningFrom - .15 * tempo) {
-              timing = { index: target.index, ms: Math.round(1000 * (onset - target.time) / tempo) };
-            }
+          stableOnset = onset;
+        }
+        if (stable && playing && Number.isFinite(stableOnset)) {
+          const index = currentIndex(markers, time);
+          const next = markers[index + 1];
+          const target = markers[index]?.sound !== stable && next?.sound === stable && next.time - time <= .5 * tempo
+            ? next : markers[index];
+          // Revisit held chords as the marker approaches, but never score
+          // an entry before the listening session or across another change.
+          if (target?.sound === stable && target.index !== timing?.index &&
+              target.time >= listeningFrom - .15 * tempo &&
+              stableOnset >= (markers[target.index - 1]?.time ?? -Infinity)) {
+            timing = { index: target.index, ms: Math.round(1000 * (stableOnset - target.time) / tempo) };
           }
         }
         setResult(old => old?.sound === stable && old.timing === timing ? old : { sound: stable, timing });
@@ -102,7 +107,7 @@ export function LiveChords(props: Props) {
   const early = playing && result?.timing?.index === index + 1 && markers[index + 1]?.sound === result?.sound;
   return <>
     {!active && !playing && <Tuner />}
-    {markers.some(m => m.sound) && <section className="live-chords" aria-label="Trener akordów na żywo">
+    {hasTargets && <section className="live-chords" aria-label="Trener akordów na żywo">
       <button type="button" onClick={active ? () => stop() : start}>{active ? "Wyłącz" : "Włącz"} trenera akordów</button>
       {error && <span role="alert">{error}</span>}
       {active && <div role="status">
