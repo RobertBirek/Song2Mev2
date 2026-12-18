@@ -112,6 +112,26 @@ systemctl enable --now song2me-backup.timer
 
 Odtwarzanie: jako root ustaw `export RESTIC_REPOSITORY=/opt/backups/song2me-restic RESTIC_PASSWORD_FILE=/etc/song2me/restic-password`. Wybierz sprawdzony identyfikator z dziennika i `restic snapshots`. Użyj `restic restore ID --verify --target /ścieżka/do/pustego/katalogu`. Sprawdź `python3 -c 'from deploy.backup import verify, Path; print(verify(Path("/ścieżka/do/pustego/katalogu")))'`. Dopiero po kontroli zatrzymaj timer, usługę kopii i oba kontenery, zachowaj dotychczasowe dane, przenieś zawartość odtworzonego katalogu do pustego wolumenu `song2me_projects`, ustaw właściciela 10001:10001 rekurencyjnie. Uruchom `docker compose up -d --no-build --wait`, sprawdź projekty i włącz ponownie timer.
 
+### Oddzielna kopia w Contabo S3
+
+Po sukcesie lokalnej kopii systemd uruchamia `song2me-s3.service`. Skrypt kopiuje do prywatnego bucketu `song2me` wyłącznie migawkę potwierdzoną przez `/var/lib/song2me-backup/verified.json` w ciągu ostatniej doby. Porównuje identyfikator oryginału i uruchamia `restic check`. Przy pierwszej kopii, a potem po upływie siedmiu dni, odtwarza dane na próbę i sprawdza SHA-256, SQLite oraz WAV. W razie błędu usługa ponawia próbę po 30 minutach, maksymalnie dwukrotnie. Błąd S3 nie usuwa lokalnej kopii. S3 zachowuje wszystkie migawki. Kontroluj zajętość bucketu, zwłaszcza po dodaniu dużych projektów.
+
+Usługa pobiera profil `contabo` z `/root/.aws/credentials` przez systemd LoadCredential. Wspólny klucz ma dostęp także do innych bucketów. Aplikacja i worker nie dostają tego pliku. Oddzielne hasło Restic dla S3 jest w `/etc/song2me/restic-s3-password` (0600). Zachowaj je poza VPS w menedżerze haseł. Utrata hasła uniemożliwi odczyt danych z S3.
+
+Na serwerze z istniejącym repozytorium przywróć oba hasła i profil Contabo. Tylko przy pierwszej konfiguracji pustego bucketu wygeneruj nowe losowe hasło dla S3 i wykonaj `python3 -B -m deploy.backup_s3 --init`. Zainstaluj obie jednostki poleceniem `install -m 644 deploy/song2me-{backup,s3}.service /etc/systemd/system/` oraz dodaj powiązanie przez `install -D -m 644 deploy/song2me-backup-s3.conf /etc/systemd/system/song2me-backup.service.d/s3.conf`. Wykonaj `systemctl daemon-reload`. Kontrolę nowej kopii rozpocznij poleceniem `systemctl start song2me-backup.service`. Sprawdź osobno `journalctl -u song2me-s3.service -n 20`. Ręczne powtórzenie z pełną kontrolą umożliwia `python3 -B -m deploy.backup_s3 --restore` uruchomione jako root z katalogu projektu po zakończeniu usług.
+
+W razie utraty VPS można odtworzyć samą kopię S3 bez lokalnego repozytorium. Na czystym serwerze ze skonfigurowanym profilem Contabo, klientem Restic i odzyskanym hasłem użyj poniższych poleceń. Wybierz pełny identyfikator migawki S3 z dziennika po udanej próbie odtworzenia. Po kontroli postępuj jak przy lokalnym odtworzeniu, zachowując istniejące wolumeny do czasu weryfikacji.
+
+```bash
+export AWS_PROFILE=contabo AWS_DEFAULT_REGION=eu2
+export RESTIC_REPOSITORY=s3:https://eu2.contabostorage.com/song2me/song2me-restic
+export RESTIC_PASSWORD_FILE=/etc/song2me/restic-s3-password
+restic -o s3.region=eu2 -o s3.bucket-lookup=path snapshots --tag song2me
+target=$(mktemp -d)
+restic -o s3.region=eu2 -o s3.bucket-lookup=path restore "${SNAPSHOT_ID:?}" --verify --target "$target"
+python3 -B -c 'from deploy.backup import verify, Path; import sys; print(verify(Path(sys.argv[1])))' "$target"
+```
+
 ## Wersje i stan usług
 
 Lokalny plik `.env` w katalogu Compose może przechowywać aktywny tag `SONG2ME_VERSION` i flagę `SONG2ME_EXTENDED_HARMONY`. Uaktualnij tag po sprawdzeniu wdrożenia, żeby kolejne polecenia Compose wskazywały działającą wersję.

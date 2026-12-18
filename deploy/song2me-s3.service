@@ -1,0 +1,27 @@
+[Unit]
+Description=Song2Me - szyfrowana kopia i kontrolne odtworzenie w Contabo S3
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=6h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/song2me
+ExecStart=/usr/bin/python3 -B -m deploy.backup_s3
+StateDirectory=song2me-s3
+StateDirectoryMode=0700
+LoadCredential=credentials:/root/.aws/credentials
+UMask=0077
+Restart=on-failure
+RestartSec=30min
+TimeoutStartSec=2h
+Nice=15
+CPUQuota=100%
+MemoryMax=2G
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=/var/lib/docker /opt/song2me/.secrets /opt/song2me/.env
+ReadWritePaths=/opt/backups/song2me-restic/locks
+NoNewPrivileges=yes

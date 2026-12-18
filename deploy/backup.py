@@ -15,6 +15,18 @@ from song2me.audio_validation import REFINED, STEM_SETS, validate_tracks
 ROOT = Path("/var/lib/docker/volumes/song2me_projects/_data")
 REPO = Path("/opt/backups/song2me-restic")
 DB = "projects.sqlite3"
+VERIFIED = Path("/var/lib/song2me-backup/verified.json")
+
+
+def fingerprint(hashes):
+    entries = sorted((str(path), digest.hex()) for path, digest in hashes.items())
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
+def record_verified(snapshot_id, hashes, size, target=VERIFIED):
+    pending = target.with_suffix(".tmp")
+    pending.write_text(json.dumps({"id": snapshot_id, "sha256": fingerprint(hashes), "bytes": size}))
+    pending.replace(target)
 
 
 def file_hashes(folder):
@@ -106,6 +118,7 @@ def main():
         stage.mkdir()
         snapshot(ROOT, stage)
         expected = file_hashes(stage)
+        staged_bytes = sum((stage / path).stat().st_size for path in expected)
         result = restic("backup", "--json", "--tag", "song2me", ".", cwd=stage)
         snapshot_id = json.loads(result.splitlines()[-1])["snapshot_id"]
         shutil.rmtree(stage)
@@ -116,6 +129,7 @@ def main():
     restic("check")
     restic("forget", "--tag", "song2me", "--group-by", "tags", "--keep-last", "3",
            "--keep-daily", "7", "--keep-weekly", "4", "--prune", "--max-repack-size", "512M")
+    record_verified(snapshot_id, expected, staged_bytes)
 
 
 if __name__ == "__main__":
