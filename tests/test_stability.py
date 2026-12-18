@@ -90,13 +90,18 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/health").status_code, 200)
 
     def test_worker_check_requires_lock_owner(self):
+        from song2me.health import refresh_worker
+
         def healthy():
             return subprocess.run([sys.executable, "-m", "song2me.health", "worker", str(self.root)]).returncode == 0
 
-        with (self.root / "worker.lock").open("a") as lock:
+        with (self.root / "worker.lock").open("w+b") as lock:
             self.assertFalse(healthy())
             fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertFalse(healthy())
+            refresh_worker(lock)
             self.assertTrue(healthy())
+        self.assertFalse(healthy())
 
     def test_master_is_bounded_and_persists_in_mix_and_preset(self):
         store = Store(self.root)

@@ -116,7 +116,7 @@ Lokalny plik `.env` w katalogu Compose może przechowywać aktywny tag `SONG2ME_
 
 Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W czystym katalogu ustaw `export SONG2ME_VERSION=$(git rev-parse --short=12 HEAD)` przed budowaniem i uruchamianiem Compose. Zachowaj tag oraz ustawienia wdrożenia (w tym `SONG2ME_EXTENDED_HARMONY`) dla kolejnych poleceń. Domyślne `latest` służy do pracy lokalnej. Do powrotu do wcześniejszych obrazów ustaw ich tag i użyj `docker compose up -d --no-build --pull never --wait` po sprawdzeniu zgodności bazy.
 
-`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Kontrola workera sprawdza zajęcie blokady procesu, nie postęp separacji. Gdy zadanie stoi, sprawdź `docker compose logs --tail 100 worker`.
+`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Worker w spoczynku co 30 sekund odnawia sygnał aktywności w pliku blokady. Kontrola wymaga zajętej blokady i sygnału ważnego przez 90 sekund. Na czas obliczeń worker wydłuża ten okres o limit zadania. Gdy zadanie stoi, sprawdź postęp w aplikacji oraz `docker compose logs --tail 100 worker`. Sam stan `unhealthy` nie restartuje kontenera.
 
 ## Weryfikacja
 

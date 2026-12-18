@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import wave
 from pathlib import Path
 
 from .audio_validation import REFINED, STEM_SETS, frame_count, validate_tracks
+from .health import refresh_worker
 from .store import STEMS_2, STEMS_6, Store
 
 JOB_TIMEOUT = 15 * 60
@@ -86,14 +88,36 @@ def validate_refinement(folder, output):
     validate_tracks(output, REFINED, frame_count(folder / "other.wav"))
 
 
+def is_refinement_output(path):
+    allowed = {f"{stem}.wav" for stem in REFINED}
+    return (not path.is_symlink() and path.is_dir()
+            and all(p.name in allowed
+                    and not p.is_symlink() and p.is_file() for p in path.iterdir()))
+
+
+def remove_scratch(path):
+    try:
+        if re.fullmatch(r"\.refinement-[a-z0-9_]{8}", path.name) and is_refinement_output(path):
+            shutil.rmtree(path)
+    except OSError as error:
+        print(f"Nie udało się usunąć plików tymczasowych separacji: {error}", file=sys.stderr)
+
+
 def recover_refinement_jobs(store):
     for row in store.list():
         job = store.find_refinement(row["id"])
-        if not job or job["status"] != "running":
+        if not job:
             continue
         folder = store.root / row["id"]
+        if folder.is_symlink():
+            continue
         try:
-            if row["status"] != "ready":
+            # Only at startup, under the exclusive worker lock.
+            for path in folder.glob(".refinement-*"):
+                remove_scratch(path)
+            if job["status"] != "running" or row["status"] != "ready":
+                continue
+            if not is_refinement_output(folder / "refined"):
                 continue
             validate_refinement(folder, folder / "refined")
             store.finish_refinement(row["id"], "ready")
@@ -102,13 +126,41 @@ def recover_refinement_jobs(store):
     store.interrupt_refinement_jobs()
 
 
+def publish_refinement(temp, destination):
+    if not destination.exists():
+        os.rename(temp, destination)
+        return
+    # The API serves these tracks only after the job is marked ready.
+    if not is_refinement_output(destination):
+        raise ValueError("Nieznana zawartość katalogu separacji.")
+    previous = Path(tempfile.mkdtemp(prefix=".refinement-", dir=destination.parent))
+    os.replace(destination, previous)
+    try:
+        os.rename(temp, destination)
+    except OSError:
+        os.replace(previous, destination)
+        raise
+    remove_scratch(previous)
+
+
 def run_refinement_job(store, project):
     row = store.find(project)
     folder = store.root / project
     try:
-        if not row or row["status"] != "ready" or row["stem_count"] != 4:
+        if not row or row["status"] != "ready" or row["stem_count"] != 4 or folder.is_symlink():
             raise ValueError("Projekt nie jest dostępny.")
         source = folder / "other.wav"
+        destination = folder / "refined"
+        if destination.exists() or destination.is_symlink():
+            if not is_refinement_output(destination):
+                raise ValueError("Nieznana zawartość katalogu separacji.")
+            try:
+                validate_refinement(folder, destination)
+            except (ValueError, FileNotFoundError, wave.Error, EOFError):
+                pass
+            else:
+                store.finish_refinement(project, "ready")
+                return
         with tempfile.TemporaryDirectory(prefix=".refinement-", dir=folder) as temp:
             result = subprocess.run(
                 [sys.executable, "-m", "song2me.refinement", str(source), temp],
@@ -117,10 +169,7 @@ def run_refinement_job(store, project):
             if result.returncode:
                 raise ValueError("Dodatkowa separacja nie powiodła się.")
             validate_refinement(folder, Path(temp))
-            destination = folder / "refined"
-            if destination.exists():
-                raise ValueError("Wynik już istnieje.")
-            os.rename(temp, destination)
+            publish_refinement(temp, destination)
         store.finish_refinement(project, "ready")
     except (ValueError, subprocess.SubprocessError, OSError, wave.Error, EOFError):
         store.finish_refinement(project, "failed", "Dodatkowa separacja nie powiodła się lub przekroczyła limit czasu.")
@@ -128,7 +177,8 @@ def run_refinement_job(store, project):
         clear_demucs_progress(folder, "refinement")
 
 
-def run(store):
+def run(store, lock):
+    refresh_worker(lock)
     store.interrupt_lyrics_jobs()
     store.interrupt_harmony_jobs()
     recover_refinement_jobs(store)
@@ -138,27 +188,34 @@ def run(store):
         if row["status"] == "running":
             cleanup(store.root / row["id"])
             store.update(row["id"], "failed", "Przetwarzanie przerwano przez restart serwera.")
+    refresh_at = 0
+    secondary_jobs = (
+        (store.claim_refinement, run_refinement_job, REFINEMENT_TIMEOUT),
+        (store.claim_lyrics, run_lyrics_job, TRANSCRIPTION_TIMEOUT),
+        (store.claim_harmony, run_harmony_job, HARMONY_TIMEOUT),
+    )
     while True:
+        if time.monotonic() >= refresh_at:
+            refresh_worker(lock)
+            refresh_at = time.monotonic() + 30
         project = store.claim()
         if project is None:
-            refinement_project = store.claim_refinement()
-            if refinement_project is not None:
-                run_refinement_job(store, refinement_project)
-                continue
-            lyrics_project = store.claim_lyrics()
-            if lyrics_project is not None:
-                run_lyrics_job(store, lyrics_project)
-                continue
-            harmony_project = store.claim_harmony()
-            if harmony_project is not None:
-                run_harmony_job(store, harmony_project)
-                continue
-            time.sleep(2)
+            for claim, process, timeout in secondary_jobs:
+                key = claim()
+                if key is not None:
+                    refresh_worker(lock, timeout)
+                    refresh_at = 0
+                    process(store, key)
+                    break
+            else:
+                time.sleep(2)
             continue
         folder = store.root / project
         row = store.find(project)
         stem_count, model = row["stem_count"], row["model"]
         timeout = job_timeout(stem_count, model)
+        refresh_worker(lock, timeout)
+        refresh_at = 0
         try:
             result = subprocess.run([sys.executable, "-m", "song2me.separate", str(folder), str(stem_count), model],
                                     timeout=timeout, check=False)
@@ -183,6 +240,8 @@ def run(store):
 
 if __name__ == "__main__":
     store = Store(Path("/data"))
-    with (store.root / "worker.lock").open("a") as lock:
+    path = store.root / "worker.lock"
+    path.touch(exist_ok=True)
+    with path.open("r+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(store)
+        run(store, lock)

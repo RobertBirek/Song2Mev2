@@ -3,16 +3,31 @@ import base64
 import fcntl
 import os
 import sys
+import time
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
 
 
+WORKER_GRACE = 90
+
+
+def refresh_worker(lock, timeout=0):
+    # Keep the same inode while holding flock. A single fixed-width write
+    # avoids truncating the lock or growing it over the lifetime of the worker.
+    deadline = int(time.monotonic()) + timeout + WORKER_GRACE
+    os.pwrite(lock.fileno(), f"{deadline:020d}".encode(), 0)
+
+
 def worker_running(root):
-    with (root / "worker.lock").open("rb") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
+    try:
+        with (root / "worker.lock").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                deadline = lock.read(21)
+                return len(deadline) == 20 and deadline.isdigit() and time.monotonic() < int(deadline)
+    except OSError:
+        return False
     return False
 
 
