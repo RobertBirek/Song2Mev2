@@ -79,6 +79,11 @@ def separate(folder, decoded, stem_count=4, model="melband"):
 
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
+    if model == "audition":
+        from .audition import compare_vocals
+        compare_vocals(folder, decoded)
+        decoded.unlink()
+        return
     if stem_count == 16:
         import gc
 

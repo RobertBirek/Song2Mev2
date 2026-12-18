@@ -9,6 +9,8 @@ StartLimitBurst=3
 Type=oneshot
 WorkingDirectory=/opt/song2me
 ExecStart=/usr/bin/python3 -B -m deploy.backup_s3
+# Only consecutive failures should consume the retry budget.
+ExecStartPost=/usr/bin/systemctl reset-failed %n
 StateDirectory=song2me-s3
 StateDirectoryMode=0700
 LoadCredential=credentials:/root/.aws/credentials

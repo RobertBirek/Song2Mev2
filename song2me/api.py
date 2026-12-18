@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from .audition import read_audition
 from .audio_validation import REFINED, STEM_SETS
 from .stem_export import open_archive
 from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES, InsufficientSpace, Store
@@ -227,6 +228,8 @@ def create_app(root: Path, password: str, static: Path | None = None):
                  "lyrics": json.loads(row["lyrics"]) if row["lyrics"] else None,
                  "refinement": refinement_status_value(row["id"]),
                  "separation_progress": read_demucs_progress(row["id"], "separation") if row["status"] == "running" else None,
+                 "audition": read_audition(root / row["id"])
+                 if row["status"] == "uploaded" and row["model"] == "audition" else None,
                  "has_cover": (root / row["id"] / "cover.jpg").is_file(),
                  "progress": read_progress(row)}
                   for row in store.list() if row["status"] not in {"uploading", "deleting"}]
@@ -367,7 +370,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
 
     class Separation(BaseModel):
         stem_count: Literal[4] = 4
-        model: Literal["demucs", "demucs_6s"] = "demucs"
+        model: Literal["demucs", "demucs_6s", "audition"] = "demucs"
 
     @app.post("/api/projects/{project}/separate", status_code=202)
     def enqueue(project: str, choice: Separation):
@@ -392,6 +395,14 @@ def create_app(root: Path, password: str, static: Path | None = None):
         if not row or row["status"] != "ready":
             raise HTTPException(404, "Brak gotowego projektu.")
         return refinement_status_value(project)
+
+    @app.get("/api/projects/{project}/audition/{variant}")
+    def audition_audio(project: str, variant: Literal["a", "b"]):
+        row = store.find(project)
+        if (not row or row["status"] != "uploaded" or row["model"] != "audition"
+                or not read_audition(root / project)):
+            raise HTTPException(404, "Próbki wokalu nie są dostępne.")
+        return FileResponse(root / project / f"audition-{variant}.wav", media_type="audio/wav")
 
     @app.get("/api/projects/{project}/original")
     def original_audio(project: str):

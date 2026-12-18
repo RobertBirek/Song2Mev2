@@ -26,6 +26,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: npm --prefix web ci
       - run: npm --prefix web run build
+      - run: web/node_modules/.bin/esbuild web/measureChords.ts --platform=node --bundle | node
       - name: Testy API, audio i przeglądarki
         run: |
           python -m http.server 5173 --bind 127.0.0.1 --directory web/dist > "$RUNNER_TEMP/song2me-http.log" 2>&1 &

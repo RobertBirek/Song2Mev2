@@ -168,3 +168,27 @@
 .tempo-map input{background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:6px;padding:8px;width:10ch}
 .vocal-model{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.9rem;min-height:44px}
 .vocal-model input[type=checkbox]{width:18px;height:18px;flex-shrink:0;accent-color:var(--teal)}
+
+.audition { margin-block: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.audition button { margin: 4px 6px 4px 0; min-height: 44px; }
+.audition button[aria-pressed=true] { color: #101522; background: var(--teal); }
+
+@media (max-width: 700px) {
+  .mixer-card .track { grid-template-columns: min(48%, 200px) minmax(0, 1fr); }
+  .mixer-card .timeline-header { grid-template-columns: min(48%, 200px) minmax(0, 1fr); padding-inline: 0; }
+  .mixer-card .timeline-header > span { padding-left: 10px; }
+  .mixer-card .track-controls { min-width: 0; }
+  .mixer-card .gain { gap: 4px; }
+  .mixer-card .gain input { flex: 1; min-width: 0; height: 36px; margin: 0; }
+  .mixer-card .track-buttons { gap: 8px; }
+  .mixer-card .transport { padding: 8px; gap: 6px; background: var(--panel); border-top: 1px solid var(--line); }
+  .mixer-card .transport > input { order: 0; flex: 1; min-width: 60px; height: 40px; }
+  .mixer-card .loop { width: 100%; justify-content: center; }
+  .mixer-card .loop button { min-height: 44px; }
+  .mixer-card .loop-label { display: none; }
+}
+@media (max-width: 700px) and (min-height: 520px) {
+  .mixer-card { overflow: clip; }
+  .mixer-card .transport { position: sticky; bottom: 0; z-index: 4; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .mixer-card :is(input, button) { scroll-margin-bottom: 125px; }
+}

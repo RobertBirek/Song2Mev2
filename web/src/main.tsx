@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { VocalComparison, type Audition } from "./VocalComparison";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
 import { savePractice } from "./offlinePractice";
@@ -44,7 +45,7 @@ import "./karaoke.css";
 type SongMetadata = { title: string; artist: string; album: string; release_date: string; cover_url: string; genres: string; label: string; isrc: string; spotify_id: string; acr_id: string };
 const emptyMetadata: SongMetadata = { title: "", artist: "", album: "", release_date: "", cover_url: "", genres: "", label: "", isrc: "", spotify_id: "", acr_id: "" };
 type SeparationProgress = { phase: "loading" | "separating" | "saving"; percent: number | null; elapsed_seconds: number; remaining_seconds: number | null };
-type Project = { id: string; name: string; status: string; error: string | null; mix: Mix | null; model?: string; stem_count?: number; progress?: number | null; metadata?: SongMetadata | null; has_cover?: boolean; lyrics?: { words: LyricWord[] } | null; separation_progress?: SeparationProgress | null; refinement?: { status: string; error: string | null; progress?: SeparationProgress | null } };
+type Project = { id: string; name: string; status: string; error: string | null; mix: Mix | null; model?: string; audition?: Audition | null; stem_count?: number; progress?: number | null; metadata?: SongMetadata | null; has_cover?: boolean; lyrics?: { words: LyricWord[] } | null; separation_progress?: SeparationProgress | null; refinement?: { status: string; error: string | null; progress?: SeparationProgress | null } };
 type Group = "a" | "b" | "c";
 const groupNames: Record<Group, string> = { a: "A · 4 z oryginału", b: "B · 6 z oryginału", c: "C · 6 z pozostałych" };
 const labels = { vocals: "Wokal", instrumental: "Podkład", bass: "Bas", drums: "Perkusja", guitar: "Gitara", piano: "Pianino", other: "Pozostałe" };
@@ -124,6 +125,7 @@ function App() {
   const [youtubeLink, setYoutubeLink] = useState("");
   const [youtubeImportLink, setYoutubeImportLink] = useState("");
   const [dragging, setDragging] = useState(false);
+  const originalPlayer = useRef<HTMLAudioElement>(null);
   const [alternativeVocals, setAlternativeVocals] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SongMetadata>(emptyMetadata);
@@ -251,6 +253,7 @@ function App() {
       for (const project of projects) {
         const before = previous.find(({ id }) => id === project.id);
         if (before?.status === "queued" || before?.status === "running") {
+          if (project.audition) notify(project, "próbki wokalu są gotowe", "audition");
           if (project.status === "ready") notify(project, "ścieżki są gotowe", "separation");
           if (project.status === "failed") notify(project, "separacja nie powiodła się", "separation");
         }
@@ -1251,7 +1254,7 @@ function App() {
             </form>
             <div role="status" className="feedback">{busy || message}</div>{error && <p role="alert" className="error">{error}</p>}
           {preview && <section className="preview-original"><span className="section-label">ORYGINALNY UTWÓR</span><h3>{preview.name}</h3>
-              <audio key={preview.id} controls preload="metadata" src={`/api/projects/${preview.id}/original`}>Twoja przeglądarka nie obsługuje odtwarzania tego pliku.</audio>
+              <audio key={preview.id} ref={originalPlayer} controls preload="metadata" src={`/api/projects/${preview.id}/original`}>Twoja przeglądarka nie obsługuje odtwarzania tego pliku.</audio>
               {/\.mp3$/i.test(preview.name) && <a href={`/api/projects/${preview.id}/original`} download={preview.name}>Pobierz MP3</a>}
             <p>Jeśli przeglądarka nie odtwarza tego formatu, spróbuj pliku MP3 lub WAV.</p>
             <fieldset><legend>Informacje o utworze</legend>
@@ -1308,12 +1311,24 @@ function App() {
                 setMessage("Zapisano informacje o utworze.");
               })}>Zapisz informacje</button>
             </fieldset>
+            {preview.model === "audition" && ["queued", "running"].includes(preview.status) &&
+              <p role="status">{preview.status === "queued" ? "Porównanie wokalu czeka w kolejce." : "Trwa przygotowanie dwóch próbek wokalu…"}</p>}
             {["uploaded", "failed"].includes(preview.status) && <>
               <p>Demucs rozdzieli wokal, bas, perkusję i pozostałe instrumenty. Te same ścieżki wykorzystasz do karaoke.</p>
+              {preview.audition ? <VocalComparison key={preview.id} project={preview.id} info={preview.audition}
+                alternative={alternativeVocals} select={setAlternativeVocals} original={originalPlayer} formatTime={formatTime} />
+                : <>
+                  <button disabled={!!busy} onClick={() => void action("Zlecanie porównania…", async () => {
+                    await request(`/api/projects/${preview.id}/separate`, { method: "POST",
+                      headers: { ...mutation, "Content-Type": "application/json" },
+                      body: JSON.stringify({ stem_count: 4, model: "audition" }) });
+                    await refresh();
+                  })}>Porównaj modele wokalu</button>
+                  <p>Oba modele przetworzą ten sam głośny fragment (do 12 s). Możesz pominąć odsłuch i od razu rozdzielić utwór.</p>
               <label className="vocal-model"><input type="checkbox" disabled={!!busy}
                 checked={alternativeVocals} onChange={event => setAlternativeVocals(event.target.checked)} />
-                Alternatywna separacja wokalu (HTDemucs 6s)</label>
-              <p>Ten model może lepiej oddzielić głos od podkładu. Zmienia też brzmienie basu i perkusji.
+                Alternatywna separacja wokalu (HTDemucs 6s)</label></>}
+              <p>HTDemucs 6s może lepiej oddzielić głos od podkładu. Zmienia też brzmienie basu i perkusji.
                 Gitara i pianino pozostają w „Pozostałych”.</p>
               <button className="primary" disabled={!!busy} onClick={() => void action("Dodawanie do kolejki…", async () => {
                 await request(`/api/projects/${preview.id}/separate`, { method: "POST", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ stem_count: 4, model: alternativeVocals ? "demucs_6s" : "demucs" }) });

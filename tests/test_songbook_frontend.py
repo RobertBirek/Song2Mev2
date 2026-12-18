@@ -112,6 +112,11 @@ class SongbookTest(unittest.TestCase):
             self.page.get_by_role("button", name="Usuń akord 1", exact=True).click()
         self.page.wait_for_function("mic.readyState==='ended'", timeout=2500)
 
+    def test_live_detuned_chord(self):
+        panel = self.start_trainer()
+        self.page.evaluate("playNotes([146.83,220,293.66,369.99].map(f => f * 2 ** (44/1200)))")
+        expect(panel).to_contain_text("Zgodny")
+
     def test_live_harmonics(self):
         panel = self.start_trainer()
         self.page.evaluate("playNotes([146.83,220,293.66,369.99])")

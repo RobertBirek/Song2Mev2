@@ -7,6 +7,8 @@ StartLimitBurst=4
 Type=oneshot
 WorkingDirectory=/opt/song2me
 ExecStart=/usr/bin/python3 -B -m deploy.backup
+# Only consecutive failures should consume the retry budget.
+ExecStartPost=/usr/bin/systemctl reset-failed %n
 StateDirectory=song2me-backup
 StateDirectoryMode=0700
 UMask=0077

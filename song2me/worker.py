@@ -11,6 +11,7 @@ import time
 import wave
 from pathlib import Path
 
+from .audition import clear_audition, read_audition
 from .audio_validation import REFINED, STEM_SETS, frame_count, validate_tracks
 from .health import WORKER_GRACE, refresh_worker
 from .store import STEMS_2, STEMS_6, Store
@@ -31,6 +32,8 @@ def renew_watchdog(lock, timeout=0):
 
 
 def job_timeout(stem_count, model="melband"):
+    if model == "audition":
+        return JOB_TIMEOUT
     if stem_count == 4:
         return 60 * 60
     if stem_count == 16 and model == "demucs":
@@ -39,6 +42,7 @@ def job_timeout(stem_count, model="melband"):
 
 
 def cleanup(folder):
+    clear_audition(folder)
     for name in ("input.wav", "progress", "progress.tmp", *(f"{stem}.wav" for stem in set(STEMS_2 + STEMS_6)),
                  *(f"{group}_{stem}.wav" for group in ("a", "b", "c") for stem in STEMS_6)):
         (folder / name).unlink(missing_ok=True)
@@ -225,9 +229,14 @@ def process_queue(store, lock):
         renew_watchdog(lock, timeout)
         refresh_at = 0
         try:
+            clear_audition(folder)
             result = subprocess.run([sys.executable, "-m", "song2me.separate", str(folder), str(stem_count), model],
                                     timeout=timeout, check=False)
-            if result.returncode == 0:
+            if result.returncode == 0 and model == "audition":
+                if not read_audition(folder):
+                    raise ValueError("Niepełne próbki.")
+                store.update(project, "uploaded")
+            elif result.returncode == 0:
                 validate_tracks(folder, STEM_SETS[stem_count])
                 store.update(project, "ready")
             else:

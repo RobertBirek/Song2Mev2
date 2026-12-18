@@ -6,6 +6,10 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 
 Przed kliknięciem **Rozdziel ścieżki** możesz zaznaczyć **Alternatywna separacja wokalu (HTDemucs 6s)**. Warto ją wypróbować, gdy w wokalu słychać podkład. Wynik zależy od nagrania. Model szacuje też bas i perkusję, więc te partie mogą brzmieć inaczej. Oba warianty dają cztery ścieżki w mikserze. Gitara i pianino pozostają w „Pozostałych”. Możesz je później wydzielić osobno. Domyślnie działa dotychczasowy HTDemucs.
 
+Możesz też wybrać **Porównaj modele wokalu**. Po przygotowaniu próbek kliknij **Odtwórz próbki** i przełączaj A oraz B bez przerywania pętli. Przycisk wyróżniony kolorem wskazuje model, którego użyje **Rozdziel ścieżki**. Domyślnie jest to A (HTDemucs). Fragment trwa do 12 sekund. Jest wybierany według energii całego miksu, więc może zawierać solo instrumentalne. Wartość bliska 1 oznacza podobny przebieg obu sygnałów. Jakość głosu oceń ze słuchu.
+
+Na telefonie przyciski odtwarzania i pętli pozostają widoczne podczas przewijania ścieżek w mikserze. Przy wysokości okna poniżej 520 px znajdziesz je pod mikserem.
+
 ### Brzmienie miksu
 
 - W **Korektorze ścieżek** wybierz instrument i ustaw pięć pasm od 80 Hz do 12 kHz w zakresie ±12 dB. **Wyzeruj EQ** przywraca neutralne brzmienie wybranej ścieżki. Zmianę można cofnąć.
@@ -115,6 +119,8 @@ W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować git
 ### Kopie projektów na VPS
 
 `deploy/song2me-backup.timer` uruchamia usługę codziennie o 05:30 czasu serwera. Skrypt tworzy kopię SQLite z WAL i katalogami projektów, odrzuca zmiany bazy podczas kopiowania i aktywne zadania. Weryfikacja wymaga oryginału także po nieudanej separacji. Sprawdza format PCM stereo 16 bitów przy 44,1 kHz, zgodną liczbę ramek ścieżek w projekcie oraz odczyt ostatniej ramki. Systemd ponawia nieudaną próbę do trzech razy co 20 minut. Wymaga rezerwy 8 GiB poza miejscem na dwie kopie danych. Po odtworzeniu z `--verify`, kontroli SQLite, WAV i `restic check` zachowuje ostatnie 3 kopie, 7 dziennych i 4 tygodniowe.
+
+Po poprawnym zakończeniu każda z dwóch usług kopii zeruje własny licznik uruchomień przez `ExecStartPost`. Udane kopie przy kolejnych wdrożeniach nie zużywają limitu ponowień. Przy kolejnych błędach obowiązują nadal 4 próby w 3 godziny lokalnie i 3 próby w 6 godzin dla S3.
 
 Przed zapisem do Restic skrypt oblicza SHA-256 każdego pliku przygotowanej kopii, w tym bazy SQLite, oryginałów i ścieżek audio. Po odtworzeniu porównuje listę plików i sumy. Każda różnica przerywa operację przed usunięciem starszych kopii. Sumy pozostają w pamięci na czas tej kontroli.
 

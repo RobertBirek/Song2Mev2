@@ -16,15 +16,29 @@ export function detectChord(spectrum: Float32Array, binHz: number): string {
   let peak = -Infinity;
   for (let i = Math.floor(75 / binHz); i < end; i++) peak = Math.max(peak, spectrum[i]);
   if (peak < -60) return "";
+  const peaks = [];
+  let real = 0, imaginary = 0, weight = 0;
   for (let i = Math.floor(75 / binHz); i < end; i++) {
     const left = spectrum[i - 1], mid = spectrum[i], right = spectrum[i + 1];
     if (mid < peak - 22 || mid <= left || mid <= right) continue;
     const hz = (i + .5 * (left - right) / (left + right - 2 * mid)) * binHz;
     const note = 69 + 12 * Math.log2(hz / 440);
-    if (!Number.isFinite(note) || Math.abs(note - Math.round(note)) > .42) continue;
-    const pitch = Math.round(note) % 12;
-    if (bass < 0 && mid >= peak - 16) bass = pitch;
+    if (!Number.isFinite(note)) continue;
     const strength = 10 ** ((mid - peak) / 20) / Math.sqrt(Math.max(1, hz / 400));
+    peaks.push({ note, hz, strength, mid });
+    // Circular mean of fractional semitones, weighted towards fundamentals.
+    real += strength ** 2 * Math.cos(2 * Math.PI * note);
+    imaginary += strength ** 2 * Math.sin(2 * Math.PI * note);
+    weight += strength ** 2;
+  }
+  const offset = Math.atan2(imaginary, real) / (2 * Math.PI);
+  const tuning = peaks.length >= 3 && Math.hypot(real, imaginary) > .85 * weight &&
+    Math.abs(offset) < .48 ? offset : 0;
+  for (const { note, hz, strength, mid } of peaks) {
+    const tuned = note - tuning;
+    if (Math.abs(tuned - Math.round(tuned)) > .42) continue;
+    const pitch = Math.round(tuned) % 12;
+    if (bass < 0 && mid >= peak - 16) bass = pitch;
     if (hz <= 340) fundamentals.push({ pitch, hz, strength });
     if (strength > chroma[pitch]) {
       chroma[pitch] = strength;

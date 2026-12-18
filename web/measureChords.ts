@@ -23,6 +23,7 @@ function spectrum(notes: number[], cents: number, harmonics: number) {
 let failed = false;
 for (const [mode, cents, harmonics] of [
   ["root", 0, 1], ["guitar", 0, 1], ["guitar", 0, 4], ["guitar", 15, 4],
+  ["guitar", -44, 4], ["guitar", 44, 4],
 ] as const) {
   const errors = [];
   for (const chord of editableChords) {
