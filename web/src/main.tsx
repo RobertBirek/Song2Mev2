@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
 import { savePractice } from "./offlinePractice";
@@ -693,7 +693,7 @@ function App() {
   const percent = (value: number) => duration ? `${Math.max(0, Math.min(100, value / duration * 100))}%` : "0%";
   const projectList = projects.filter((project) => project.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const preview = projects.find((project) => project.id === previewId);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setMetadata({ ...emptyMetadata, ...preview?.metadata });
     setRecognitionChoices([]);
     setSpotifyLink("");

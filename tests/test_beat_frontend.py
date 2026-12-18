@@ -135,7 +135,12 @@ class BeatTest(unittest.TestCase):
                 start = round(hit * 44100 * 60 / 128)
                 samples[start * 2:start * 2 + 800] = struct.pack("<h", 8000) * 400
             target.writeframes(samples)
-        page.route("**/api/projects/beat/stems/drums", lambda route: route.fulfill(body=data.getvalue(), content_type="audio/wav"))
+        silent = io.BytesIO()
+        with wave.open(silent, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(bytes(len(samples)))
+        page.route("**/api/projects/beat/stems/*", lambda route: route.fulfill(
+            body=(data if route.request.url.endswith("/drums") else silent).getvalue(), content_type="audio/wav"))
         page.reload(wait_until="domcontentloaded")
         page.get_by_role("button", name="Otwórz", exact=True).first.click()
         page.get_by_text("Rytm i metronom", exact=True).click()
