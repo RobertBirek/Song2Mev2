@@ -205,6 +205,10 @@ class RiffsFrontendTest(unittest.TestCase):
                 pending[0].fulfill(json={"id": "first", "name": "Pierwszy fragment", "start": 1, "end": 2})
             page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
             expect(page.get_by_label("MIDI nuty 1")).to_have_value("64")
+            page.route("**/api/projects/b/fragments/second/riffs/bass", lambda r: r.fulfill(status=503))
+            page.get_by_role("combobox", name="Instrument", exact=True).select_option("bass")
+            expect(page.get_by_text("Nie udało się odczytać zapisanej tabulatury.", exact=False)).to_be_visible()
+            expect(page.get_by_role("button", name="Zapisz tabulaturę", exact=True)).to_be_disabled()
             browser.close()
 
     def test_analyzes_local_guitar_and_saves_an_edited_tab(self):
@@ -239,7 +243,7 @@ class RiffsFrontendTest(unittest.TestCase):
                     saved[:] = route.request.post_data_json["notes"]
                     route.fulfill(status=204)
                 else:
-                    route.fulfill(json={"notes": saved} if saved else None)
+                    route.fulfill(body=json.dumps({"notes": saved} if saved else None), content_type="application/json")
 
             page.route("**/api/projects/test/fragments/part/riffs/guitar", riffs)
             page.route("**/api/projects/test/fragments/part/riffs/bass", lambda route: route.fulfill(

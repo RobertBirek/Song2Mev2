@@ -59,6 +59,7 @@ class RecordingTest(unittest.TestCase):
         self.assertTrue(save.is_visible())
         save.click()
         expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
+        self.assertIn("song2me-player-v2", p.evaluate("caches.keys()"))
         p.context.set_offline(True)
         p.reload(wait_until="domcontentloaded")
         expect(p.get_by_role("heading", name="Ćwiczenia offline")).to_be_visible()

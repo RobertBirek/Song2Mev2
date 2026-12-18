@@ -77,6 +77,8 @@ Zaznacz **Eksportuj z tempem i tonacją odsłuchu**, aby przetworzyć cały miks
 
 W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.
 
+W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować gitarę lub bas w kolejnych odcinkach. Edytor wyświetla 40 nut na stronie. Zapis dotyczy wyłącznie bieżącego instrumentu i pozostawia osobne szkice A–B. Po błędzie odczytu otwórz panel ponownie przed zapisem.
+
 ## VPS
 
 - Adres: `https://song2me.birek.online`. Reguła dla istniejącego Caddy jest w `deploy/Caddyfile`; API ma alias `song2me-api` w istniejącej sieci `proxy`.
@@ -87,12 +89,12 @@ W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach.
 - Opcjonalna rezerwowa okładka Spotify wymaga pliku `.secrets/acr/spotify.json` z polami `client_id` i `client_secret`. Spotify używane jest tylko, gdy ACRCloud nie zwróciło okładki, a wynik rozpoznania zawiera identyfikator Spotify.
 - `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsze zadanie może trwać dłużej ze względu na pobranie wag modelu do wolumenu `models`.
 - `SONG2ME_EXTENDED_HARMONY=1` w środowisku Compose udostępnia rozszerzone rozpoznawanie akordów. Najpierw zaktualizuj obraz workera, gdy kolejka jest pusta. LV Chordia korzysta z tej samej kolejki i analizuje ścieżki lokalnie, bez wysyłania nagrania. Po analizie trzeba wczytać propozycję do edytora i jawnie ją zapisać.
-- Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Czas i obecność ścieżki audio sprawdzamy przy imporcie, liczbę próbek dodatkowo podczas dekodowania. Każdy etap separacji 4s → 6s ma limit 60 minut. Biblioteka ma 5 miejsc (starsze projekty porównawcze zajmują dwa). Przy imporcie wymaga 1 GiB wolnego miejsca na nowy projekt oraz po 1 GiB na każdy trwający import i projekt oczekujący na separację lub przetwarzany.
+- Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Czas i obecność ścieżki audio sprawdzamy przy imporcie, liczbę próbek dodatkowo podczas dekodowania. Każdy etap separacji 4s → 6s ma limit 60 minut. Biblioteka ma 5 miejsc (starsze projekty porównawcze zajmują dwa). Przy imporcie i zlecaniu separacji, również po błędzie, serwer sprawdza rezerwę na wszystkie oczekujące i aktywne prace. Liczy 1 GiB na import lub zwykłą separację, 2 GiB na porównanie i 512 MiB na dodatkowy podział. Przy braku miejsca zwraca HTTP 507 i zachowuje dotychczasowe dane.
 - `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite.
 
 ### Kopie projektów na VPS
 
-`deploy/song2me-backup.timer` uruchamia usługę codziennie o 05:30 czasu serwera. Skrypt tworzy kopię SQLite z WAL i katalogami projektów, odrzuca zmiany bazy podczas kopiowania i aktywne zadania. Systemd ponawia nieudaną próbę do trzech razy co 20 minut. Wymaga rezerwy 8 GiB poza miejscem na dwie kopie danych. Po odtworzeniu z `--verify`, kontroli SQLite, WAV i `restic check` zachowuje ostatnie 3 kopie, 7 dziennych i 4 tygodniowe.
+`deploy/song2me-backup.timer` uruchamia usługę codziennie o 05:30 czasu serwera. Skrypt tworzy kopię SQLite z WAL i katalogami projektów, odrzuca zmiany bazy podczas kopiowania i aktywne zadania. Weryfikacja wymaga oryginału także po nieudanej separacji. Sprawdza format PCM stereo 16 bitów przy 44,1 kHz, zgodną liczbę ramek ścieżek w projekcie oraz odczyt ostatniej ramki. Systemd ponawia nieudaną próbę do trzech razy co 20 minut. Wymaga rezerwy 8 GiB poza miejscem na dwie kopie danych. Po odtworzeniu z `--verify`, kontroli SQLite, WAV i `restic check` zachowuje ostatnie 3 kopie, 7 dziennych i 4 tygodniowe.
 
 Repozytorium i hasło są lokalne. Przechowuj też niezależną kopię repozytorium i osobno hasło poza serwerem. Kopia nie zawiera `.env`, `.secrets`, modeli ani danych przeglądarki.
 

@@ -9,6 +9,7 @@ import time
 import wave
 from pathlib import Path
 
+from .audio_validation import REFINED, STEM_SETS, frame_count, validate_tracks
 from .store import STEMS_2, STEMS_6, Store
 
 JOB_TIMEOUT = 15 * 60
@@ -57,7 +58,7 @@ def run_lyrics_job(store, project):
             raise ValueError("Niepoprawny wynik transkrypcji.")
         store.finish_lyrics(project, "ready", result=json.dumps(data, ensure_ascii=False))
     except (ValueError, subprocess.SubprocessError, OSError):
-        store.finish_lyrics(project, "failed", "Transkrycja nie powiodła się lub przekroczyła limit czasu.")
+        store.finish_lyrics(project, "failed", "Transkrypcja nie powiodła się lub przekroczyła limit czasu.")
 
 
 def run_harmony_job(store, project):
@@ -82,14 +83,7 @@ def run_harmony_job(store, project):
 
 
 def validate_refinement(folder, output):
-    with wave.open(str(folder / "other.wav"), "rb") as original:
-        expected = (original.getnframes(), original.getframerate(), original.getnchannels())
-    if not expected[0]:
-        raise ValueError("Pusta ścieżka.")
-    for name in ("guitar", "piano", "other"):
-        with wave.open(str(output / f"{name}.wav"), "rb") as audio:
-            if (audio.getnframes(), audio.getframerate(), audio.getnchannels()) != expected:
-                raise ValueError("Niezsynchronizowane ścieżki.")
+    validate_tracks(output, REFINED, frame_count(folder / "other.wav"))
 
 
 def recover_refinement_jobs(store):
@@ -169,12 +163,16 @@ def run(store):
             result = subprocess.run([sys.executable, "-m", "song2me.separate", str(folder), str(stem_count), model],
                                     timeout=timeout, check=False)
             if result.returncode == 0:
+                validate_tracks(folder, STEM_SETS[stem_count])
                 store.update(project, "ready")
             else:
                 cleanup(folder)
                 message = ("Niepoprawny plik audio albo nagranie dłuższe niż 10 minut."
                            if result.returncode == 2 else "Separacja nie powiodła się.")
                 store.update(project, "failed", message)
+        except (ValueError, wave.Error, EOFError, OSError):
+            cleanup(folder)
+            store.update(project, "failed", "Nie udało się utworzyć kompletnych, zsynchronizowanych ścieżek.")
         except subprocess.TimeoutExpired:
             cleanup(folder)
             limit = "4 godzin" if timeout == KARAOKE_TIMEOUT else f"{timeout // 60} minut"

@@ -128,3 +128,41 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(job_timeout(6), 15 * 60)
         self.assertEqual(job_timeout(2, "demucs"), 15 * 60)
         self.assertEqual(job_timeout(2, "melband"), 4 * 60 * 60)
+
+    def test_restart_rejects_truncated_refinement_with_matching_headers(self):
+        from song2me.store import Store
+        from song2me.worker import recover_refinement_jobs
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp))
+            key = store.reserve("test.wav")
+            store.update(key, "ready")
+            folder = store.root / key
+            (folder / "refined").mkdir(parents=True)
+            for name in ("other", "refined/guitar", "refined/piano", "refined/other"):
+                with wave.open(str(folder / f"{name}.wav"), "wb") as audio:
+                    audio.setparams((2, 2, 44100, 0, "NONE", ""))
+                    audio.writeframes(bytes(400))
+            with (folder / "refined/guitar.wav").open("r+b") as output:
+                output.truncate(100)
+            store.enqueue_refinement(key)
+            store.claim_refinement()
+            recover_refinement_jobs(store)
+            self.assertEqual(store.find_refinement(key)["status"], "failed")
+            self.assertEqual(store.find(key)["status"], "ready")
+
+    def test_successful_process_with_missing_outputs_cannot_publish(self):
+        from song2me.store import Store
+        from song2me.worker import run
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp))
+            key = store.reserve("test.wav")
+            folder = store.root / key
+            folder.mkdir()
+            (folder / "original").write_bytes(b"original")
+            store.update(key, "uploaded")
+            store.enqueue(key, 4, "demucs")
+            with patch("song2me.worker.subprocess.run", return_value=SimpleNamespace(returncode=0)), \
+                    patch("song2me.worker.time.sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
+                run(store)
+            self.assertEqual(store.find(key)["status"], "failed")
+            self.assertEqual((folder / "original").read_bytes(), b"original")

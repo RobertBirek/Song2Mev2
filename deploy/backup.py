@@ -6,11 +6,10 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-import wave
 from contextlib import closing
 from pathlib import Path
 
-from song2me.store import STEMS, STEMS_2, STEMS_6, STEMS_16
+from song2me.audio_validation import REFINED, STEM_SETS, validate_tracks
 
 ROOT = Path("/var/lib/docker/volumes/song2me_projects/_data")
 REPO = Path("/opt/backups/song2me-restic")
@@ -33,19 +32,16 @@ def verify(folder):
             if not re.fullmatch("[0-9a-f]{32}", project):
                 raise ValueError("Nieprawidłowy identyfikator")
             path = folder / project
-            if status != "failed" and not (path / "original").stat().st_size:
+            if not (path / "original").stat().st_size:
                 raise ValueError("Pusty oryginał")
             if status != "ready":
                 continue
-            names = list({2: STEMS_2, 4: STEMS, 6: STEMS_6, 16: STEMS_16}[size])
+            names = STEM_SETS[size]
+            frames = validate_tracks(path, names)
+            count += len(names)
             if refined.get(project) == "ready":
-                names.extend(("refined/guitar", "refined/piano", "refined/other"))
-            for name in names:
-                with wave.open(str(path / (name + ".wav")), "rb") as audio:
-                    audio.setpos(audio.getnframes() - 1)
-                    if len(audio.readframes(1)) != audio.getnchannels() * audio.getsampwidth():
-                        raise ValueError("Niepełny WAV")
-                count += 1
+                validate_tracks(path / "refined", REFINED, frames)
+                count += len(REFINED)
         return len(projects), count
 
 

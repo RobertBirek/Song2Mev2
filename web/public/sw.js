@@ -1,10 +1,12 @@
 // Only the self-contained player is cached. Never intercept API calls or
 // substitute a cached page for an HTTP error (including Basic Auth failures).
-const cacheName = "song2me-player-v1";
+const cacheName = "song2me-player-v2";
 self.addEventListener("install", event => event.waitUntil(
   caches.open(cacheName).then(cache => cache.add("/offline.html"))
 ));
-self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", event => event.waitUntil(Promise.all([
+  caches.delete("song2me-player-v1"), self.clients.claim(),
+])));
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
   if (event.request.mode !== "navigate" || url.origin !== location.origin ||

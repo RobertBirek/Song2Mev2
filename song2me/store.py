@@ -17,6 +17,10 @@ MAX_SECONDS = 600
 LIMIT = 5
 
 
+class InsufficientSpace(Exception):
+    """The volume cannot accommodate all reserved and requested audio."""
+
+
 class Store:
     def __init__(self, root: Path):
         self.root = root
@@ -125,14 +129,24 @@ class Store:
         finally:
             db.close()
 
+    def _has_space(self, db, needed_mib, replacing=None):
+        # The caller holds BEGIN IMMEDIATE. Count retries once and account
+        # for work accepted since a file was originally uploaded.
+        pending = db.execute("""
+            SELECT COALESCE(SUM(CASE WHEN stem_count=16 THEN 2 ELSE 1 END),0)
+            FROM projects WHERE status IN ('uploading','uploaded','queued','running')
+            AND id IS NOT ?
+        """, (replacing,)).fetchone()[0]
+        refinements = db.execute(
+            "SELECT COUNT(*) FROM refinement_jobs WHERE status IN ('queued','running')"
+        ).fetchone()[0]
+        return shutil.disk_usage(self.root).free >= (pending * 1024 + needed_mib + refinements * 512) * 1024**2
+
     def reserve(self, name):
         project = uuid.uuid4().hex
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            pending = db.execute(
-                "SELECT COUNT(*) FROM projects WHERE status IN ('uploading','uploaded','queued','running')"
-            ).fetchone()[0]
-            if shutil.disk_usage(self.root).free < (pending + 1) * 1024**3:
+            if not self._has_space(db, 1024):
                 return None
             if db.execute("SELECT COALESCE(SUM(CASE WHEN stem_count=16 THEN 2 ELSE 1 END),0) FROM projects").fetchone()[0] >= LIMIT:
                 return None
@@ -171,6 +185,8 @@ class Store:
             used = db.execute("SELECT COALESCE(SUM(CASE WHEN stem_count=16 THEN 2 ELSE 1 END),0) FROM projects").fetchone()[0]
             if used - (2 if row["stem_count"] == 16 else 1) + (2 if stem_count == 16 else 1) > LIMIT:
                 return False
+            if not self._has_space(db, 2048 if stem_count == 16 else 1024, replacing=project):
+                raise InsufficientSpace
             return db.execute(
                 "UPDATE projects SET status='queued', stem_count=?, model=?, error=NULL "
                 "WHERE id=? AND status IN ('uploaded','failed')",
@@ -424,6 +440,8 @@ class Store:
             current = db.execute("SELECT status FROM refinement_jobs WHERE project=?", (project,)).fetchone()
             if current and current["status"] in ("queued", "running", "ready"):
                 return False
+            if not self._has_space(db, 512):
+                raise InsufficientSpace
             db.execute("INSERT INTO refinement_jobs(project,status,error,created) VALUES (?,'queued',NULL,CURRENT_TIMESTAMP) "
                        "ON CONFLICT(project) DO UPDATE SET status='queued',error=NULL,created=CURRENT_TIMESTAMP", (project,))
             return True

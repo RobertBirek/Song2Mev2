@@ -51,6 +51,10 @@ export async function loadProjectStems(
       const response = await request(`/api/projects/${encodeURIComponent(projectId)}/stems/${stem}`);
       buffers[stem] = await audio.decodeAudioData(await response.arrayBuffer());
     }
+    const first = buffers[ids[0]]!, current = buffers[stem]!;
+    if (current.length !== first.length || current.sampleRate !== first.sampleRate) {
+      throw new Error("Ścieżki mają różną długość lub częstotliwość próbkowania.");
+    }
     progress?.(index + 1, stem);
   }
   return buffers;

@@ -13,12 +13,12 @@ from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES, Store
+from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES, InsufficientSpace, Store
 
 
 class TrackMix(BaseModel):
@@ -159,6 +159,10 @@ def create_app(root: Path, password: str, static: Path | None = None):
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
+    @app.exception_handler(InsufficientSpace)
+    async def insufficient_space(_request, _error):
+        return JSONResponse(status_code=507, content={"detail": "Brak miejsca na separację. Zwolnij miejsce i ponów próbę."})
+
     def remove(project):
         folder = root / project
         if folder.exists():
@@ -251,7 +255,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
         declared = request.headers.get("content-length")
         if declared and (not declared.isdecimal() or int(declared) > UPLOAD_BYTES):
             raise HTTPException(413, "Plik przekracza limit 100 MiB.")
-        project = store.reserve(name)
+        project = await run_in_threadpool(store.reserve, name)
         if project is None:
             raise HTTPException(507, "Brak miejsca w bibliotece. Usuń niepotrzebny projekt.")
         folder = root / project
@@ -264,7 +268,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
                     size += len(chunk)
                     if size > UPLOAD_BYTES:
                         raise HTTPException(413, "Plik przekracza limit 100 MiB.")
-                    target.write(chunk)
+                    await run_in_threadpool(target.write, chunk)
             if not size:
                 raise HTTPException(400, "Plik jest pusty.")
             from .metadata import audio_duration, read_cover, read_tags
@@ -285,7 +289,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
                     (folder / "cover.jpg").write_bytes(cover)
             except Exception:
                 pass  # Metadata is optional; the uploaded original must remain usable.
-            accepted = store.finish_import(project, name, metadata)
+            accepted = await run_in_threadpool(store.finish_import, project, name, metadata)
             if not accepted:
                 raise HTTPException(409, "Nie udało się zapisać projektu.")
             return {"id": project}

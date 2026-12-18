@@ -62,6 +62,29 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(response.status_code, 507)
         self.assertFalse(Store(self.root).list())
 
+    def test_disk_reservations_cover_retries_and_queued_refinements(self):
+        store = Store(self.root)
+        first = store.reserve("first.wav")
+        second = store.reserve("second.wav")
+        store.update(first, "failed")
+        store.update(second, "ready")
+        folder = self.root / second
+        folder.mkdir()
+        (folder / "other.wav").touch()
+        with patch("song2me.store.shutil.disk_usage") as usage:
+            usage.return_value.free = 0
+            separate = f"/api/projects/{first}/separate"
+            refine = f"/api/projects/{second}/refinement"
+            self.assertEqual(self.client.post(separate, json={}).status_code, 507)
+            self.assertEqual(self.client.post(refine).status_code, 507)
+            self.assertEqual(store.find(first)["status"], "failed")
+            self.assertIsNone(store.find_refinement(second))
+            usage.return_value.free = 1024**3
+            self.assertEqual(self.client.post(refine).status_code, 202)
+            self.assertEqual(self.client.post(separate, json={}).status_code, 507)
+            usage.return_value.free += 512 * 1024**2
+            self.assertEqual(self.client.post(separate, json={}).status_code, 202)
+
     def test_health_is_private_and_checks_database(self):
         self.assertEqual(self.client.get("/api/health", auth=None).status_code, 401)
         self.assertEqual(self.client.get("/api/health").status_code, 200)
@@ -113,6 +136,17 @@ class MixerTest(unittest.TestCase):
         page.get_by_role("button", name="Projekty", exact=True).click()
         page.locator(".projects li").filter(has_text="one.wav").get_by_text("Otwórz", exact=True).click()
         page.locator("#gain-vocals").fill("0.4")
+
+    def test_misaligned_tracks_keep_the_previous_mix(self):
+        page = self.page
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(
+            body=wav(2 if route.request.url.endswith("/bass") else 1), content_type="audio/wav"))
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        page.get_by_text("Ścieżki mają różną długość", exact=False).wait_for()
+        page.get_by_role("button", name="Studio", exact=True).click()
+        self.assertEqual(page.locator("#gain-vocals").input_value(), "0.4")
 
     def test_failed_switch_keeps_unsaved_mix(self):
         page = self.page

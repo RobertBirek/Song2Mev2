@@ -5,6 +5,7 @@ import { riffBuffer } from "./audio";
 import type { Buffers, Mix, RiffGuide } from "./audio";
 import type { ExerciseResume } from "./practiceResume";
 import { gridFor, RiffRhythm } from "./RiffRhythm";
+import { currentIndex } from "./songbook";
 import { Fretboard } from "./Fretboard";
 import { LearningView, type LearningTransport } from "./LearningView";
 
@@ -109,13 +110,14 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   const simultaneous = !full && timeline.some((note, i) => i > 0 && note.time === timeline[i - 1].time);
   const highest = useMemo(() => Math.max(0, ...timeline.map(note => note.fret ?? 0)), [timeline]);
   let current: RiffNote | undefined;
-  let next: RiffNote | undefined;
+  // Seek directly to the notes that can still be sounding, even after
+  // a backwards jump. Include long notes while the user is editing them.
+  const longest = useMemo(() => timeline.reduce((max, note) => Math.max(max, note.duration), 0), [timeline]);
+  const last = currentIndex(timeline, position);
+  let next: RiffNote | undefined = timeline[last + 1];
   const sounding: RiffNote[] = [];
-  for (const note of timeline) {
-    if (note.time > position) {
-      next = note;
-      break;
-    }
+  for (let i = Math.max(0, currentIndex(timeline, position - longest)); i <= last; i++) {
+    const note = timeline[i];
     if (position < end && position < note.time + note.duration) {
       sounding.push(note);
       if (!current || current.time < note.time) current = note;
@@ -154,7 +156,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
           if (!controller.signal.aborted && saved && !drafts.has(draftKey)) setDraft(saved);
         }).catch(() => {
           if (!controller.signal.aborted) {
-            if (full) setLoadFailed(true);
+            setLoadFailed(true);
             setError("Nie udało się odczytać zapisanej tabulatury. Otwórz panel ponownie.");
           }
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });

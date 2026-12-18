@@ -46,8 +46,10 @@
   const $ = id => document.getElementById(id);
   const section = document.querySelector("section");
   const songs = $("songs"), speed = $("speed"), loop = $("loop");
-  const request = indexedDB.open("song2me-practice", 1);
   const failure = () => { $("status").textContent = "Sprawdź dostęp do pamięci przeglądarki."; };
+  let request;
+  try { request = indexedDB.open("song2me-practice", 1); }
+  catch (error) { failure(); throw error; }
   request.onupgradeneeded = () => request.result.createObjectStore("mixes");
   request.onerror = failure;
   request.onsuccess = () => {
@@ -58,7 +60,7 @@
     rows.onsuccess = () => {
       const row = rows.result;
       if (row) {
-        library.set(row.key, row.value);
+        library.set(row.key, row.value.name);
         songs.add(new Option(row.value.name, row.key));
         row.continue();
       } else select();
@@ -66,7 +68,7 @@
     songs.onchange = select;
     $("remove").onclick = () => {
       const key = songs.value;
-      if (!confirm(`Usunąć lokalny miks „${library.get(key).name}”?`)) return;
+      if (!confirm(`Usunąć lokalny miks „${library.get(key)}”?`)) return;
       const tx = db.transaction("mixes", "readwrite");
       tx.objectStore("mixes").delete(key);
       tx.oncomplete = () => {
@@ -75,13 +77,36 @@
         select();
       };
     };
+    let selection = 0;
     function select() {
+      const current = ++selection;
       const old = document.querySelector("audio");
-      if (old) { old.pause(); URL.revokeObjectURL(old.src); old.remove(); }
+      if (old) {
+        old.ontimeupdate = old.onended = null;
+        old.pause();
+        URL.revokeObjectURL(old.src);
+        old.remove();
+      }
+      loop.onchange = speed.onchange = null;
+      loop.checked = false;
+      loop.disabled = speed.disabled = true;
+      for (const id of ["line", "next", "info", "bounds"]) $(id).textContent = "";
       section.hidden = !library.size;
       $("status").textContent = library.size ? "" : "Brak zapisanych miksów.";
       if (!library.size) return;
-      const { audio, words, start, end, tempo, semitones } = library.get(songs.value);
+      const key = songs.value;
+      const read = db.transaction("mixes").objectStore("mixes").get(key);
+      read.onsuccess = () => {
+        if (current !== selection) return;
+        if (!read.result) {
+          $("status").textContent = "Miks usunięto w innej karcie. Odśwież bibliotekę.";
+          return;
+        }
+        load(read.result);
+      };
+    }
+    function load({ audio, words, start, end, tempo, semitones }) {
+      speed.disabled = false;
       const a = start / tempo, b = end / tempo;
       const player = new Audio(URL.createObjectURL(audio));
       player.controls = true;

@@ -49,3 +49,17 @@ class BackupTest(unittest.TestCase):
         (self.folder / "vocals.wav").unlink()
         with self.assertRaises(FileNotFoundError):
             self.copy()
+
+    def test_failed_project_still_needs_original_for_retry(self):
+        self.db.execute("UPDATE projects SET status='failed'")
+        self.db.commit()
+        (self.folder / "original").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.copy()
+
+    def test_rejects_complete_wav_with_different_length(self):
+        with wave.open(str(self.folder / "vocals.wav"), "wb") as w:
+            w.setparams((2, 2, 44100, 0, "NONE", ""))
+            w.writeframes(bytes(396))
+        with self.assertRaisesRegex(ValueError, "Niezsynchronizowane"):
+            self.copy()
