@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, validRiffNote } from "./riffs";
+import { appendWindow, exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, stringConflict, suggestPositions, validRiffNote } from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
 import type { Buffers, Mix, RiffGuide } from "./audio";
@@ -37,6 +37,7 @@ type Props = {
 };
 
 export function RiffPanel(props: Props) {
+  const [full, setFull] = useState(false);
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
   const [instrument, setInstrument] = useState<RiffInstrument>(() => {
@@ -55,51 +56,72 @@ export function RiffPanel(props: Props) {
       <option value="guitar" disabled={!guitar}>Gitara</option>
       <option value="bass" disabled={!bass}>Bas</option>
     </select></label>
+    <label>Zakres tabulatury <select value={full ? "full" : "fragment"}
+      onChange={event => setFull(event.target.value === "full")}>
+      <option value="fragment">Fragment A–B</option>
+      <option value="full">Cały utwór</option>
+    </select></label>
     {!guitar && <p>Do analizy gitary potrzebna jest osobna ścieżka.{" "}
       {props.canRefine && <a href="#refinement">Przejdź do wydzielania gitary</a>}</p>}
-    {buffer && <RiffEditor key={instrument} {...props} instrument={instrument} buffer={buffer} restoreGuide={restoreGuide} />}
+    {buffer && <RiffEditor key={`${instrument}-${full}`} {...props} full={full}
+      bounds={full ? { start: 0, end: buffer.duration } : props.bounds}
+      fragmentId={full ? null : props.fragmentId}
+      instrument={instrument} buffer={buffer} restoreGuide={!full && restoreGuide} />}
   </section>;
 }
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
-  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning }:
-  Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean }) {
-  const draftKey = riffDraftKey(projectId, bounds, instrument, fragmentId);
+  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning, full }:
+  Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean; full: boolean }) {
+  const draftKey = riffDraftKey(projectId, bounds, instrument, full ? "full" : fragmentId);
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
   const { notes, rhythm } = draft;
   const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
   const [guideEnabled, setGuideEnabled] = useState(restoreGuide);
   const [learn, setLearn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(Boolean(fragmentId));
+  const [loading, setLoading] = useState(full || Boolean(fragmentId));
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [page, setPage] = useState(0);
+  const maxNotes = full ? 20000 : 600;
+  const size = full ? 40 : maxNotes;
+  const pages = Math.ceil(notes.length / size);
+  const offset = Math.max(0, Math.min(page, pages - 1)) * size;
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const workerRef = useRef<Worker | null>(null);
   const active = useRef(false);
   const hasPracticed = useRef(false);
-  const path = fragmentId ? `/api/projects/${projectId}/fragments/${fragmentId}/riffs/${instrument}` : null;
-  const rangeValid = bounds.end - bounds.start >= 0.05 && bounds.end - bounds.start <= 30.000001;
-  const valid = notes.every((note) => validRiffNote(note, bounds, instrument));
-  const overlap = valid && hasOverlappingPitch(notes);
+  const path = full ? `/api/projects/${projectId}/tabs/${instrument}` :
+    fragmentId ? `/api/projects/${projectId}/fragments/${fragmentId}/riffs/${instrument}` : null;
+  const rangeValid = full || (bounds.end - bounds.start >= 0.05 && bounds.end - bounds.start <= 30.000001);
   const { start, end } = bounds;
+  const invalid = useMemo(() => notes.find(note => !validRiffNote(note, { start, end }, instrument)
+    || note.duration > 30), [notes, start, end, instrument]);
+  const valid = !invalid;
+  const overlap = useMemo(() => valid && hasOverlappingPitch(notes), [valid, notes]);
+  const conflict = useMemo(() => full && valid && stringConflict(notes), [full, valid, notes]);
   const timeline = useMemo(() => notes
     .filter((note) => validRiffNote(note, { start, end }, instrument))
     .sort((a, b) => a.time - b.time), [notes, start, end, instrument]);
-  const simultaneous = timeline.some((note, i) => i > 0 && note.time === timeline[i - 1].time);
+  const simultaneous = !full && timeline.some((note, i) => i > 0 && note.time === timeline[i - 1].time);
   const highest = useMemo(() => Math.max(0, ...timeline.map(note => note.fret ?? 0)), [timeline]);
   let current: RiffNote | undefined;
   let next: RiffNote | undefined;
+  const sounding: RiffNote[] = [];
   for (const note of timeline) {
     if (note.time > position) {
       next = note;
       break;
     }
-    if (position < end && position < note.time + note.duration && (!current || current.time < note.time)) {
-      current = note;
+    if (position < end && position < note.time + note.duration) {
+      sounding.push(note);
+      if (!current || current.time < note.time) current = note;
     }
   }
-  const wraps = !next && looping && position >= start;
+  const wraps = !full && !next && looping && position >= start;
   if (wraps) next = timeline[0];
 
   const hasGuide = rangeValid && timeline.length > 0;
@@ -131,7 +153,10 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         .then((saved: RiffDraft | null) => {
           if (!controller.signal.aborted && saved && !drafts.has(draftKey)) setDraft(saved);
         }).catch(() => {
-          if (!controller.signal.aborted) setError("Nie udało się odczytać zapisanej tabulatury.");
+          if (!controller.signal.aborted) {
+            if (full) setLoadFailed(true);
+            setError("Nie udało się odczytać zapisanej tabulatury. Otwórz panel ponownie.");
+          }
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }
     return () => {
@@ -155,9 +180,11 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   function finishAnalysis(errorText?: string, proposed?: RiffNote[]) {
     workerRef.current?.terminate();
     workerRef.current = null;
+    setProgress(0);
     setBusy(false);
     if (errorText) setError(errorText);
     else if (proposed) {
+      setPage(0);
       edit({ notes: proposed, rhythm: rhythm && { ...rhythm, corrections: proposed.map(() => null) } });
       setMessage(proposed.length ? "Sprawdź szkic nut i proponowane struny oraz progi."
         : "Nie wykryto nut. Spróbuj krótszego fragmentu lub dodaj je ręcznie.");
@@ -169,18 +196,37 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
     setBusy(true);
     setError("");
     setMessage("");
-    try {
-      const samples = await riffSamples(buffer, bounds);
-      if (!active.current) return;
+    const collected: RiffNote[] = [];
+    async function windowAt(from: number) {
+      const to = full ? Math.min(end, from + 24) : end;
+      const windowBounds = full ? { start: Math.max(0, from - 2), end: Math.min(end, to + 2) } : bounds;
       const worker = new Worker(new URL("./riffs.worker.ts", import.meta.url), { type: "module" });
       workerRef.current = worker;
-      worker.onmessage = ({ data }: MessageEvent<{ notes?: RiffNote[]; error?: string }>) =>
-        finishAnalysis(data.error, data.notes);
-      worker.onerror = () => finishAnalysis("Nie udało się uruchomić analizy nut.");
-      worker.postMessage({ samples, bounds, instrument }, [samples.buffer]);
-    } catch {
+      if (full) setProgress(1 + Math.floor(from / 24));
+      worker.onmessage = ({ data }: MessageEvent<{ notes?: RiffNote[]; error?: string }>) => {
+        if (workerRef.current !== worker) return;
+        if (!full || !data.notes) return finishAnalysis(data.error, data.notes);
+        worker.terminate();
+        appendWindow(collected, data.notes, { start: from, end: to });
+        if (collected.length > maxNotes) return finishAnalysis("Wykryto ponad 20 000 nut. Wybierz fragment A–B.");
+        if (to < end) void windowAt(to).catch(failed);
+        else if (!collected.length) finishAnalysis("Nie wykryto nut. Dotychczasowy szkic pozostał bez zmian.");
+        else finishAnalysis(undefined, suggestPositions(instrument, collected, .000001));
+      };
+      worker.onerror = () => {
+        if (workerRef.current === worker) finishAnalysis("Nie udało się uruchomić analizy nut.");
+      };
+      try {
+        const samples = await riffSamples(buffer, windowBounds);
+        if (workerRef.current === worker) worker.postMessage({ samples, bounds: windowBounds, instrument, full }, [samples.buffer]);
+      } catch {
+        if (workerRef.current === worker) failed();
+      }
+    }
+    function failed() {
       if (active.current) finishAnalysis("Nie udało się odczytać fragmentu ścieżki.");
     }
+    await windowAt(start).catch(failed);
   }
 
   function update(index: number, patch: Partial<RiffNote>) {
@@ -223,13 +269,21 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
 
   return <>
     <p>Zakres {bounds.start.toFixed(2)}–{bounds.end.toFixed(2)} s · strój standardowy. Struny i progi to propozycja zagrania.</p>
-    <p>Rozpoznawanie najlepiej działa na pojedynczej linii melodycznej, np. riffie, solówce lub partii basu.
-      Nowa nuta zaczyna się w miejscu odsłuchu, a poza fragmentem — w punkcie A.</p>
+    {full ? <p>{instrument === "guitar" ? "Gitara wielostrunowa" : "Linia basu"} · analiza lokalna od początku do końca.
+      Sprawdź propozycję i zapisz ją w projekcie. Zmiana zakresu lub instrumentu przerywa analizę.</p> :
+      <p>Rozpoznawanie najlepiej działa na pojedynczej linii melodycznej, np. riffie, solówce lub partii basu.
+      Nowa nuta zaczyna się w miejscu odsłuchu, a poza fragmentem — w punkcie A.</p>}
     {!rangeValid && <p>Zaznacz fragment A–B o długości do 30 sekund.</p>}
-    {!fragmentId && <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w sekcji „Zapisane fragmenty”.</p>}
+    {!full && !fragmentId && <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w sekcji „Zapisane fragmenty”.</p>}
+    {progress > 0 && <div>
+      <progress value={progress - 1} max={Math.ceil(end / 24)} aria-label="Postęp analizy" />
+      <span> Odcinek {progress} z {Math.ceil(end / 24)} </span>
+      <button type="button" onClick={() => { finishAnalysis(); setMessage("Anulowano analizę nut."); }}>Anuluj analizę nut</button>
+    </div>}
     <fieldset className="riff-editor" disabled={busy || loading || !rangeValid}>
-      <button type="button" onClick={() => void analyze()}>Rozpoznaj nuty</button>
-      <button type="button" disabled={notes.length >= 600} onClick={() => {
+      <button type="button" onClick={() => void analyze()}>{full ? "Rozpoznaj cały utwór" : "Rozpoznaj nuty"}</button>
+      <button type="button" disabled={notes.length >= maxNotes} onClick={() => {
+        setPage(Math.floor(notes.length / size));
         const playhead = readPlayhead();
         const rounded = Math.round(playhead * 1000) / 1000;
         const time = playhead >= bounds.start && playhead < bounds.end
@@ -240,25 +294,25 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         edit({ notes: [...notes, note], rhythm: rhythm && { ...rhythm, corrections: [...rhythm.corrections, null] } });
         setMessage("");
       }}>Dodaj nutę</button>
-      <button type="button" disabled={!path || !valid || overlap || Boolean(rhythm && !gridFor(rhythm, bounds))}
-        onClick={() => void save()}>Zapisz tabulaturę</button>
+      <button type="button" disabled={!path || loadFailed || !valid || overlap || !!conflict || Boolean(rhythm && !gridFor(rhythm, bounds))}
+        onClick={() => { if (!full || notes.length || window.confirm("Zapisać pustą tabulaturę całego utworu?")) void save(); }}>Zapisz tabulaturę</button>
       <button type="button" disabled={!notes.length || !valid || overlap}
-        onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, "fragment.mid"))
+        onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, full ? `${instrument}.mid` : "fragment.mid"))
           .catch(() => setError("Nie udało się zapisać pliku MIDI."))}>Pobierz MIDI</button>
-      {timeline.length > 0 && <button type="button" disabled={!learning} onClick={() => setLearn(true)}>Tryb nauki</button>}
-      {timeline.length > 0 && !looping && <small>Włącz pętlę A–B, aby otworzyć tryb nauki.</small>}
+      {!full && timeline.length > 0 && <button type="button" disabled={!learning} onClick={() => setLearn(true)}>Tryb nauki</button>}
+      {!full && timeline.length > 0 && !looping && <small>Włącz pętlę A–B, aby otworzyć tryb nauki.</small>}
       {learn && learning && <LearningView {...learning} projectId={projectId} request={request}
         position={position} bounds={bounds} notes={timeline} instrument={instrument} current={current} next={next}
         close={() => setLearn(false)} seek={seek} />}
-      {timeline.length > 0 && <button type="button" disabled={!openCoach || !valid || simultaneous}
+      {!full && timeline.length > 0 && <button type="button" disabled={!openCoach || !valid || simultaneous}
         onClick={() => openCoach?.(instrument, timeline)}>Trener riffu</button>}
       {simultaneous && <small>Trener wymaga pojedynczych nut zamiast akordów.</small>}
       {timeline.length > 0 && <div className="riff-follow" role="group" aria-label="Nuty podczas odtwarzania">
-        <strong>Teraz: {current ? fingeringLabel(current) : "pauza"}</strong>
+        <strong>Teraz: {current ? full ? sounding.map(fingeringLabel).join(" / ") : fingeringLabel(current) : "pauza"}</strong>
         <span>{wraps ? "Po powrocie do A" : "Następna"}: {next ? fingeringLabel(next) : "—"}</span>
-        <Fretboard instrument={instrument} highest={highest} current={current} next={next} />
-        <label><input type="checkbox" checked={guideEnabled} onChange={(event) => setGuideEnabled(event.target.checked)} />
-          Odtwarzaj nuty z tabulatury</label>
+        <Fretboard instrument={instrument} highest={highest} current={current} sounding={full ? sounding : undefined} next={next} />
+        {!full && <label><input type="checkbox" checked={guideEnabled} onChange={(event) => setGuideEnabled(event.target.checked)} />
+          Odtwarzaj nuty z tabulatury</label>}
         {guideEnabled && <small>Aby ćwiczyć z samą tabulaturą i podkładem, wycisz oryginalną partię przyciskiem M.</small>}
         {looping && guideEnabled && <div>
           <button type="button" disabled={rehearsalPhase !== null}
@@ -271,18 +325,30 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         {rehearsalPhase !== null && rehearsalPhase < 4 &&
           <span role="status">{ladderTempo && `${Math.round(ladderTempo * 100)}% · `}{rehearsalPhase === 0 ? "Posłuchaj tabulatury: 1 z 1" : `Graj z podkładem: ${rehearsalPhase} z 3`}</span>}
       </div>}
+      {full && notes.length > 0 && <div>
+        <strong>Nuty {offset + 1}–{Math.min(notes.length, offset + size)} z {notes.length} </strong>
+        {pages > 1 && <>
+          <button type="button" disabled={!offset} onClick={() => setPage(offset / size - 1)}>Poprzednie</button>
+          <button type="button" disabled={offset + size >= notes.length} onClick={() => setPage(offset / size + 1)}>Następne</button>
+          <button type="button" disabled={!current && !next}
+            onClick={() => setPage(Math.floor(notes.indexOf((current ?? next)!) / size))}>Pokaż miejsce odsłuchu</button>
+        </>}
+        {(invalid || conflict) && <button type="button" onClick={() => setPage(Math.floor(notes.indexOf((invalid || conflict) as RiffNote) / size))}>
+          Pokaż błąd</button>}
+      </div>}
       {notes.length > 0 && <div className="riff-table"><table>
         <caption>Tabulatura · struna 1 jest najwyższa</caption>
         <thead><tr>{["Czas (s)", "Długość (s)", "Nuta MIDI", "Struna", "Próg", "Odsłuch i edycja"]
           .map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-        <tbody>{notes.map((note, index) => {
+        <tbody>{notes.slice(offset, offset + size).map((note, i) => {
+          const index = offset + i;
           const number = index + 1;
           const editable = [
             { label: "Czas", key: "time", min: bounds.start, max: bounds.end, step: 0.001 },
             { label: "Długość", key: "duration", min: 0.001, max: 30, step: 0.001 },
             { label: "MIDI", key: "pitch", min: 0, max: 127, step: 1 },
           ] as const;
-          return <Fragment key={index}><tr aria-current={note === current ? true : undefined}
+          return <Fragment key={index}><tr aria-current={(full ? sounding.includes(note) : note === current) ? true : undefined}
             className={note === next && note !== current ? "riff-next" : undefined}>
             {editable.map(({ label, key, min, max, step }) => <td key={key}>
               <input aria-label={`${label} nuty ${number}`} type="number" min={min} max={max} step={step}
@@ -326,10 +392,11 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         })}</tbody>
       </table></div>}
     </fieldset>
-    {rangeValid && <RiffRhythm notes={notes} bounds={bounds} instrument={instrument}
+    {!full && rangeValid && <RiffRhythm notes={notes} bounds={bounds} instrument={instrument}
       seek={seek} download={download} disabled={busy || loading} valid={valid} rhythm={rhythm}
       onChange={editRhythm} />}
     {!valid && <p>Popraw czasy nut i pozycje na gryfie przed zapisem.</p>}
+    {conflict && <p>Nuta {notes.indexOf(conflict) + 1}: na tej strunie brzmi już inna nuta. Zmień strunę lub czas.</p>}
     {overlap && <p>Nuty o tej samej wysokości nie mogą się nakładać. Popraw ich czas lub długość.</p>}
     {(busy || loading || message) && <p role="status">{busy ? "Przetwarzanie nut…" : loading ? "Wczytywanie tabulatury…" : message}</p>}
     {error && <p role="alert">{error}</p>}

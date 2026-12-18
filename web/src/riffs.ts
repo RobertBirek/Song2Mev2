@@ -29,19 +29,51 @@ export function positions(instrument: RiffInstrument, pitch: number) {
     .filter(({ fret }) => Number.isInteger(fret) && fret >= 0 && fret <= 24);
 }
 
-export function suggestPositions(instrument: RiffInstrument, notes: RiffNote[]) {
+export function suggestPositions(instrument: RiffInstrument, notes: RiffNote[], tolerance = .02) {
   const arranged: RiffNote[] = [];
+  const ends = new Map<number, number>();
   let hand = 3;
   for (const note of notes) {
-    const choices = positions(instrument, note.pitch).filter(({ string }) => !arranged.some((prior) =>
-      prior.string === string && prior.time + prior.duration > note.time + 0.02));
+    const choices = positions(instrument, note.pitch).filter(({ string }) =>
+      (ends.get(string) ?? 0) <= note.time + tolerance);
     const cost = (fret: number) => fret === 0 ? 1 : Math.abs(fret - hand) + fret / 5;
     choices.sort((a, b) => cost(a.fret) - cost(b.fret));
     const position = choices[0];
+    if (position) ends.set(position.string, note.time + note.duration);
     if (position && position.fret) hand = position.fret;
     arranged.push({ ...note, ...position });
   }
   return arranged;
+}
+
+export function stringConflict(notes: RiffNote[]) {
+  const ends = new Map<number, number>();
+  for (const note of [...notes].sort((a, b) => a.time - b.time)) {
+    if (note.string === null) continue;
+    if ((ends.get(note.string) ?? 0) > note.time + .000001) return note;
+    ends.set(note.string, note.time + note.duration);
+  }
+}
+
+// Each 24 s window owns attacks in [start, end). Context on both sides
+// keeps a ringing note from becoming a fresh attack at the boundary.
+export function appendWindow(notes: RiffNote[], detected: RiffNote[], core: Bounds) {
+  const last = new Map<number, RiffNote>();
+  for (const note of notes) last.set(note.pitch, note);
+  for (const note of detected) {
+    if (note.time >= core.end) continue;
+    const prior = last.get(note.pitch);
+    if (prior && prior.time + prior.duration > note.time) {
+      if (note.time < core.start || note.time - prior.time < .06) {
+        prior.duration = Math.min(30, Math.max(prior.duration, note.time + note.duration - prior.time));
+        continue;
+      }
+      prior.duration = note.time - prior.time;
+    }
+    if (note.time < core.start) continue;
+    notes.push(note);
+    last.set(note.pitch, note);
+  }
 }
 
 export function validRiffNote(note: RiffNote, bounds: Bounds, instrument: RiffInstrument) {
