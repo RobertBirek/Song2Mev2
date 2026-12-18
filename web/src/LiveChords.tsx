@@ -54,6 +54,9 @@ export function LiveChords(props: Props) {
       let previous = clock.current;
       let listeningFrom = previous.time;
       let candidate = "", stable = "", onset = NaN, stableOnset = NaN;
+      // A single transition can fill several overlapping FFT windows. Confirm
+      // the chord on fresh audio while retaining the original onset for scoring.
+      const windowSeconds = analyser.fftSize / ctx.sampleRate;
       let candidateSince = 0;
       let timing: Result["timing"];
       setResult({ sound: "" });
@@ -73,12 +76,11 @@ export function LiveChords(props: Props) {
           candidate = sound;
           candidateSince = ctx.currentTime;
           // Estimate entry at the centre of the first matching audio window.
-          onset = playing ? time - tempo * analyser.fftSize / (2 * ctx.sampleRate) : NaN;
+          onset = playing ? time - tempo * windowSeconds / 2 : NaN;
           return;
         }
         if (sound !== stable) {
-          // Two timer callbacks may read nearly the same transition window.
-          if (sound && ctx.currentTime - candidateSince < .09) return;
+          if (sound && ctx.currentTime - candidateSince < windowSeconds) return;
           stable = sound;
           stableOnset = onset;
         }
