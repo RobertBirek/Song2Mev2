@@ -2,6 +2,12 @@
 
 Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, bas, perkusję i pozostałe instrumenty. W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Karaoke korzysta z tych samych ścieżek: wycisz wokal, aby śpiewać z podkładem, i przygotuj tekst w panelu Karaoke.
 
+### Brzmienie miksu
+
+- W **Korektorze ścieżek** wybierz instrument i ustaw pięć pasm od 80 Hz do 12 kHz w zakresie ±12 dB. **Wyzeruj EQ** przywraca neutralne brzmienie wybranej ścieżki. Zmianę można cofnąć.
+- **Limiter stereo** ogranicza szczyty próbek miksu do −1 dBFS. Oba kanały są ściszane razem. Przy mocnym podbiciu EQ warto najpierw obniżyć głośność miksu. Limiter wymaga obsługi AudioWorklet podczas odsłuchu.
+- Domyślnie korektor jest płaski, a limiter wyłączony. Oba ustawienia działają podczas odtwarzania i eksportu miksu. Zachowasz je przyciskiem **Zapisz miks** lub w nazwanym wariancie. Pobieranie osobnych ścieżek omija efekty.
+
 ### Eksport miksu i ścieżek
 
 - **Pobierz cały miks** i **Pobierz A–B** zapisują stereo WAV z ustawieniami miksera. Opcja **Eksportuj z tempem i tonacją odsłuchu** uwzględnia zmiany tempa i transpozycji.

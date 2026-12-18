@@ -26,6 +26,8 @@ from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES,
 class TrackMix(BaseModel):
     gain: Annotated[float, Field(ge=0, le=1)]
     pan: Annotated[float, Field(ge=-1, le=1)] = 0
+    eq: Annotated[list[Annotated[float, Field(ge=-12, le=12, strict=True)]],
+                  Field(min_length=5, max_length=5)] = Field(default_factory=lambda: [0.0] * 5)
     mute: bool
     solo: bool
 
@@ -33,6 +35,7 @@ class TrackMix(BaseModel):
 class Mix(BaseModel):
     tracks: dict[str, TrackMix]
     master: Annotated[float, Field(ge=0, le=1)] = 1
+    limiter: bool = Field(default=False, strict=True)
     start: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
     end: Annotated[float, Field(ge=0, le=MAX_SECONDS)]
 

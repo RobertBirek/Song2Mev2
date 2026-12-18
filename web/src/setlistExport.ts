@@ -32,7 +32,8 @@ export async function exportSetlist(
       const base = entryName(song.name, index);
       try {
         const ids = projectTrackIds(song);
-        const mix = { start: 0, end: 0, master: song.mix?.master, tracks: projectTracks(song, ids, !song.mix) };
+        const mix = { start: 0, end: 0, master: song.mix?.master, limiter: song.mix?.limiter,
+          tracks: projectTracks(song, ids, !song.mix) };
         const audible = ids.filter((id) => volume(mix, id) > 0);
         // A fully muted mix still needs one stem to retain its original duration.
         const buffers = await loadProjectStems(song.id, audible.length ? audible : ids.slice(0, 1), decoder,

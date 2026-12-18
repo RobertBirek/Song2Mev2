@@ -8,7 +8,7 @@ import unittest
 import wave
 import zipfile
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 def mock_setlists(page):
@@ -211,14 +211,24 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
             vocal = page.get_by_role("button", name="Wycisz: Wokal", exact=True)
             vocal.click()
+            page.get_by_role("button", name="Korektor ścieżek").click()
+            eq = page.get_by_label("Wokal · 250 Hz", exact=True)
+            eq.fill("-3")
+            limiter = page.get_by_label("Limiter stereo")
+            limiter.click()
+            expect(limiter).to_be_checked()
             page.get_by_text("Nazwane miksy", exact=True).click()
             page.get_by_label("Nazwa miksu").fill("Karaoke")
             page.get_by_role("button", name="Zapisz wariant", exact=True).click()
             preset = page.locator("details").filter(has_text="Nazwane miksy").get_by_role("button", name="Karaoke", exact=True)
             preset.wait_for()
+            limiter.uncheck()
+            eq.fill("0")
             vocal.click()
             self.assertEqual(vocal.get_attribute("aria-pressed"), "false")
             preset.click()
+            expect(limiter).to_be_checked()
+            expect(eq).to_have_value("-3")
             self.assertEqual(vocal.get_attribute("aria-pressed"), "true")
             page.get_by_role("button", name="Z pianinem", exact=True).click()
             page.get_by_text("Wariant wymaga dodatkowych ścieżek. Wczytaj ponownie projekt.", exact=True).wait_for(timeout=1500)

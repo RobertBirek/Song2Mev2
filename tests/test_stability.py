@@ -1,5 +1,6 @@
 import fcntl
 import io
+import math
 import struct
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from song2me.api import create_app
 from song2me.store import Store
@@ -117,6 +118,13 @@ class ImportTest(unittest.TestCase):
         mix["tracks"]["vocals"]["pan"] = -1.01
         self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 422)
         mix["tracks"]["vocals"]["pan"] = -0.75
+        for invalid in ([0] * 4, [0] * 6, [0, 0, 0, 0, 13], [-13, 0, 0, 0, 0], [True] * 5):
+            mix["tracks"]["vocals"]["eq"] = invalid
+            self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 422)
+        mix["tracks"]["vocals"]["eq"] = [12, 0, -6, 3, -12]
+        mix["limiter"] = "false"
+        self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 422)
+        mix["limiter"] = True
         self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 204)
         self.assertEqual(self.client.get("/api/projects").json()[0]["mix"], mix)
         preset = self.client.post(path + "/mix-presets", json={"name": "Cicho", "mix": mix})
@@ -252,6 +260,52 @@ class MixerTest(unittest.TestCase):
         self.assertTrue(redo.is_disabled())
         undo.click()
         self.assertEqual(page.get_by_label("Wycisz: Bas").get_attribute("aria-pressed"), "false")
+
+    def test_eq_and_stereo_limiter_in_playback_and_wav(self):
+        page = self.page
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((2, 2, 44100, 0, "NONE", ""))
+            samples = [round(4096 * math.sin(2 * math.pi * 1000 * i / 44100)) for i in range(441)]
+            target.writeframes(b"".join(struct.pack("<hh", 2 * x, x) for x in samples) * 300)
+        page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(
+            body=data.getvalue(), content_type="audio/wav"))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        solo = page.get_by_label("Solo: Wokal")
+        solo.click()
+        page.get_by_role("button", name="Korektor ścieżek").click()
+        band = page.get_by_label("Wokal · 1 kHz", exact=True)
+        band.fill("6")
+        page.get_by_role("button", name="Wyzeruj EQ").click()
+        self.assertEqual(band.input_value(), "0")
+        page.get_by_role("button", name="Cofnij zmianę miksu").click()
+        self.assertEqual(band.input_value(), "6")
+        page.get_by_role("button", name="A–B", exact=False).filter(has_text="↻").click()
+
+        def verify(left_db, peak):
+            page.wait_for_function("""db => [...document.querySelectorAll('[role=meter]')].every((e, i) =>
+                Math.abs(parseFloat(e.getAttribute('aria-valuetext')) - (db - i * 6.02)) < 0.2)""", arg=left_db)
+            with page.expect_download() as downloaded:
+                page.get_by_text("Pobierz cały miks", exact=False).click()
+            with wave.open(str(downloaded.value.path())) as output:
+                frames = list(struct.iter_unpack("<hh", output.readframes(output.getnframes())))
+            self.assertEqual(len(frames), 132300)
+            self.assertAlmostEqual(max(abs(l) for l, _ in frames), peak, delta=3)
+            self.assertLessEqual(max(abs(l - 2 * r) for l, r in frames), 2)
+            self.assertAlmostEqual(max(abs(l) for l, _ in frames[-441:]), peak, delta=3)
+
+        play = page.get_by_role("button", name="Odtwórz", exact=True)
+        play.click()
+        verify(-6.04, 8192 * 10 ** (6 / 20))
+        solo.click()
+        page.get_by_label("Limiter stereo").click()
+        expect(page.get_by_label("Limiter stereo")).to_be_checked()
+        verify(-1, 32768 * 10 ** (-1 / 20))
+        page.get_by_role("button", name="Pauza", exact=True).click()
+        play.click()
+        verify(-1, 32768 * 10 ** (-1 / 20))
 
     def test_pan_moves_audio_on_meters_and_in_wav(self):
         page = self.page

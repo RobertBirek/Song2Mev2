@@ -85,11 +85,11 @@ class SongbookTest(unittest.TestCase):
             const ctx = new AudioContext(), out = ctx.createMediaStreamDestination();
             window.mic = out.stream.getAudioTracks()[0];
             let tones = [];
-            window.playNotes = (notes, harmonic = false) => {
+            window.playNotes = (notes, harmonic = false, levels = []) => {
               tones.forEach(t => t.stop());
               tones = notes.map((frequency, index) => {
                 const t = new OscillatorNode(ctx, {frequency});
-                t.connect(new GainNode(ctx, {gain: .12 / (harmonic ? index + 1 : 1)})).connect(out);
+                t.connect(new GainNode(ctx, {gain: .12 * (levels[index] ?? 1) / (harmonic ? index + 1 : 1)})).connect(out);
                 t.start();
                 return t;
               });
@@ -129,6 +129,13 @@ class SongbookTest(unittest.TestCase):
                                     timeout=3000)
         self.assertFalse(self.page.evaluate("window.falseHit"))
         expect(panel).to_contain_text("Zagraj akord", timeout=2500)
+
+    def test_live_seventh_or_harmonic(self):
+        panel = self.start_trainer()
+        self.page.evaluate("playNotes([130.81,164.81,196,494.43],false,[1,1,1,.33])")
+        expect(panel.locator("strong")).to_have_text("Słyszę C")
+        self.page.evaluate("playNotes([130.81,164.81,196,246.94])")
+        expect(panel.locator("strong")).to_have_text("Słyszę Cmaj7")
 
     def test_live_early(self):
         panel = self.start_trainer()

@@ -1,4 +1,6 @@
 import { PracticeTimeline } from "./practice";
+import { ceiling, equalizer, StereoLimiter, trackEq } from "./mixEffects";
+import limiterUrl from "./limiter.worklet.ts?worker&url";
 import { clickBuffer, type Rhythm } from "./beat";
 import type { PracticePlayback, PracticeSettings } from "./practice";
 import type { Bounds, RiffInstrument, RiffNote } from "./riffs";
@@ -7,8 +9,8 @@ import type { StretchNode } from "signalsmith-stretch";
 export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "piano", "other"] as const;
 export type Stem = (typeof stems)[number];
 export type TrackId = Stem | `${"a" | "b" | "c"}_${Stem}`;
-export type Track = { gain: number; mute: boolean; solo: boolean; pan?: number };
-export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number; master?: number };
+export type Track = { gain: number; mute: boolean; solo: boolean; pan?: number; eq?: number[] };
+export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number; master?: number; limiter?: boolean };
 export type Buffers = Partial<Record<TrackId, AudioBuffer>>;
 type PitchCorrection = { node: StretchNode; latency: number };
 export type VocalTiming = { position: (eventTime: number) => number | null; stop: () => void };
@@ -37,13 +39,19 @@ export function connectTrack(context: BaseAudioContext, source: AudioBufferSourc
   const pan = context.createStereoPanner();
   pan.channelCountMode = "explicit";
   pan.pan.value = mix.tracks[stem]!.pan ?? 0;
-  source.connect(gain).connect(pan).connect(destination);
-  return { source, gain, pan, stem };
+  source.connect(gain);
+  const eq = trackEq(context, gain, pan, mix.tracks[stem]!.eq);
+  pan.connect(destination);
+  return { source, gain, pan, stem, eq };
 }
 
+const limiterModules = new WeakMap<AudioContext, Promise<void>>();
+
 export class Player {
-  private nodes: { source: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode; stem: TrackId }[] = [];
+  private nodes: ReturnType<typeof connectTrack>[] = [];
   private output: GainNode | null = null;
+  private monitor: GainNode | null = null;
+  private limiter: AudioWorkletNode | null = null;
   private analysers: AnalyserNode[] = [];
   private readonly meterData = new Float32Array(4096);
   private previewSource: AudioBufferSourceNode | null = null;
@@ -72,6 +80,40 @@ export class Player {
   playing = false;
 
   constructor(private context: AudioContext, readonly buffers: Buffers) {}
+
+  async prepareLimiter() {
+    if (!this.context.audioWorklet) throw new Error("Ta przeglądarka nie obsługuje limitera.");
+    let task = limiterModules.get(this.context);
+    if (!task) {
+      task = this.context.audioWorklet.addModule(limiterUrl);
+      limiterModules.set(this.context, task);
+    }
+    try { await task; }
+    catch {
+      limiterModules.delete(this.context);
+      throw new Error("Nie udało się wczytać limitera. Spróbuj ponownie.");
+    }
+  }
+
+  private disconnectLimiter() {
+    if (!this.limiter) return;
+    this.limiter.port.postMessage("stop");
+    this.limiter.disconnect();
+    this.limiter.port.close();
+    this.limiter = null;
+  }
+
+  private routeLimiter(enabled: boolean) {
+    if (!this.output || !this.monitor || enabled === !!this.limiter) return;
+    const node = enabled ? new AudioWorkletNode(this.context, "song2me-limiter", {
+      outputChannelCount: [2], channelCountMode: "explicit", channelCount: 2,
+    }) : null;
+    this.output.disconnect();
+    this.disconnectLimiter();
+    this.limiter = node;
+    if (node) this.output.connect(node).connect(this.monitor);
+    else this.output.connect(this.monitor);
+  }
 
   get duration() { return Object.values(this.buffers)[0]!.duration; }
 
@@ -178,7 +220,9 @@ export class Player {
   }
 
   update(mix: Mix) {
-    this.nodes.forEach(({ gain, pan, stem }) => {
+    this.routeLimiter(!!mix.limiter);
+    this.nodes.forEach(({ gain, pan, stem, eq }) => {
+      eq.update(mix.tracks[stem]!.eq);
       gain.gain.setTargetAtTime(this.rehearsalTrack(stem) ? 0 : volume(mix, stem), this.context.currentTime, 0.008);
       pan.pan.setTargetAtTime(mix.tracks[stem]!.pan ?? 0, this.context.currentTime, 0.008);
     });
@@ -193,11 +237,13 @@ export class Player {
     return 20 * Math.log10(peak);
   }
 
-  private connectOutput() {
+  private connectOutput(mix: Mix) {
     const bus = this.context.createGain();
+    const monitor = this.monitor = this.context.createGain();
     const splitter = this.context.createChannelSplitter(2);
-    bus.connect(this.context.destination);
-    bus.connect(splitter);
+    bus.connect(monitor);
+    monitor.connect(this.context.destination);
+    monitor.connect(splitter);
     this.analysers = [0, 1].map((channel) => {
       const analyser = this.context.createAnalyser();
       analyser.fftSize = this.meterData.length;
@@ -205,6 +251,7 @@ export class Player {
       return analyser;
     });
     this.output = bus;
+    this.routeLimiter(!!mix.limiter);
     return bus;
   }
 
@@ -268,7 +315,7 @@ export class Player {
     }
     const start = this.origin - (correction?.latency ?? 0);
     if (beat) this.scheduleCountIn(lead, beat);
-    const bus = this.connectOutput();
+    const bus = this.connectOutput(mix);
     if (stopAfter !== undefined) bus.gain.setValueAtTime(0, this.origin + stopAfter);
     if (this.riffRehearsal) bus.gain.setValueAtTime(0, this.riffRehearsal.endAt);
     const destination = correction?.node ?? bus;
@@ -325,15 +372,19 @@ export class Player {
     this.countIn = [];
     this.stopPreview();
     this.stopRiffVoice();
-    this.nodes.forEach(({ source, gain, pan }) => {
+    this.nodes.forEach(({ source, gain, pan, eq }) => {
       source.stop();
       source.disconnect();
       gain.disconnect();
+      eq.disconnect();
       pan.disconnect();
     });
     this.nodes = [];
     this.output?.disconnect();
     this.output = null;
+    this.disconnectLimiter();
+    this.monitor?.disconnect();
+    this.monitor = null;
     this.analysers = [];
     if (this.pitchOutput) {
       (this.practice?.correction ?? this.pitchCorrection)?.node.disconnect();
@@ -583,6 +634,7 @@ export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: bo
     }
     const rendered = await context.startRendering();
     return exportWav({ other: rendered }, {
+      limiter: mix.limiter,
       tracks: { other: { gain: 1, mute: false, solo: false } },
       start: latency / sampleRate, end: (latency + frames) / sampleRate,
     }, true, matchLevel);
@@ -601,7 +653,9 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   const tracks = (Object.keys(buffers) as TrackId[]).map((id) => {
     const pan = mix.tracks[id]!.pan ?? 0;
     const angle = Math.abs(pan) * Math.PI / 2;
-    return { buffer: buffers[id]!, gain: volume(mix, id), pan, cross: Math.sin(angle), direct: Math.cos(angle) };
+    const eq = mix.tracks[id]!.eq;
+    return { buffer: buffers[id]!, gain: volume(mix, id), pan, cross: Math.sin(angle), direct: Math.cos(angle),
+      eqLeft: equalizer(eq, sampleRate), eqRight: equalizer(eq, sampleRate) };
   }).filter(({ gain }) => gain > 0);
   if (tracks.some(({ buffer }) => buffer.sampleRate !== sampleRate || buffer.length !== length)) {
     throw new Error("Ścieżki mają różną długość lub częstotliwość próbkowania.");
@@ -624,21 +678,25 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   const left = new Float32Array(blockFrames);
   const right = new Float32Array(blockFrames);
   const samples = new Float32Array(blockFrames);
+  const limiter = mix.limiter ? new StereoLimiter(sampleRate) : null;
   function renderBlock(start: number) {
     const count = Math.min(blockFrames, frames - start);
     left.fill(0);
     right.fill(0);
-    for (const { buffer, gain, pan, cross, direct } of tracks) {
+    for (const { buffer, gain, pan, cross, direct, eqLeft, eqRight } of tracks) {
       // StereoPannerNode's stereo law folds the far channel into the near one.
       buffer.copyFromChannel(samples, 0, offset + start);
+      eqLeft(samples, count, start === 0);
       const leftGain = pan > 0 ? direct * gain : gain;
       for (let i = 0; i < count; i++) left[i] += samples[i] * leftGain;
       if (pan > 0) for (let i = 0; i < count; i++) right[i] += samples[i] * gain * cross;
-      if (buffer.numberOfChannels > 1) buffer.copyFromChannel(samples, 1, offset + start);
+      buffer.copyFromChannel(samples, buffer.numberOfChannels > 1 ? 1 : 0, offset + start);
+      eqRight(samples, count, start === 0);
       const rightGain = pan < 0 ? direct * gain : gain;
       for (let i = 0; i < count; i++) right[i] += samples[i] * rightGain;
       if (pan < 0) for (let i = 0; i < count; i++) left[i] += samples[i] * gain * cross;
     }
+    limiter?.process(left, right, count, start === 0);
     return count;
   }
   let nextYield = performance.now() + 16;
@@ -661,7 +719,6 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
     }
   }
   const targetRms = 10 ** (-18 / 20);
-  const ceiling = 10 ** (-1 / 20);
   const gain = matchLevel && peak > 0
     ? Math.min(measuredFrames ? targetRms / Math.sqrt(energy / measuredFrames) : 1, ceiling / peak, 10 ** (18 / 20))
     : 1 / Math.max(1, peak);

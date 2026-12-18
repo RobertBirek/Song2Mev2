@@ -1,4 +1,5 @@
-"""Reproducible Demucs reconstruction measurement on synthesized stereo audio."""
+"""Reproducible Demucs reconstruction and isolation measurements on synthesized stereo audio."""
+import argparse
 import json
 import resource
 import tempfile
@@ -21,9 +22,16 @@ def synthesize():
     kick = np.sin(2 * np.pi * (41 * beat + 55 * beat * np.exp(-beat * 13))) * np.exp(-beat * 16) * 0.45
     strings = sum(np.sin(2 * np.pi * f * t) for f in (220, 261.6256, 329.6276, 493.88)) * 0.045 * np.exp(-beat * 4)
     lead = 0.16 * np.sin(2 * np.pi * 440 * t + 0.5 * np.sin(2 * np.pi * 6 * t))
-    left = bass + snare + kick + strings + 0.2 * lead
-    right = bass + snare + kick + 0.3 * strings + lead
-    return np.rint(np.stack((left, right), axis=1) * 24000).astype("<i2")
+    references = {
+        "bass": np.column_stack((bass, bass)) * 24000,
+        "drums": np.column_stack((snare + kick, snare + kick)) * 24000,
+        "other": np.column_stack((strings + 0.2 * lead, 0.3 * strings + lead)) * 24000,
+    }
+    return np.rint(sum(references.values())).astype("<i2"), references
+
+
+def power(signal):
+    return max(float(np.mean(signal.astype(float) ** 2)), 1e-12)
 
 
 def read(path):
@@ -34,22 +42,38 @@ def read(path):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stems", type=int, choices=(4, 6), default=4)
+    count = parser.parse_args().stems
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         decoded = folder / "input.wav"
-        original = synthesize()
+        original, references = synthesize()
         with wave.open(str(decoded), "wb") as file:
             file.setparams((2, 2, RATE, 0, "NONE", ""))
             file.writeframes(original.tobytes())
         start = time.monotonic()
-        separate(folder, decoded, 4, "demucs")
+        separate(folder, decoded, count, "demucs")
         elapsed = time.monotonic() - start
         tracks = ("vocals", "drums", "bass", "other")
-        diff = sum(read(folder / f"{name}.wav") for name in tracks) - original
+        stems = {name: read(folder / f"{name}.wav") for name in tracks}
+        # Compare on the same four groups. Neither synth is a real guitar or piano.
+        if count == 6:
+            for name in ("guitar", "piano"):
+                stems["other"] += read(folder / f"{name}.wav")
+        diff = sum(stems.values()) - original
+        # Positive SDR improvement means less squared error than using the
+        # mixture as the estimate. No singing here, so report leakage separately.
+        improvements = {
+            name: round(10 * np.log10(power(original - ref) / power(stems[name] - ref)), 2)
+            for name, ref in references.items()
+        }
         print(json.dumps({
-            "frames": len(diff), "unequal_samples": int(np.count_nonzero(diff)),
+            "stems": count, "frames": len(diff), "unequal_samples": int(np.count_nonzero(diff)),
             "peak_error_pcm": np.abs(diff).max(axis=0).tolist(),
             "rms_error_pcm": float(np.sqrt(np.mean(diff.astype(float) ** 2))),
+            "sdr_improvement_db": improvements,
+            "vocals_relative_to_mix_db": round(10 * np.log10(power(stems["vocals"]) / power(original)), 2),
             "seconds": round(elapsed, 2),
             "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
         }))

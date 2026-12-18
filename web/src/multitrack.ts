@@ -1,4 +1,5 @@
 import type { StretchNode } from "signalsmith-stretch";
+import { StereoLimiter } from "./mixEffects";
 import { connectTrack, volume, type Buffers, type Mix, type TrackId } from "./audio";
 import { backing, type Settings } from "./takes";
 import { readTake, type TakeKey } from "./takeStorage";
@@ -144,6 +145,9 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
     signal.throwIfAborted();
     const rendered = await context.startRendering();
     signal.throwIfAborted();
+    if (mix.limiter) {
+      new StereoLimiter(rate).process(rendered.getChannelData(0), rendered.getChannelData(1), rendered.length);
+    }
     return { buffers: { other: rendered }, mix: renderedMix(duration) };
   } finally {
     for (const node of processors) { node.disconnect(); node.port.close(); }

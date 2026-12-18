@@ -9,6 +9,7 @@ const templates = editableChords.map(name => {
 // to semitones, especially for the closely spaced low guitar notes.
 export function detectChord(spectrum: Float32Array, binHz: number): string {
   const chroma = new Float32Array(12);
+  const fundamentals: { pitch: number; hz: number; strength: number }[] = [];
   let bass = -1;
   const frequencies = new Float32Array(12);
   const end = Math.min(spectrum.length - 1, Math.ceil(1000 / binHz));
@@ -24,6 +25,7 @@ export function detectChord(spectrum: Float32Array, binHz: number): string {
     const pitch = Math.round(note) % 12;
     if (bass < 0 && mid >= peak - 16) bass = pitch;
     const strength = 10 ** ((mid - peak) / 20) / Math.sqrt(Math.max(1, hz / 400));
+    if (hz <= 340) fundamentals.push({ pitch, hz, strength });
     if (strength > chroma[pitch]) {
       chroma[pitch] = strength;
       frequencies[pitch] = hz;
@@ -33,6 +35,11 @@ export function detectChord(spectrum: Float32Array, binHz: number): string {
   let best = .72, result = "";
   for (const { name, notes } of templates) {
     if (notes.some(n => chroma[n] < .11)) continue;
+    // A weak third harmonic of the third can mimic a seventh (E3 → B4
+    // in C major). Keep independent notes and strongly played sevenths.
+    if (notes.length === 4 && fundamentals.some(({ pitch, hz, strength }) =>
+      notes.includes(pitch) && Math.abs(frequencies[notes[3]] / hz - 3) < .03 &&
+      chroma[notes[3]] < .45 * strength)) continue;
     // Test only the chord's own pitches: background notes and remnants of
     // the previous chord cannot turn one string's partials into a triad.
     const lowest = Math.min(...notes.map(n => frequencies[n]));

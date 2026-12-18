@@ -34,6 +34,7 @@ import { Setlist } from "./Setlist";
 import type { SetlistTarget } from "./Setlist";
 import { loadProjectStems, projectTrackIds, projectTracks } from "./projectAudio";
 import { MixPresets } from "./MixPresets";
+import { MixEffectsPanel } from "./MixEffectsPanel";
 import { StereoMeter } from "./StereoMeter";
 import { useMixHistory } from "./useMixHistory";
 import { useSetlists } from "./useSetlists";
@@ -421,6 +422,16 @@ function App() {
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
       }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
       const player = new Player(audio, buffers);
+      const saved = sameProject ? latestKaraoke.current.mix : project.mix;
+      let limiter = saved?.limiter;
+      if (limiter) {
+        try { await player.prepareLimiter(); }
+        catch {
+          limiter = false;
+          setError("Nie udało się uruchomić limitera. Miks otwarto bez ograniczenia szczytów.");
+        }
+        controller.signal.throwIfAborted();
+      }
       if (nextConcert) {
         await prepareStage(player, nextConcert, controller.signal);
         if (controller.signal.aborted) { player.dispose(); return; }
@@ -433,7 +444,6 @@ function App() {
         setPracticeExport(false);
         setMatchWavLevel(false);
       }
-      const saved = sameProject ? latestKaraoke.current.mix : project.mix;
       engine.current?.dispose();
       engine.current = player;
       setLoop(false);
@@ -450,11 +460,12 @@ function App() {
       if (!sameProject) setWords(project.lyrics?.words ?? []);
       const initialMix = {
         master: saved?.master,
+        limiter,
         tracks: projectTracks({ ...project, mix: saved }, projectStems),
         start: Math.min(saved?.start ?? 0, player.duration),
         end: Math.min(saved?.end ?? player.duration, player.duration),
       };
-      history.reset(initialMix, sameProject && dirty);
+      history.reset(initialMix, (sameProject && dirty) || limiter !== saved?.limiter);
       if (typeof target === "object") openBlock(target, initialMix);
       setActive(project);
       setView("studio");
@@ -484,6 +495,14 @@ function App() {
   function updateLevels(updated: Mix) {
     history.edit(updated);
     engine.current?.update(updated);
+  }
+
+  async function changeLimiter(enabled: boolean) {
+    const player = engine.current;
+    if (!player) return;
+    if (enabled) await player.prepareLimiter();
+    const current = latestKaraoke.current.mix;
+    if (player === engine.current && current) updateLevels({ ...current, limiter: enabled });
   }
 
   function stepMix(direction: -1 | 1) {
@@ -901,7 +920,10 @@ function App() {
               <button type="button" aria-label="Przywróć głośność miksu" disabled={(mix.master ?? 1) === 1}
                 onClick={() => updateLevels({ ...mix, master: 1 })}>↺ 100%</button>
             </div>
-             <div className="transport"><button className="play-button" disabled={!playing && busy === tempoBusy} onClick={toggle} aria-label={playing ? "Pauza" : "Odtwórz"}>{playing ? "Ⅱ" : "▶"}</button><div className="time-display"><strong>{formatTime(time)}</strong><span> / {formatTime(duration)}</span></div>
+            <MixEffectsPanel key={active.id} mix={mix} stems={projectStems} label={trackLabel} busy={!!busy}
+              onEq={(id, eq) => trackChange(id, { eq })}
+              onLimit={enabled => void action("Ustawianie limitera…", () => changeLimiter(enabled))} />
+            <div className="transport"><button className="play-button" disabled={!playing && busy === tempoBusy} onClick={toggle} aria-label={playing ? "Pauza" : "Odtwórz"}>{playing ? "Ⅱ" : "▶"}</button><div className="time-display"><strong>{formatTime(time)}</strong><span> / {formatTime(duration)}</span></div>
               <input aria-label="Pozycja odtwarzania" aria-valuetext={`${formatTime(time)} z ${formatTime(duration)}`} type="range" min="0" max={duration} step="0.01" value={time} onChange={(event) => seek(Number(event.target.value))} />
               <div className="loop"><span className="loop-label">PĘTLA</span>
                 <button onClick={() => markBoundary("start")}>A <strong>{formatTime(mix.start)}</strong></button>
@@ -1081,12 +1103,17 @@ function App() {
                   return;
                 }
                 if (dirty && !window.confirm("Miks ma niezapisane zmiany. Wczytać zapisany wariant?")) return;
-                setError("");
-                updateLoop(loop, {
-                  master: saved.master,
-                  tracks: projectTracks({ ...active, mix: saved }, projectStems),
-                  start: Math.min(saved.start, duration),
-                  end: Math.min(saved.end, duration),
+                const player = engine.current;
+                void action("Wczytywanie miksu…", async () => {
+                  if (saved.limiter) await player?.prepareLimiter();
+                  if (!player || player !== engine.current) return;
+                  updateLoop(loop, {
+                    master: saved.master,
+                    limiter: saved.limiter,
+                    tracks: projectTracks({ ...active, mix: saved }, projectStems),
+                    start: Math.min(saved.start, duration),
+                    end: Math.min(saved.end, duration),
+                  });
                 });
               }} />
              {session && context.current && <SongPractice key={`session-${active.id}`} {...session} projectId={active.id}
