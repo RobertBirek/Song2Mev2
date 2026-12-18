@@ -28,12 +28,12 @@ class MusicTimingTest(unittest.TestCase):
         self.addCleanup(browser.close)
         p = self.page = browser.new_page(viewport={"width": 360, "height": 840})
         self.puts = []
-        words = [{"text": "Jeszcze", "line": 0, "start": .87, "end": 1.65},
+        self.words = [{"text": "Jeszcze", "line": 0, "start": .87, "end": 1.65},
                  {"text": "raz", "line": 0, "start": 2, "end": 2.5}]
         p.route("**/api/**", lambda r: r.fulfill(json=[]))
         p.route("**/api/projects", lambda r: r.fulfill(json=[{
             "id": "test", "name": "Swing", "status": "ready", "stem_count": 6,
-            "lyrics": {"words": words},
+            "lyrics": {"words": self.words},
         }]))
         p.route("**/lyrics", lambda r: (self.puts.append(r.request.post_data_json), r.fulfill(json={})))
         self.events = {"vocals": [(1, 1.5, 8000)], "guitar": [(.5, .61, 15000), (.75, .85, 6000), (1.5, 1.6, 6000)]}
@@ -75,6 +75,26 @@ class MusicTimingTest(unittest.TestCase):
         p.get_by_role("button", name="Karaoke", exact=True).click()
         p.get_by_role("button", name="Dopasuj do wokalu").click()
         expect(p.get_by_text("Brak pewnych zmian czasu.")).to_be_visible()
+
+    def test_shared_delay_can_be_reviewed_and_rejected_before_save(self):
+        self.words = [{"line": i, "text": str(i), "start": start, "end": start + .32}
+                      for i, start in enumerate([.25, 1.26, 2.73])]
+        self.events["vocals"] = [(w["start"] + .6, w["end"] + .6, 8500) for w in self.words]
+        self.open()
+        p = self.page
+        p.get_by_role("button", name="Karaoke", exact=True).click()
+        propose = p.get_by_role("button", name="Dopasuj do wokalu")
+        propose.click()
+        expect(p.get_by_text("Przesunięcie tekstu o 600 ms później.")).to_be_visible()
+        p.get_by_role("button", name="Odrzuć propozycje").click()
+        expect(p.get_by_label("Początek 1", exact=True)).to_have_value("0.25")
+        propose.click()
+        p.get_by_role("button", name="Zastosuj czasy słów").click()
+        expect(p.get_by_label("Początek 3", exact=True)).to_have_value("3.33")
+        self.assertEqual(self.puts, [])
+        p.get_by_role("button", name="Zapisz tekst", exact=True).click()
+        expect(p.get_by_text("Zapisano tekst karaoke.")).to_be_visible()
+        self.assertAlmostEqual(self.puts[0]["words"][1]["start"], 1.86)
 
     def test_soft_onset(self):
         self.events["vocals"] = [(1, 1.5, lambda t: 6000 * min(1, t / .1))]

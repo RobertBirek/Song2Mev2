@@ -69,7 +69,7 @@ export function VocalComparison({ project, info, alternative, select, original, 
 
   return <div className="audition">
     <strong>Wokal A/B · {formatTime(info.start)} – {formatTime(info.start + info.duration)}</strong>
-    <p>{info.similarity === null ? "W co najmniej jednej próbce głos jest bardzo cichy." :
+    <p>{info.similarity === null ? "Za mało wyraźnego wokalu do wiarygodnego porównania." :
       `Podobieństwo sygnałów wynosi ${info.similarity.toLocaleString("pl-PL")} w skali od −1 do 1.`}
       {" "}Posłuchaj obu wersji w pętli. Wybranego modelu użyjesz do całego utworu.</p>
     <button onClick={state === "playing" || state === "loading" ? stop : play}>

@@ -44,7 +44,7 @@ function compareWords(words: LyricWord[], reference: string[]) {
 }
 
 export function KaraokePanel({ projectId, words, setWords, duration, previewVocal, startVocalTiming, openDisplay, request, vocals }: Props) {
-  const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[] } | null>(null);
+  const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[]; offset: number } | null>(null);
   const adjusted = proposal?.source === words ? proposal.adjusted : null;
   const corrections = useMemo(() => adjusted?.flatMap((word, i) => word === words[i] ? [] : [i]) ?? [], [adjusted, words]);
   const [choice, setChoice] = useState(0);
@@ -136,10 +136,11 @@ export function KaraokePanel({ projectId, words, setWords, duration, previewVoca
     {!!words.length && vocals && <div className="karaoke-word-timing">
       <button disabled={busy} onClick={() => {
         setMessage(""); setError(""); setChoice(0);
-        setProposal({ source: words, adjusted: alignVocals(vocals, words) });
+        setProposal({ source: words, ...alignVocals(vocals, words) });
       }}>Dopasuj do wokalu</button>
-      <small>Wyszukaj wejścia i pauzy do 0,25 s od granic słów. Sprawdź propozycję przed zapisem.</small>
+      <small>Sprawdź wspólne przesunięcie tekstu do 1,5 s i korekty granic słów do 0,25 s.</small>
       {adjusted && (corrections.length ? <>
+        {proposal && proposal.offset !== 0 && <strong role="status">Przesunięcie tekstu o {Math.round(Math.abs(proposal.offset) * 1000)} ms {proposal.offset > 0 ? "później" : "wcześniej"}.</strong>}
         <label>Zmiany ({corrections.length}) <select aria-label="Propozycje czasów" value={choice}
           onChange={e => setChoice(Number(e.target.value))}>
           {corrections.map((index, i) => <option key={index} value={i}>{index + 1}. {words[index].text.slice(0, 20)}</option>)}

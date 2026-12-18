@@ -1324,7 +1324,7 @@ function App() {
                       body: JSON.stringify({ stem_count: 4, model: "audition" }) });
                     await refresh();
                   })}>Porównaj modele wokalu</button>
-                  <p>Oba modele przetworzą ten sam głośny fragment (do 12 s). Możesz pominąć odsłuch i od razu rozdzielić utwór.</p>
+                  <p>Aplikacja poszuka fragmentu ze śpiewem (do 12 s) i porówna oba modele. Możesz pominąć odsłuch i od razu rozdzielić utwór.</p>
               <label className="vocal-model"><input type="checkbox" disabled={!!busy}
                 checked={alternativeVocals} onChange={event => setAlternativeVocals(event.target.checked)} />
                 Alternatywna separacja wokalu (HTDemucs 6s)</label></>}

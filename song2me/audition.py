@@ -31,22 +31,65 @@ def read_audition(folder):
         return None
 
 
-def excerpt(decoded):
+def candidate_starts(decoded):
+    """Rank distinct windows by sustained mid-channel energy in the voice band."""
     import numpy as np
 
-    # Scan at most one second at a time even for a ten-minute source.
+    # 50 ms frames. Keep one second of PCM in memory during the scan.
+    levels = []
+    window = np.hanning(RATE // 20)
     with wave.open(str(decoded)) as source:
-        power = []
-        for _ in range(source.getnframes() // RATE):
-            block = np.frombuffer(source.readframes(RATE), dtype="<i2").astype(np.float32)
-            power.append(float(np.mean(block ** 2)))
-        start = max(range(max(1, len(power) - SECONDS + 1)), key=lambda i: sum(power[i:i + SECONDS]))
+        seconds = source.getnframes() // RATE
+        if seconds <= SECONDS:
+            return [0]
+        for _ in range(seconds):
+            block = np.frombuffer(source.readframes(RATE), dtype="<i2").astype(np.float32).reshape(20, -1, 2)
+            power = np.mean(block ** 2, axis=(1, 2))
+            spectrum = np.fft.rfft(block.mean(axis=2) * window, axis=1)
+            band = np.sum(np.abs(spectrum[:, 15:180]) ** 2, axis=1)  # 300–3580 Hz
+            levels.append((power, band))
+
+    power, band = np.moveaxis(np.asarray(levels), 1, 0)
+    # Downweight fades and silence. Average the ratios across frames so a
+    # single loud transient cannot dominate the entire preview.
+    score = np.sqrt(band / (power + max(1., .03 * power.max()))).mean(axis=1)
+    ranked = np.convolve(score, np.ones(SECONDS), "valid")
+    loudest = int(np.argmax(np.convolve(power.mean(axis=1), np.ones(SECONDS), "valid")))
+    candidates = []
+    for _ in range(2):
+        index = int(np.argmax(ranked))
+        if ranked[index] <= 0:
+            break
+        candidates.append(index)
+        ranked[max(0, index - SECONDS + 1):index + SECONDS] = 0
+    # The voice can be panned or out of phase. Keep the loudest mix as a fallback.
+    if all(abs(loudest - index) >= SECONDS // 2 for index in candidates):
+        candidates.append(loudest)
+    return candidates
+
+
+def excerpt(decoded, start):
+    import numpy as np
+
+    with wave.open(str(decoded)) as source:
         source.setpos(start * RATE)
         samples = np.frombuffer(source.readframes(SECONDS * RATE), dtype="<i2")
     audio = samples.reshape(-1, 2).T.astype(np.float32) / 32768
     if not audio.any():
         raise ValueError("Brak sygnału.")
-    return start, audio
+    return audio
+
+
+def vocal_coverage(audio, voice):
+    """Fraction of 200 ms blocks with a substantial estimated vocal part."""
+    import numpy as np
+
+    def power(x):
+        size = min(RATE // 5, x.shape[1])
+        return np.mean(x[:, :x.shape[1] // size * size].reshape(2, -1, size) ** 2, axis=(0, 2))
+
+    mix, vocals = power(audio), power(voice)
+    return float(np.mean(vocals > np.maximum(.016 * mix, 1e-6)))
 
 
 def compare_vocals(folder, decoded):
@@ -55,17 +98,30 @@ def compare_vocals(folder, decoded):
     import torch
     from demucs.api import Separator
 
-    start, audio = excerpt(decoded)
-    vocals = []
-    for model in ("htdemucs", "htdemucs_6s"):
-        separator = Separator(model=model, device="cpu", shifts=0, jobs=0)
-        _, tracks = separator.separate_tensor(torch.from_numpy(audio.copy()), RATE)
+    def estimate(separator, samples):
+        _, tracks = separator.separate_tensor(torch.from_numpy(samples.copy()), RATE)
         voice = tracks["vocals"].detach().numpy().copy()
-        if voice.shape != audio.shape or not np.isfinite(voice).all():
+        if voice.shape != samples.shape or not np.isfinite(voice).all():
             raise ValueError("Niepoprawna próbka wokalu.")
-        vocals.append(voice)
-        del tracks, separator
-        gc.collect()
+        return voice
+
+    starts = candidate_starts(decoded)
+    first = Separator(model="htdemucs", device="cpu", shifts=0, jobs=0)
+    best = -1
+    for candidate in starts:
+        samples = excerpt(decoded, candidate)
+        voice = estimate(first, samples)
+        coverage = vocal_coverage(samples, voice)
+        if coverage > best:
+            best, start, audio, primary = coverage, candidate, samples, voice
+        if best >= .7:
+            break
+    del first
+    gc.collect()
+    second = Separator(model="htdemucs_6s", device="cpu", shifts=0, jobs=0)
+    vocals = [primary, estimate(second, audio)]
+    del second
+    gc.collect()
 
     # Same headroom for both versions. Avoid scoring near-silent estimates.
     gain = 32767 / max(1., *(float(np.max(np.abs(v))) for v in vocals))
@@ -75,7 +131,7 @@ def compare_vocals(folder, decoded):
             target.writeframes(np.rint(voice.T * gain).astype("<i2").tobytes())
     rms_a, rms_b = (float(np.sqrt(np.mean(v ** 2))) for v in vocals)
     similarity = None
-    if min(rms_a, rms_b) >= .001:
+    if min(rms_a, rms_b) >= .001 and max(best, vocal_coverage(audio, vocals[1])) >= .25:
         cosine = np.mean(vocals[0] * vocals[1]) / (rms_a * rms_b)
         similarity = round(float(np.clip(cosine, -1, 1)), 3)
     (folder / "audition.json").write_text(json.dumps({

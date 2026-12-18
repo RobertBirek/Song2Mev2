@@ -6,9 +6,15 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 
 Przed kliknięciem **Rozdziel ścieżki** możesz zaznaczyć **Alternatywna separacja wokalu (HTDemucs 6s)**. Warto ją wypróbować, gdy w wokalu słychać podkład. Wynik zależy od nagrania. Model szacuje też bas i perkusję, więc te partie mogą brzmieć inaczej. Oba warianty dają cztery ścieżki w mikserze. Gitara i pianino pozostają w „Pozostałych”. Możesz je później wydzielić osobno. Domyślnie działa dotychczasowy HTDemucs.
 
-Możesz też wybrać **Porównaj modele wokalu**. Po przygotowaniu próbek kliknij **Odtwórz próbki** i przełączaj A oraz B bez przerywania pętli. Przycisk wyróżniony kolorem wskazuje model, którego użyje **Rozdziel ścieżki**. Domyślnie jest to A (HTDemucs). Fragment trwa do 12 sekund. Jest wybierany według energii całego miksu, więc może zawierać solo instrumentalne. Wartość bliska 1 oznacza podobny przebieg obu sygnałów. Jakość głosu oceń ze słuchu.
+Możesz też wybrać **Porównaj modele wokalu**. Po przygotowaniu próbek kliknij **Odtwórz próbki** i przełączaj A oraz B bez przerywania pętli. Przycisk wyróżniony kolorem wskazuje model, którego użyje **Rozdziel ścieżki**. Domyślnie jest to A (HTDemucs). Fragment trwa do 12 sekund. Aplikacja szuka śpiewu w miksie, a HTDemucs sprawdza, jak długo słychać głos. Jeśli pierwsza próbka zawiera mało wokalu, analiza może potrwać dłużej, bo obejmie do trzech fragmentów. Przy zbyt słabym sygnale pomijamy wynik podobieństwa. Wartość bliska 1 oznacza podobny przebieg obu sygnałów. Jakość głosu oceń ze słuchu.
 
 Na telefonie przyciski odtwarzania i pętli pozostają widoczne podczas przewijania ścieżek w mikserze. Przy wysokości okna poniżej 520 px znajdziesz je pod mikserem.
+
+### Synchronizacja karaoke
+
+W panelu **Karaoke** wybierz **Dopasuj do wokalu**. Jeśli co najmniej trzy wejścia po pauzach wskazują zgodne przesunięcie, edytor zaproponuje przesunięcie całego tekstu do 1,5 s w obie strony. Osobno sprawdzi granice słów w zakresie 0,25 s. Przy ciągłym śpiewie i powtarzalnych frazach wskazanie właściwej granicy może wymagać ręcznej korekty.
+
+Wybierz słowo z listy zmian i użyj **Odsłuchaj propozycję**. Możesz odrzucić propozycję albo wybrać **Zastosuj czasy słów**. Dopiero **Zapisz tekst** zapisze zmiany w projekcie.
 
 ### Brzmienie miksu
 

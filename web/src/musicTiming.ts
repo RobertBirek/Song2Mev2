@@ -18,42 +18,83 @@ export function envelope(audio: AudioBuffer) {
   return levels;
 }
 
-// Snap only to sustained transitions between silence and singing near an
-// existing boundary. Continuous singing gives no reliable word boundary.
+// Detect a consistent time offset from independent phrase attacks. Each
+// phrase gets at most one vote per lag, even with multiple onsets nearby.
+function phraseOffset(words: LyricWord[], levels: Float32Array, duration: number) {
+  const radius = 150; // centiseconds
+  const scores = new Float32Array(2 * radius + 1);
+  let attacks = 0;
+  if (words.some((w, i) => !(w.start >= 0 && w.start < w.end && w.end <= duration)
+    || (i && words[i - 1].end > w.start))) return 0;
+  for (const [i, word] of words.entries()) {
+    if (i && word.start - words[i - 1].end < .3) continue;
+    attacks++;
+    const center = Math.round(word.start * 100);
+    const votes = new Float32Array(scores.length);
+    for (const frame of crossings(levels, center, radius, 1)) {
+      const lag = frame - center + radius;
+      for (let j = Math.max(0, lag - 9); j <= Math.min(scores.length - 1, lag + 9); j++) {
+        votes[j] = Math.max(votes[j], 1 - Math.abs(j - lag) / 10);
+      }
+    }
+    for (let j = 0; j < scores.length; j++) scores[j] += votes[j];
+  }
+  const best = Math.max(...scores), index = scores.indexOf(best);
+  if (attacks < 3 || best < Math.max(2.4, attacks * .6) || Math.abs(index - radius) < 5) return 0;
+  // Periodic or conflicting matches are ambiguous. Keep the local editor.
+  if (scores.some((score, j) => Math.abs(index - j) >= 20 && score >= best * .75)) return 0;
+  const offset = (index - radius) / 100;
+  return words[0].start + offset >= 0 && words.at(-1)!.end + offset <= duration ? offset : 0;
+}
+
+// A sustained transition between quiet and singing. The threshold is
+// relative to the local peak, with a floor to ignore separation residue.
+function crossings(levels: Float32Array, center: number, radius: number, direction: 1 | -1) {
+  const low = Math.max(7, center - radius), high = Math.min(levels.length - 8, center + radius);
+  const frames: number[] = [];
+  let peak = 0;
+  for (let i = low; i <= high; i++) peak = Math.max(peak, levels[i]);
+  if (peak < .008) return frames;
+  for (let i = low; i <= high; i++) {
+    const first = direction === 1 ? i : i - 1;
+    if (levels[first] < peak * .10 || levels[first - direction] >= peak * .10) continue;
+    let quiet = 0, loud = Infinity;
+    for (let j = 0; j < 4; j++) {
+      quiet = Math.max(quiet, levels[first - direction * (j + 4)]);
+      loud = Math.min(loud, levels[first + direction * (j + 2)]);
+    }
+    if (loud >= peak * .12 && quiet <= Math.min(peak * .08, loud * .3)) frames.push(i);
+  }
+  return frames;
+}
+
 export function alignVocals(audio: AudioBuffer, words: LyricWord[]) {
   const levels = envelope(audio);
+  const offset = phraseOffset(words, levels, audio.duration);
+  const shifted = offset ? words.map(w => ({
+    ...w, start: +(w.start + offset).toFixed(6), end: +(w.end + offset).toFixed(6),
+  })) : words;
+
   function boundary(time: number, direction: 1 | -1) {
-    const center = Math.round(time * 100);
-    const low = Math.max(7, center - 25), high = Math.min(levels.length - 8, center + 25);
-    let peak = 0;
-    for (let i = low; i <= high; i++) peak = Math.max(peak, levels[i]);
-    if (peak < .008) return time;
     let best = time, distance = Infinity;
-    for (let i = low; i <= high; i++) {
-      const first = direction === 1 ? i : i - 1;
-      // Allow a soft attack to build over 30 ms, but require a single
-      // threshold crossing so we don't trim the start of a loud vowel.
-      if (levels[first] < peak * .10 || levels[first - direction] >= peak * .10) continue;
-      let quiet = 0, loud = Infinity;
-      for (let j = 0; j < 4; j++) {
-        quiet = Math.max(quiet, levels[first - direction * (j + 4)]);
-        loud = Math.min(loud, levels[first + direction * (j + 2)]);
-      }
-      if (loud < peak * .12 || quiet > Math.min(peak * .08, loud * .3)) continue;
-      const delta = Math.abs(i / 100 - time);
-      if (delta < distance && delta <= .25) { best = i / 100; distance = delta; }
+    for (const frame of crossings(levels, Math.round(time * 100), 25, direction)) {
+      const delta = Math.abs(frame / 100 - time);
+      if (delta < distance && delta <= .25) { best = frame / 100; distance = delta; }
     }
     return distance < .015 ? time : best;
   }
-  return words.map((word, i) => {
-    const before = words[i - 1], after = words[i + 1];
-    const start = boundary(word.start, 1), end = boundary(word.end, -1);
-    if (end - start < .06 || (before && Math.min(start, word.start) < before.end)
-      || (after && Math.max(end, word.end) > after.start)) return word;
-    if (start === word.start && end === word.end) return word;
+
+  const adjusted = shifted.map((word, i) => {
+    const before = shifted[i - 1], after = shifted[i + 1];
+    let start = boundary(word.start, 1), end = boundary(word.end, -1);
+    // A collision on one side must not discard a valid edit on the other.
+    if (before && Math.min(start, word.start) < before.end) start = word.start;
+    if (after && Math.max(end, word.end) > after.start) end = word.end;
+    if (end - start < .06 || (start === word.start && end === word.end)) return word;
     return { ...word, start, end };
-  }).map((word, i, adjusted) =>
-    (adjusted[i - 1]?.end > word.start || adjusted[i + 1]?.start < word.end) ? words[i] : word);
+  }).map((word, i, edits) =>
+    (edits[i - 1]?.end > word.start || edits[i + 1]?.start < word.end) ? shifted[i] : word);
+  return { adjusted, offset };
 }
 
 export type Stroke = { direction: "↓" | "↑"; accent: boolean };

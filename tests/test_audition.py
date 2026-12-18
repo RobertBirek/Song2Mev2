@@ -11,7 +11,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from song2me.api import create_app
-from song2me.audition import RATE, TRACKS, compare_vocals, read_audition
+from song2me.audition import RATE, TRACKS, candidate_starts, compare_vocals, read_audition
 from song2me.store import Store
 from song2me.worker import run
 
@@ -32,21 +32,24 @@ class AuditionTest(unittest.TestCase):
         self.client.auth = ("song2me", "test")
         self.client.headers["X-Song2Me-Request"] = "1"
 
-    def audio(self, seconds=14):
+    def audio(self, seconds=14, active=1):
         with wave.open(str(self.original), "wb") as target:
             target.setparams((2, 2, RATE, 0, "NONE", ""))
-            target.writeframes(bytes(4 * RATE * (seconds - 1)))
-            target.writeframes(np.tile(np.array([3000, -3000], dtype="<i2"), RATE).tobytes())
+            target.writeframes(bytes(4 * RATE * (seconds - active)))
+            target.writeframes(np.tile(np.array([3000, -3000], dtype="<i2"), RATE * active).tobytes())
 
-    def compare(self):
-        models = []
+    def compare(self, silent_first=False):
+        models, inputs = [], []
 
         class FakeSeparator:
             def __init__(self, model, **kwargs):
                 models.append(model)
 
             def separate_tensor(self, audio, rate):
+                inputs.append(audio.copy())
                 result = audio.copy() * (1 if len(models) == 1 else -.25)
+                if silent_first and len(inputs) == 1:
+                    result.fill(0)
                 audio[:] = 0
                 return None, {"vocals": SimpleNamespace(detach=lambda: SimpleNamespace(numpy=lambda: result))}
 
@@ -55,8 +58,27 @@ class AuditionTest(unittest.TestCase):
             compare_vocals(self.folder, self.original)
         self.assertEqual(models, ["htdemucs", "htdemucs_6s"])
 
-    def test_preview_then_full_separation(self):
+        return inputs
+
+    def test_voice_band_over_louder_bass_and_retry_when_first_is_instrumental(self):
+        with wave.open(str(self.original), "wb") as target:
+            target.setparams((2, 2, RATE, 0, "NONE", ""))
+            for frequency, gain in [(60, 20000), (600, 8000), (850, 5000)]:
+                tone = (gain * np.sin(np.arange(RATE) * 2 * np.pi * frequency / RATE)).astype("<i2")
+                target.writeframes(np.repeat(tone, 2).tobytes() * 12)
+        self.assertEqual(candidate_starts(self.original), [12, 24, 0])
+        inputs = self.compare(silent_first=True)
+        self.assertEqual(len(inputs), 3)
+        self.assertEqual(read_audition(self.folder)["start"], 24)
+        np.testing.assert_array_equal(inputs[1], inputs[2])
+
+    def test_sparse_voice_skips_similarity(self):
         self.audio()
+        self.compare()
+        self.assertIsNone(read_audition(self.folder)["similarity"])
+
+    def test_preview_then_full_separation(self):
+        self.audio(active=6)
         self.assertFalse(self.store.enqueue(self.project, 6, "audition"))
         post = self.path + "/separate"
         sample = self.path + "/audition/"
