@@ -9,11 +9,43 @@ Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, b
 3. Dostosuj **Transpozycję odsłuchu** do głosu. Wybierz próg kapodastra, aby zmienić tylko pokazywane chwyty. Dla brzmiącego D z kapodastrem na II progu zagraj C. Diagram pokazuje struny od najgrubszej do najcieńszej, progi od kapodastra. Pianino zawsze pokazuje dźwięki odsłuchu.
 4. **Pobierz PDF** zapisuje tekst i symbole akordów z bieżącymi ustawieniami. Plik powstaje w przeglądarce z osadzoną czcionką Lato (SIL OFL 1.1, `web/public/Lato-LICENSE.txt`).
 
+### Tryb sceniczny
+
+Otwórz gotowy utwór w studiu i wybierz **Tryb sceniczny**. Jeśli korzystasz z drabinki tempa, najpierw ją zakończ. Wejście na scenę wstrzymuje odsłuch i wyłącza pętlę A–B. **Pełny ekran** ukrywa interfejs przeglądarki, jeśli urządzenie na to pozwala. Rozmiar słów i akordów zmienisz przyciskami **A− / A+**. Turkus oznacza bieżący chwyt i słowo, żółty zapowiada kolejny chwyt. Kliknij słowo lub akord, aby przejść do niego.
+
+W pauzie ustaw tempo i transpozycję w półtonach. Kapodaster zmienia wyświetlane chwyty. Przeglądarka zapamiętuje te trzy ustawienia osobno dla każdego projektu. Przy pierwszym wejściu scena przejmuje tempo i transpozycję miksera. Odliczanie to cztery uderzenia przed startem od początku utworu, zgodnie z BPM miksera (domyślnie 120) i wybranym tempem. Wznowienie w środku utworu jest natychmiastowe.
+
+Pedał Bluetooth powinien działać jak klawiatura: **spacja** włącza lub wstrzymuje podkład, **Page Up / Page Down** wybiera poprzedni lub następny gotowy utwór aktywnej setlisty. **Automatycznie dalej** po zakończeniu utworu wczytuje i uruchamia następny, a po ostatnim zatrzymuje odtwarzanie. Przed występem zapisz zmiany miksu, tekstu i akordów. **Wyjdź** zatrzymuje odsłuch i wraca do studia.
+
 ### Asystent gitarzysty
 
 W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik**. Zdejmij kapodaster i szarpnij jedną pustą strunę. Tryb **Auto** wybiera najbliższą strunę w stroju E2–A2–D3–G3–B3–E4 (A4 = 440 Hz). Jeśli gitara jest mocno rozstrojona, wybierz strunę ręcznie. Wskazanie „Nastrojona” oznacza odchylenie do 5 centów. Stroik analizuje sygnał lokalnie, bez zapisu. Rozpoczęcie odsłuchu, otwarcie nagrywania albo ukrycie karty wyłącza mikrofon stroika.
 
 Po dopasowaniu tonacji do głosu kliknij **Dobierz kapodaster**. Śpiewnik porówna progi 0–11, uwzględniając częstotliwość chwytów, puste struny, liczbę dociskanych strun i wysokość progu. Ustaw fizyczny kapodaster zgodnie z wyborem. **Łatwiejsze chwyty** pokazują otwarte lub skrócone warianty bez zmiany składników akordu. Graj tylko struny bez znaku ×. Możesz osobno zmienić próg i wrócić do pełnych diagramów.
+
+### Ćwiczenia offline (PWA)
+
+Otwórz Song2Me przez HTTPS. W menu przeglądarki wybierz instalację aplikacji lub dodanie do ekranu początkowego. W uruchomionej aplikacji otwórz projekt, ustaw miks, tempo, tonację i A–B. Kliknij **Zapisz do ćwiczeń offline** i poczekaj na potwierdzenie. Zapis zawsze uwzględnia tempo i tonację odsłuchu. Kolejny zapis zastąpi poprzedni miks tego projektu.
+
+Wybierz **Offline** lub otwórz aplikację bez sieci. Możesz odtwarzać gotowy miks z tekstem, zwolnić go i powtarzać A–B. Edycja ścieżek i separacja wymagają połączenia. Kopie działają bez logowania w tym samym profilu przeglądarki. Usunięcie projektu z serwera nie usuwa ich z urządzeń. Użyj **Usuń z urządzenia** w odtwarzaczu. Wyczyszczenie danych witryny usuwa także nagrania i miksy offline.
+
+### Studio wielościeżkowe
+
+1. Ustaw tempo, tonację i poziomy podkładu w mikserze. W **Nagraj partię** zapisz podejście lub skorzystaj z wcześniejszych nagrań. Przy wybranych podejściach kliknij **Dodaj do miksu** (do czterech ścieżek).
+2. Wybierz cały utwór lub A–B w polu **Zakres nagrania**. Studio dopasowuje nagrania do osi utworu, uwzględniając ich tempo, tonację i zapisaną korektę czasu. Aktywna ścieżka zastępuje odpowiednią partię oryginału w całym zakresie. Gitara pozostaje w podkładzie, jeśli nie została wydzielona. Odznacz **Dodaj podkład**, żeby usłyszeć wyłącznie własne partie.
+3. Dla każdej ścieżki ustaw głośność, panoramę i efekty: barwę wysokich tonów, pogłos oraz kompresor. Kliknij **Odsłuchaj miks**. Przy dłuższych nagraniach przygotowanie odsłuchu może potrwać. Ścieżki, efekty, zakres, tempo i tonacja są zapamiętywane w tej przeglądarce. Po zmianie ustawień miksera możesz je przenieść do studia przyciskiem **Użyj bieżącego zakresu, tempa i tonacji miksera**. Poziomy podkładu i Master zawsze pochodzą z miksera. **Usuń z miksu** pozostawia nagranie na liście podejść.
+4. Aby dograć kolejną partię, załóż słuchawki, wybierz wokal lub gitarę i kliknij **Dograj do miksu**. Usłyszysz dotychczasowe ścieżki, a nowe podejście zapisze tylko mikrofon. Po nagraniu zapisz je i dodaj do miksu.
+5. **Pobierz wykonanie WAV** eksportuje miks stereo 44,1 kHz, 16 bitów w wybranym zakresie. Nagrania i efekty są przetwarzane lokalnie.
+
+### Nauczyciel gitary
+
+W **Tonacja i akordy** sprawdź i zapisz akordy utworu. Wybierz **Nagraj partię → Gitara**, zagraj w słuchawkach i kliknij **Oceń grę**. Możesz też wybrać wcześniej zapisane podejście gitarowe. Analiza odbywa się w przeglądarce. Porównuje brzmienie, nie układ palców: uwzględnia transpozycję, tempo i korektę czasu nagrania. Jeśli używasz kapodastra, graj chwyty ze śpiewnika.
+
+- **Akordy** — procent rozpoznanego czasu zgodny z zapisaną harmonią. Fragmenty bez oznaczeń są pomijane.
+- **Zmiany** — odsetek rozpoznanych przejść między kolejnymi akordami w granicach ±150 ms. Kreska oznacza brak zmian do oceny.
+- **Pokrycie** — część oznaczonego czasu, dla której udało się rozpoznać akord. Niskie pokrycie ogranicza wiarygodność wyniku. Najlepiej działają pełne chwyty bez śpiewu i dodatkowych instrumentów.
+
+Zapisz podejście, żeby zachować wynik w historii i wybrać **Ćwicz w pętli** przy trudnym przejściu.
 
 ### Nagrywanie wokalu i gitary
 
@@ -56,7 +88,25 @@ W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach.
 - `docker compose up -d --build` uruchamia API i jeden proces roboczy. Pierwsze zadanie może trwać dłużej ze względu na pobranie wag modelu do wolumenu `models`.
 - `SONG2ME_EXTENDED_HARMONY=1` w środowisku Compose udostępnia rozszerzone rozpoznawanie akordów. Najpierw zaktualizuj obraz workera, gdy kolejka jest pusta. LV Chordia korzysta z tej samej kolejki i analizuje ścieżki lokalnie, bez wysyłania nagrania. Po analizie trzeba wczytać propozycję do edytora i jawnie ją zapisać.
 - Limit importu: 100 MiB i 10 minut; jedno zadanie na raz. Czas i obecność ścieżki audio sprawdzamy przy imporcie, liczbę próbek dodatkowo podczas dekodowania. Każdy etap separacji 4s → 6s ma limit 60 minut. Biblioteka ma 5 miejsc (starsze projekty porównawcze zajmują dwa). Przy imporcie wymaga 1 GiB wolnego miejsca na nowy projekt oraz po 1 GiB na każdy trwający import i projekt oczekujący na separację lub przetwarzany.
-- `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite; kopie wykonuj razem, najlepiej przy zatrzymanym Song2Me.
+- `docker compose logs -f api worker` pokazuje stan usług. Wolumen `projects` zawiera audio i bazę SQLite.
+
+### Kopie projektów na VPS
+
+`deploy/song2me-backup.timer` uruchamia usługę codziennie o 05:30 czasu serwera. Skrypt tworzy kopię SQLite z WAL i katalogami projektów, odrzuca zmiany bazy podczas kopiowania i aktywne zadania. Systemd ponawia nieudaną próbę do trzech razy co 20 minut. Wymaga rezerwy 8 GiB poza miejscem na dwie kopie danych. Po odtworzeniu z `--verify`, kontroli SQLite, WAV i `restic check` zachowuje ostatnie 3 kopie, 7 dziennych i 4 tygodniowe.
+
+Repozytorium i hasło są lokalne. Przechowuj też niezależną kopię repozytorium i osobno hasło poza serwerem. Kopia nie zawiera `.env`, `.secrets`, modeli ani danych przeglądarki.
+
+Na nowym serwerze z Restic 0.16.4 i Pythonem 3.12 utwórz jako root prywatne katalogi `/etc/song2me` i `/opt/backups/song2me-restic` (0700), zapisz losowe hasło w `/etc/song2me/restic-password` (0600). Dla nowego repozytorium wykonaj `restic -r /opt/backups/song2me-restic -p /etc/song2me/restic-password init`. Z `/opt/song2me`:
+
+```sh
+install -m 644 deploy/song2me-backup.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl start song2me-backup.service
+journalctl -u song2me-backup.service -n 10
+systemctl enable --now song2me-backup.timer
+```
+
+Odtwarzanie: jako root ustaw `export RESTIC_REPOSITORY=/opt/backups/song2me-restic RESTIC_PASSWORD_FILE=/etc/song2me/restic-password`. Wybierz sprawdzony identyfikator z dziennika i `restic snapshots`. Użyj `restic restore ID --verify --target /ścieżka/do/pustego/katalogu`. Sprawdź `python3 -c 'from deploy.backup import verify, Path; print(verify(Path("/ścieżka/do/pustego/katalogu")))'`. Dopiero po kontroli zatrzymaj timer, usługę kopii i oba kontenery, zachowaj dotychczasowe dane, przenieś zawartość odtworzonego katalogu do pustego wolumenu `song2me_projects`, ustaw właściciela 10001:10001 rekurencyjnie. Uruchom `docker compose up -d --no-build --wait`, sprawdź projekty i włącz ponownie timer.
 
 ## Wersje i stan usług
 

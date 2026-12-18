@@ -52,6 +52,170 @@ class RecordingTest(unittest.TestCase):
         self.panel = p.get_by_role("dialog", name="Nagraj partię")
         self.start = self.panel.get_by_role("button", name="Rozpocznij nagrywanie")
 
+    def test_offline_practice(self):
+        p = self.page
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        save = p.get_by_role("button", name="Zapisz do ćwiczeń offline")
+        self.assertTrue(save.is_visible())
+        save.click()
+        expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
+        p.context.set_offline(True)
+        p.reload(wait_until="domcontentloaded")
+        expect(p.get_by_role("heading", name="Ćwiczenia offline")).to_be_visible()
+        expect(p.get_by_label("Zapisane miksy")).to_have_text("Próba.wav")
+        p.set_viewport_size({"width": 320, "height": 720})
+        self.assertTrue(p.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        p.locator("audio").evaluate("a=>a.play()")
+        p.wait_for_function("document.querySelector('audio').currentTime > 0.1")
+        p.get_by_label("Tempo").select_option("0.75")
+        self.assertEqual(p.locator("audio").evaluate("a=>a.playbackRate"), 0.75)
+        p.get_by_label("Powtarzaj A–B").check()
+        p.wait_for_function("document.querySelector('audio').currentTime >= 1")
+        p.locator("audio").evaluate("a=>a.currentTime=3.1")
+        p.wait_for_function("document.querySelector('audio').currentTime < 2")
+        p.on("dialog", lambda d: d.accept())
+        p.get_by_role("button", name="Usuń z urządzenia").click()
+        expect(p.get_by_text("Brak zapisanych miksów.")).to_be_visible()
+        p.reload()
+        expect(p.locator("audio")).to_have_count(0)
+
+    def studio(self):
+        p = self.page
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.evaluate("""() => new Promise((resolve,reject) => {
+          const req=indexedDB.open('song2me-takes',2);
+          req.onsuccess=()=>{
+            const db=req.result, tx=db.transaction('takes','readwrite');
+            for(const [name,part,start,tempo,semitones,hz,shift] of [
+              ['Głos','vocals',1,1,0,440,100], ['Rytm','guitar',2,0.75,2,330*2**(2/12),0]
+            ]){
+              const samples=Float32Array.from({length:44100/tempo},(_,i)=>0.22*Math.sin(2*Math.PI*hz*i/44100));
+              tx.objectStore('takes').add({name,part,start,end:start+1,tempo,semitones,samples,shift,gain:1,latency:0},
+                ['test',name,name]);
+            }
+            tx.oncomplete=()=>{db.close();resolve()};tx.onabort=reject;
+          }
+        })""")
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        d = self.panel
+        d.get_by_role("button", name="Głos", exact=True).wait_for()
+        for name in ["Głos", "Rytm"]:
+            add = d.get_by_role("button", name=f"Dodaj do miksu: {name}")
+            self.assertTrue(add.is_visible())
+            add.click()
+        return d.get_by_role("region", name="Studio wielościeżkowe")
+
+    def export_studio(self, studio):
+        with self.page.expect_download(timeout=30000) as downloaded:
+            studio.get_by_role("button", name="Pobierz wykonanie WAV").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual((output.getnchannels(), output.getframerate()), (2, 44100))
+            n = output.getnframes()
+            pcm = struct.unpack(f"<{2*n}h", output.readframes(n))
+        return pcm[::2], pcm[1::2]
+
+    def test_studio_stereo_timeline_and_backing(self):
+        s = self.studio()
+        s.get_by_label("Panorama: Głos").fill("-1")
+        s.get_by_label("Panorama: Rytm").fill("1")
+        s.get_by_label("Dodaj podkład").uncheck()
+        left, right = self.export_studio(s)
+        self.assertEqual(len(left), 44100 * 5)
+        self.assertEqual(max(map(abs, left[:48000])), 0)
+        self.assertGreater(max(left[49000:54000]), 6000)
+        self.assertEqual(max(map(abs, left[89000:])), 0)
+        self.assertLess(max(map(abs, right[:86000])), 5)
+        tone = right[99225:121275]
+        self.assertGreater(max(tone), 3000)
+        self.assertAlmostEqual(sum(a < 0 <= b for a, b in zip(tone, tone[1:])), 165, delta=5)
+        s.get_by_label("Dodaj podkład").check()
+        left, right = self.export_studio(s)
+        # One 220 Hz backing stem, not the original voice as well.
+        self.assertAlmostEqual(max(left[5000:12000]), 5000, delta=100)
+        self.assertAlmostEqual(max(right[5000:12000]), 5000, delta=100)
+        self.assertEqual(self.page.evaluate("mics.length"), 0)
+
+    def test_studio_effects_fragment_and_persistence(self):
+        p, d, s = self.page, self.panel, self.studio()
+        d.get_by_label("Zakres nagrania").select_option("fragment")
+        s.get_by_label("Dodaj podkład").uncheck()
+        s.get_by_label("Wycisz: Rytm").check()
+        s.get_by_text("Efekty: Głos").click()
+        s.get_by_label("Pogłos: Głos").fill("0.5")
+        s.get_by_label("Barwa: Głos").fill("4")
+        s.get_by_label("Kompresor: Głos").check()
+        left, right = self.export_studio(s)
+        self.assertEqual(len(left), 88200)
+        self.assertGreater(max(map(abs, left[46000:51000])), 50)
+        p.set_viewport_size({"width": 320, "height": 780})
+        self.assertTrue(d.evaluate("el=>el.scrollWidth<=el.clientWidth"))
+        d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        expect(s.get_by_label("Wycisz: Rytm")).to_be_checked()
+        expect(s.get_by_label("Pogłos: Głos")).to_have_value("0.5")
+        restored, _ = self.export_studio(s)
+        self.assertEqual(len(restored), 88200)
+        s.get_by_label("Usuń z miksu: Głos").click()
+        expect(d.get_by_role("button", name="Głos", exact=True)).to_be_visible()
+        expect(s.get_by_label("Usuń z miksu: Głos")).to_have_count(0)
+
+    def test_studio_solo_substitution(self):
+        p = self.page
+        self.studio()
+        p.route("**/api/projects", lambda r: r.fulfill(json=[{
+            "id": "test", "name": "Próba.wav", "status": "ready", "stem_count": 16,
+            "mix": {"start": 1, "end": 3, "tracks": {"a_vocals": {"gain": 1, "solo": True, "mute": False}}},
+        }]))
+        silent = io.BytesIO()
+        with wave.open(silent, "wb") as target:
+            target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            target.writeframes(bytes(80000))
+        p.route("**/stems/*", lambda r: r.fallback() if "a_other" in r.request.url else
+                r.fulfill(body=silent.getvalue(), content_type="audio/wav"))
+        p.reload(wait_until="domcontentloaded")
+        p.get_by_role("button", name="Otwórz", exact=True).first.click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        s = self.panel.get_by_role("region", name="Studio wielościeżkowe")
+        left, _ = self.export_studio(s)
+        self.assertLess(max(map(abs, left[:44000])), 5)
+
+    def test_studio_recall_transposed_slow_session(self):
+        p, d = self.page, self.panel
+        d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
+        p.get_by_label("Transpozycja odsłuchu", exact=True).select_option("2")
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        s = self.studio()
+        s.get_by_label("Dodaj podkład").uncheck()
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        left, _ = self.export_studio(s)
+        self.assertEqual(len(left), 294000)
+        tone = left[73500:107310]
+        self.assertAlmostEqual(sum(a < 0 <= b for a, b in zip(tone, tone[1:])), 379, delta=7)
+        s.get_by_role("button", name="Użyj bieżącego zakresu", exact=False).click()
+        expect(s).to_contain_text("100% tempa")
+
+    def test_studio_preview_stop_and_overdub(self):
+        p, d, s = self.page, self.panel, self.studio()
+        d.get_by_label("Zakres nagrania").select_option("fragment")
+        s.get_by_role("button", name="Odsłuchaj miks").click()
+        stop = s.get_by_role("button", name="Zatrzymaj miks")
+        expect(stop).to_be_visible(timeout=20000)
+        expect(self.start).to_be_disabled()
+        stop.click()
+        self.assertEqual(p.evaluate("mics.length"), 0)
+        s.get_by_role("button", name="Dograj do miksu").click()
+        expect(d.get_by_role("button", name="Zapisz podejście")).to_be_enabled(timeout=30000)
+        self.assertEqual(p.evaluate("mics.map(t=>t.readyState)"), ["ended"])
+        with p.expect_download() as downloaded:
+            d.get_by_role("button", name="Pobierz nagranie WAV").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual(output.getnframes(), 88200)
+            samples = struct.unpack("<176400h", output.readframes(88200))[::2]
+            tone = samples[22050:66150]
+            self.assertAlmostEqual(sum(a < 0 <= b for a, b in zip(tone, tone[1:])), 440, delta=6)
+
     def test_fragment_capture_comparison_storage_and_download(self):
         p, d = self.page, self.panel
         self.assertEqual(p.evaluate("mics.length"), 0)

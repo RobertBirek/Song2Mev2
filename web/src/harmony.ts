@@ -60,16 +60,14 @@ function bestKey(total: Float64Array) {
     uncertain: scores[0].score < 0.65 || scores[0].score - scores[1].score < 0.09 };
 }
 
-export function analyzeHarmony(samples: Float32Array, sampleRate: number): Harmony {
+export function spectrum(samples: Float32Array, sampleRate: number) {
   const fft = new FFT(size);
   const input = new Float64Array(size);
   const output = fft.createComplexArray();
   const taper = input.map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (size - 1)));
   const magnitude = new Float64Array(Math.ceil(1700 * size / sampleRate));
-  const total = new Float64Array(12);
-  const detected: string[] = [];
-  for (let time = 0; time * sampleRate < samples.length; time += step) {
-    const start = Math.round((time + step / 2) * sampleRate) - size / 2;
+  return (center: number) => {
+    const start = Math.round(center * sampleRate) - size / 2;
     for (let i = 0; i < size; i++) input[i] = (samples[start + i] ?? 0) * taper[i];
     fft.realTransform(output, input);
     let peak = 0;
@@ -79,6 +77,7 @@ export function analyzeHarmony(samples: Float32Array, sampleRate: number): Harmo
     }
     const chroma = new Float64Array(12);
     const bass = new Float64Array(12);
+    let fundamental = 0, polyphonic = false;
     for (let bin = Math.ceil(45 * size / sampleRate); bin < magnitude.length - 1; bin++) {
       const left = magnitude[bin - 1], middle = magnitude[bin], right = magnitude[bin + 1];
       if (middle < Math.max(0.35, peak * 0.09) || middle <= left || middle <= right) continue;
@@ -88,10 +87,27 @@ export function analyzeHarmony(samples: Float32Array, sampleRate: number): Harmo
       if (Math.abs(note - Math.round(note)) > 0.42) continue;
       const pitch = Math.round(note) % 12;
       const strength = middle / peak / Math.sqrt(Math.max(1, hz / 200));
+      if (strength >= 0.19) {
+        if (!fundamental) fundamental = hz;
+        // One vibrating string can supply root, fifth and major third
+        // through its first five harmonics alone.
+        const multiple = Math.round(hz / fundamental);
+        if (Math.abs(hz - multiple * fundamental) > Math.max(2, hz * 0.015)) polyphonic = true;
+      }
       chroma[pitch] = Math.max(chroma[pitch], strength);
       if (hz < 200) bass[pitch] = Math.max(bass[pitch], strength);
     }
     const energy = chroma.reduce((sum, value) => sum + value, 0);
+    return { chroma, bass, energy, polyphonic };
+  };
+}
+
+export function analyzeHarmony(samples: Float32Array, sampleRate: number): Harmony {
+  const frame = spectrum(samples, sampleRate);
+  const total = new Float64Array(12);
+  const detected: string[] = [];
+  for (let time = 0; time * sampleRate < samples.length; time += step) {
+    const { chroma, bass, energy } = frame(time + step / 2);
     let chord = "";
     let best = 0.55;
     if (energy) {

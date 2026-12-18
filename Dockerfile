@@ -3,7 +3,7 @@ WORKDIR /build
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+RUN npm run build && chmod -R a+rX dist
 
 FROM python:3.12-slim AS api
 WORKDIR /app
@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY song2me/ song2me/
 COPY --from=frontend /build/dist /app/web
 USER 10001:10001
+RUN python -c "from pathlib import Path; [p.open('rb').close() for p in Path('/app/web').rglob('*') if p.is_file()]"
 CMD ["uvicorn", "song2me.api:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM python:3.12-slim AS worker

@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Buffers, TrackId } from "./audio";
 import { chordNames, guitarShape, editableChords, transpose } from "./harmony";
 import { Songbook, type SongbookControls } from "./Songbook";
+import { Stage, type StageControls } from "./Stage";
 import type { Harmony } from "./harmony";
 
 type Props = {
   projectId: string;
   editorOpen: boolean;
   book?: SongbookControls;
+  stage?: StageControls;
   buffers: Buffers;
   duration: number;
   time: number;
@@ -49,7 +51,7 @@ function analysisInput(buffers: Buffers) {
   return { samples, sampleRate: rate / stride };
 }
 
-export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request, editorOpen, book }: Props) {
+export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request, editorOpen, book, stage }: Props) {
   const [draft, setDraft] = useState<Harmony | null>(null);
   const [picked, setPicked] = useState<Harmony["changes"][number] | null>(null);
   const [undo, setUndo] = useState<{ changes: Harmony["changes"]; time: number } | null>(null);
@@ -142,7 +144,7 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
     } finally { setBusy(false); }
   }
 
-  const changes = draft?.changes ?? [];
+  const changes = draft?.changes ?? empty.changes;
   const current = changes.reduce((index, item, i) => item.time <= time ? i : index, -1);
   const chord = transpose(changes[current]?.chord ?? "", semitones);
   const valid = changes.every(({ time }, index) => time >= 0 && time < duration && (!index || time > changes[index - 1].time));
@@ -183,6 +185,8 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
   }), [selected, busy, valid, message, warning, error, changes, undo, draft, duration, request, path]);
 
   return <>
+    {stage && <Stage {...stage} changes={changes} ready={!!draft || !!error} error={stage.error || error}
+      time={time} duration={duration} seek={seek} />}
     {book && (draft ? <Songbook {...book} changes={changes} time={time} semitones={semitones} seek={seek}
       timing={timing} />
       : <p role="status">{error || "Wczytywanie śpiewnika…"}</p>)}

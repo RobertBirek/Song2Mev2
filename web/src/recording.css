@@ -14,3 +14,13 @@
 .recording [aria-pressed=true]{border-color:var(--teal);color:var(--teal);opacity:1}
 .recording [role=alert]{color:#ffb4ad}
 .recording progress{width:100%;accent-color:var(--teal)}
+.multitrack fieldset{margin:16px 0;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0;background:#121927}
+.multitrack legend,.multitrack summary{max-width:100%;overflow-wrap:anywhere}
+.multitrack legend{color:var(--teal);font-weight:600;padding:0 6px}
+.multitrack summary{cursor:pointer;padding:8px 0;font-size:.88rem}
+.lane-time{position:relative;height:7px;background:#30394a;border-radius:4px;overflow:hidden}
+.lane-time i{position:absolute;height:100%;background:var(--teal)}
+.lane-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px 24px}
+.lane-controls label{justify-content:space-between}
+.lane-controls input{width:100%;margin:0}
+.multitrack .take-row button[aria-label]{margin-left:auto}

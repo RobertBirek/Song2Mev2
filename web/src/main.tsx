@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
+import { savePractice } from "./offlinePractice";
 import { BeatGrid, RhythmPanel } from "./RhythmPanel";
 import { defaultRhythm, snapBar, type Rhythm } from "./beat";
 import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
+import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
 import { clearTakes } from "./takeStorage";
+import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
 import { RiffCoach } from "./RiffCoach";
 import { clearResults, resultKey, type PracticeBlock } from "./riffProgress";
@@ -127,6 +130,8 @@ function App() {
   const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [harmonyOpen, setHarmonyOpen] = useState(false);
   const [bookOpen, setBookOpen] = useState(false);
+  const [concert, setConcert] = useState<Concert | null>(null);
+  const [beats, setBeats] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
   const [riffOpen, setRiffOpen] = useState(false);
   const [session, setSession] = useState<{ parts: Section[]; instrument: RiffInstrument | null } | null>(null);
@@ -305,6 +310,7 @@ function App() {
         return;
       }
       const position = player.time;
+      if (concert) setBeats(player.remainingBeats);
       setTime(position);
       if (position >= player.duration) {
         player.pause();
@@ -315,7 +321,7 @@ function App() {
     }
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing]);
+  }, [playing, concert]);
 
   async function action(label: string, run: () => Promise<void>) {
     setBusy(label);
@@ -390,7 +396,7 @@ function App() {
     setRiffOpen(true);
   }
 
-  async function open(project: Project, target?: SetlistTarget | PracticeBlock) {
+  async function open(project: Project, target?: SetlistTarget | PracticeBlock, nextConcert?: Concert) {
     const sameProject = active?.id === project.id;
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
     if (sameProject && project.refinement?.status === active?.refinement?.status) {
@@ -414,6 +420,12 @@ function App() {
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
       }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
       const player = new Player(audio, buffers);
+      if (nextConcert) {
+        await prepareStage(player, nextConcert, controller.signal);
+        if (controller.signal.aborted) { player.dispose(); return; }
+        setConcert(nextConcert);
+        setBeats(0);
+      }
       if (sameProject) player.setRhythm(rhythm);
       else {
         setRhythm(defaultRhythm);
@@ -639,12 +651,17 @@ function App() {
     setPlaying(player.playing);
   }
 
-  async function download(fragment: boolean) {
+  async function download(fragment: boolean, offline = false) {
     if (!engine.current || !mix || !active) return;
     const { buffers, tempo, semitones } = engine.current;
-    const blob = practiceExport
+    const blob = practiceExport || offline
       ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones)
       : await exportWav(buffers, mix, fragment);
+    if (offline) {
+      await savePractice(active.id, active.name, blob, words, mix.start, mix.end, tempo, semitones);
+      setMessage("Miks zapisany na tym urządzeniu. Otwórz Ćwiczenia offline.");
+      return;
+    }
     const suffix = practiceExport ? `-${Math.round(tempo * 100)}pct-${semitones}st` : "";
     downloadBlob(blob, `${active.name.replace(/\.[^.]+$/, "")}-${fragment ? "fragment" : "podklad"}${suffix}.wav`);
   }
@@ -660,6 +677,7 @@ function App() {
     await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
     clearResults(project.id);
     void clearTakes(project.id).catch(() => setError("Nie udało się usunąć lokalnych nagrań projektu."));
+    try { localStorage.removeItem(studioKey(project.id)); } catch { /* Local storage is optional. */ }
     if (previewId === project.id) setPreviewId(null);
     if (active?.id === project.id) {
       engine.current?.dispose();
@@ -722,6 +740,52 @@ function App() {
   const setlistPosition = setlistProjects.findIndex(({ id }) => id === active?.id);
   const nextProject = setlistPosition >= 0 ? setlistProjects[setlistPosition + 1] : undefined;
 
+  async function prepareStage(player: Player, sound: Sound, signal?: AbortSignal) {
+    if (player.tempo === sound.tempo && player.semitones === sound.semitones) return;
+    const correction = await player.prepareTempo(sound.tempo, sound.semitones);
+    if (signal?.aborted || !mix) { correction?.node.port.close(); return; }
+    player.semitones = sound.semitones;
+    player.setTempo(sound.tempo, correction, mix, false);
+  }
+
+  function enterStage() {
+    const player = engine.current;
+    if (!active || !player || busy || player.practiceProgress) return;
+    player.pause();
+    setTime(player.time);
+    setPlaying(false);
+    const sound = readSound(active.id, player.tempo, player.semitones);
+    void action(tempoBusy, async () => {
+      await prepareStage(player, sound);
+      if (engine.current !== player) return;
+      setLoop(false);
+      setBeats(0);
+      setConcert({ ...sound, auto: false, count: true, size: 36, autoplay: false });
+    });
+  }
+
+  function stageToggle() {
+    const player = engine.current;
+    if (busy || !player || !mix || !concert) return;
+    if (player.playing) player.pause();
+    else {
+      const start = player.time >= player.duration ? 0 : player.time;
+      player.play(start, mix, false, concert.count && start === 0 ? rhythm.bpm : null);
+    }
+    setBeats(0);
+    setPlaying(player.playing);
+    setTime(player.time);
+  }
+
+  function moveStage(direction: number, autoplay: boolean) {
+    if (!concert || busy || setlistPosition < 0) return;
+    const entry = setlistProjects[setlistPosition + direction];
+    const project = entry && projectsById.get(entry.id);
+    if (!project) return;
+    void action(`Wczytywanie: ${project.name}`, () => open(project, undefined,
+      { ...concert, ...readSound(project.id), autoplay }));
+  }
+
   function downloadSetlist(matchLevel: boolean) {
     const songs = setlist.flatMap((id) => {
       const project = projectsById.get(id);
@@ -772,6 +836,7 @@ function App() {
          <button aria-current={view === "projects" ? "page" : undefined} onClick={() => { engine.current?.pause(); setPlaying(false); setView("projects"); }}><span aria-hidden="true">▤</span> Projekty <small aria-hidden="true">{projects.length}</small></button>
          <button aria-current={view === "setlist" ? "page" : undefined} onClick={() => setView("setlist")}><span aria-hidden="true">♫</span> Setlista</button>
         <button aria-current={view === "practice" ? "page" : undefined} onClick={() => setView("practice")}><span aria-hidden="true">◈</span> Ćwiczenia</button>
+        <button onClick={() => location.assign("/offline.html")}><span aria-hidden="true">↓</span> Offline</button>
       </nav>
       <div className="side-bottom"><span className="online-dot" /> Prywatne studio <small>Twoja muzyka, Twoje tempo.</small></div>
     </aside>
@@ -878,6 +943,10 @@ function App() {
             <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</button>
               <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => void action("Eksport fragmentu…", () => download(true))}>Pobierz A–B</button>
               <button className="primary" disabled={!!busy} onClick={() => void action("Eksport WAV…", () => download(false))}>↓ Pobierz cały miks</button></div></div>
+            <div className="offline-save">
+              <button disabled={!!busy} onClick={() => void action("Zapisywanie na urządzeniu…", () => download(false, true))}>Zapisz do ćwiczeń offline</button>
+              <small>Zapisuje cały miks, tempo, tonację, tekst i A–B w tej przeglądarce. Zastępuje poprzednią kopię utworu. Dostęp bez logowania na tym urządzeniu.</small>
+            </div>
           {active.stem_count === 4 && (() => {
             const latest = projects.find((project) => project.id === active.id) ?? active;
             const state = latest.refinement?.status ?? "none";
@@ -904,6 +973,7 @@ function App() {
            </div>}
             <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
              <button type="button" onClick={() => setBookOpen(!bookOpen)} aria-expanded={bookOpen}>Śpiewnik</button>
+             <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={enterStage}>Tryb sceniczny</button>
              <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={() => {
                engine.current?.pause();
                setPlaying(false);
@@ -923,11 +993,32 @@ function App() {
                   updateLoop(true, { ...mix, start, end }, start);
                 }}
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
-             {(harmonyOpen || bookOpen) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+             {(harmonyOpen || bookOpen || concert) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+               stage={concert ? {
+                 project: active.id, title: active.name.replace(/\.[^.]+$/, ""), words, playing, concert, beats: playing ? beats : 0, busy, error,
+                 position: setlistPosition < 0 ? "" : `${setlistPosition + 1}/${setlistProjects.length}`,
+                 previous: setlistProjects[setlistPosition - 1]?.name, next: nextProject?.name,
+                 move: moveStage, toggle: stageToggle,
+                 cancel: loadingProject ? () => pendingLoad.current?.abort() : undefined,
+                 update: settings => {
+                   if (settings.tempo === concert.tempo && settings.semitones === concert.semitones) setConcert(settings);
+                   else void action(tempoBusy, async () => {
+                     await prepareStage(engine.current!, settings);
+                     setConcert(settings);
+                   });
+                 },
+                 exit: () => {
+                   engine.current?.pause();
+                   setTime(engine.current?.time ?? 0);
+                   setPlaying(false);
+                   setConcert(null);
+                   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+                 },
+               } : undefined}
                editorOpen={harmonyOpen} book={bookOpen ? {
                   tempo: engine.current.tempo, rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
-                  recordingOpen: recordOpen,
+                  recordingOpen: recordOpen || !!concert,
                   disabled: !playing && busy === tempoBusy,
                   listen: position => {
                     const player = engine.current!;

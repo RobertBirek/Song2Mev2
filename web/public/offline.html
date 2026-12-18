@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14283a">
+<title>Song2Me · Ćwiczenia offline</title>
+<style>
+  :root{color-scheme:dark;background:#14283a;color:#fff7e6;font:1rem/1.5 system-ui,sans-serif;accent-color:#64e4cf}
+  body{max-width:52rem;margin:auto;padding:clamp(16px,4vw,36px);overflow-wrap:anywhere}
+  header,.controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+  header{border-bottom:1px solid #456078;padding-bottom:16px}
+  a,strong,.current{color:#64e4cf}
+  strong{font-size:1.35rem}
+  h1{font-size:clamp(1.5rem,5vw,2rem);letter-spacing:-.04em}
+  small,p{color:#bbccdc}
+  button,select{background:#14283a;color:inherit;border:1px solid #456078;border-radius:8px;font:inherit;padding:10px;cursor:pointer}
+  #songs{width:100%;text-overflow:ellipsis}
+  #stage{min-height:32vh;display:grid;align-content:center;text-align:center;padding:1rem 0}
+  #line{font:bold clamp(1.6rem,6vw,3.8rem)/1.2 Georgia,serif}
+  #next{font-size:clamp(1rem,3vw,1.5rem)}
+  audio{width:100%;margin-bottom:1rem}
+  input{width:18px;height:18px;vertical-align:middle}
+  footer{margin-top:24px;border-top:1px solid #456078;padding-top:16px}
+</style>
+<header><strong>∿ song2me</strong><a href="/">Wróć do studia online</a></header>
+<main>
+  <h1>Ćwiczenia offline</h1>
+  <p id="status" role="status">Otwieranie biblioteki…</p>
+  <section hidden>
+    <select id="songs" aria-label="Zapisane miksy"></select>
+    <small id="info"></small>
+    <div id="stage"><div id="line"></div><p id="next"></p></div>
+    <div id="player"></div>
+    <div class="controls">
+      <label>Tempo <select id="speed">
+        <option value="0.6">60%</option><option value="0.75">75%</option>
+        <option value="0.9">90%</option><option value="1" selected>100%</option>
+      </select></label>
+      <label><input id="loop" type="checkbox"> Powtarzaj A–B <small id="bounds"></small></label>
+    </div>
+    <footer><button id="remove">Usuń z urządzenia</button></footer>
+  </section>
+  <p>W studiu wybierz „Zapisz do ćwiczeń offline”. Kopie są dostępne w tej przeglądarce, również po usunięciu projektu z serwera.</p>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const section = document.querySelector("section");
+  const songs = $("songs"), speed = $("speed"), loop = $("loop");
+  const request = indexedDB.open("song2me-practice", 1);
+  const failure = () => { $("status").textContent = "Sprawdź dostęp do pamięci przeglądarki."; };
+  request.onupgradeneeded = () => request.result.createObjectStore("mixes");
+  request.onerror = failure;
+  request.onsuccess = () => {
+    const db = request.result;
+    db.onerror = failure;
+    const rows = db.transaction("mixes").objectStore("mixes").openCursor();
+    const library = new Map();
+    rows.onsuccess = () => {
+      const row = rows.result;
+      if (row) {
+        library.set(row.key, row.value);
+        songs.add(new Option(row.value.name, row.key));
+        row.continue();
+      } else select();
+    };
+    songs.onchange = select;
+    $("remove").onclick = () => {
+      const key = songs.value;
+      if (!confirm(`Usunąć lokalny miks „${library.get(key).name}”?`)) return;
+      const tx = db.transaction("mixes", "readwrite");
+      tx.objectStore("mixes").delete(key);
+      tx.oncomplete = () => {
+        library.delete(key);
+        for (const option of songs.options) if (option.value === key) { option.remove(); break; }
+        select();
+      };
+    };
+    function select() {
+      const old = document.querySelector("audio");
+      if (old) { old.pause(); URL.revokeObjectURL(old.src); old.remove(); }
+      section.hidden = !library.size;
+      $("status").textContent = library.size ? "" : "Brak zapisanych miksów.";
+      if (!library.size) return;
+      const { audio, words, start, end, tempo, semitones } = library.get(songs.value);
+      const a = start / tempo, b = end / tempo;
+      const player = new Audio(URL.createObjectURL(audio));
+      player.controls = true;
+      $("player").append(player);
+      $("info").textContent = `Zapisano: ${Math.round(tempo*100)}% tempa · ${semitones} półtonów · ${(audio.size/1e6).toFixed(1)} MB`;
+      $("bounds").textContent = `${a.toFixed(1)}–${b.toFixed(1)} s`;
+      speed.value = "1";
+      speed.onchange = () => { player.playbackRate = Number(speed.value); };
+      loop.checked = false;
+      loop.disabled = b - a < .05;
+      loop.onchange = () => { if (loop.checked) player.currentTime = a; };
+      player.onended = () => {
+        if (loop.checked) { player.currentTime = a; player.play().catch(failure); }
+      };
+      const lines = [];
+      for (const word of words) {
+        if (lines.at(-1)?.[0].line !== word.line) lines.push([]);
+        lines.at(-1).push(word);
+      }
+      let shown = -1;
+      function update() {
+        if (loop.checked && !player.ended && player.currentTime >= b) player.currentTime = a;
+        const time = player.currentTime * tempo;
+        const index = Math.max(0, lines.findLastIndex(row => row[0].start <= time));
+        if (index !== shown) {
+          shown = index;
+          $("line").textContent = lines.length ? "" : songs.selectedOptions[0].text;
+          for (const word of lines[index] || []) {
+            const span = document.createElement("span");
+            span.textContent = word.text + " ";
+            $("line").append(span);
+          }
+          $("next").textContent = (lines[index+1] || []).map(w => w.text).join(" ");
+        }
+        lines[index]?.forEach((word, i) => {
+          $("line").children[i].classList.toggle("current", word.start <= time && time < word.end);
+        });
+      }
+      player.ontimeupdate = update;
+      update();
+    }
+  };
+</script>
+</html>
