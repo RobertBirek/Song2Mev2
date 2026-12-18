@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 try:
@@ -12,6 +13,32 @@ except ImportError:
 
 @unittest.skipIf(create_app is None, "Test wymaga zależności API")
 class RiffsApiTest(unittest.TestCase):
+    def test_full_tab(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(root)
+            project = store.reserve("Solo.wav")
+            store.update(project, "ready")
+            (root / project).mkdir(exist_ok=True)
+            with wave.open(str(root / project / "vocals.wav"), "wb") as target:
+                target.setparams((1, 2, 8000, 0, "NONE", ""))
+                target.writeframes(bytes(61 * 16000))
+            headers = {"X-Song2Me-Request": "1", "Authorization": "Basic c29uZzJtZTpzZWNyZXQ="}
+            client = TestClient(create_app(root, "secret"), headers=headers)
+            url = f"/api/projects/{project}/tabs/guitar"
+            bass = f"/api/projects/{project}/tabs/bass"
+            notes = [dict(time=i / 10, duration=.1, pitch=64, string=1, fret=0) for i in range(601)]
+            self.assertEqual(client.put(url, json={"notes": notes}).status_code, 204)
+            client = TestClient(create_app(root, "secret"), headers=headers)
+            self.assertIsNone(client.get(bass).json())
+            self.assertEqual(client.put(bass, json={"notes": [
+                dict(time=60, duration=.2, pitch=28, string=4, fret=0)]}).status_code, 204)
+            for patch in (dict(time=61), dict(string=2), dict(pitch=65, fret=1), dict(time=.01)):
+                self.assertEqual(client.put(url, json={"notes": [notes[0], {**notes[0], **patch}]}).status_code, 422)
+            self.assertEqual(client.get(url).json(), {"notes": notes})
+            store.forget(project)
+            self.assertIsNone(store.find_tab(project, "guitar"))
+
     def test_saves_edited_notes_only_for_their_fragment_and_instrument(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

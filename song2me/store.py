@@ -65,6 +65,12 @@ class Store:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS song_tabs (
+                    project TEXT NOT NULL, instrument TEXT NOT NULL, result TEXT NOT NULL,
+                    PRIMARY KEY(project, instrument)
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS riffs (
                     fragment TEXT NOT NULL, instrument TEXT NOT NULL, result TEXT NOT NULL,
                     PRIMARY KEY(fragment, instrument)
@@ -336,6 +342,20 @@ class Store:
             return db.execute("SELECT start,end FROM fragments WHERE project=? AND id=?",
                               (project, fragment)).fetchone()
 
+    def find_tab(self, project, instrument):
+        with self.connection() as db:
+            row = db.execute("SELECT result FROM song_tabs WHERE project=? AND instrument=?",
+                             (project, instrument)).fetchone()
+            return row["result"] if row else None
+
+    def save_tab(self, project, instrument, result):
+        with self.connection() as db:
+            return db.execute("""
+                INSERT INTO song_tabs(project,instrument,result)
+                SELECT id,?,? FROM projects WHERE id=? AND status='ready'
+                ON CONFLICT(project,instrument) DO UPDATE SET result=excluded.result
+            """, (instrument, result, project)).rowcount == 1
+
     def find_riff(self, project, fragment, instrument):
         with self.connection() as db:
             return db.execute("""
@@ -453,6 +473,7 @@ class Store:
             db.execute("DELETE FROM harmony WHERE project=?", (project,))
             db.execute("DELETE FROM harmony_jobs WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
+            db.execute("DELETE FROM song_tabs WHERE project=?", (project,))
             db.execute("DELETE FROM riffs WHERE fragment IN (SELECT id FROM fragments WHERE project=?)", (project,))
             db.execute("DELETE FROM fragments WHERE project=?", (project,))
             db.execute("DELETE FROM lyrics_jobs WHERE project=?", (project,))

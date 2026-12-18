@@ -107,6 +107,10 @@ class RiffNote(BaseModel):
     fret: Annotated[int, Field(ge=0, le=24)] | None
 
 
+class SongTab(BaseModel):
+    notes: Annotated[list[RiffNote], Field(max_length=20000)]
+
+
 class RiffCorrection(BaseModel):
     start: int
     length: Annotated[int, Field(gt=0)]
@@ -466,22 +470,9 @@ def create_app(root: Path, password: str, static: Path | None = None):
         bounds = store.find_fragment(project, fragment)
         if bounds is None:
             raise HTTPException(404, "Brak zapisanego fragmentu.")
-        tuning = RIFF_TUNING[instrument]
         if bounds["end"] - bounds["start"] > 30.000001:
             raise HTTPException(422, "Wybierz fragment o długości do 30 sekund.")
-        ends = {}
-        for note in sorted(riff.notes, key=lambda note: note.time):
-            if note.time < bounds["start"] or note.time + note.duration > bounds["end"] + 0.000001:
-                raise HTTPException(422, "Nuty muszą mieścić się we fragmencie A–B.")
-            if note.time < ends.get(note.pitch, 0) - 0.000001:
-                raise HTTPException(422, "Nuty o tej samej wysokości nie mogą się nakładać.")
-            ends[note.pitch] = note.time + note.duration
-            if (note.string is None) != (note.fret is None) or (
-                note.string is not None and (
-                    note.string > len(tuning) or tuning[note.string - 1] + note.fret != note.pitch
-                )
-            ):
-                raise HTTPException(422, "Struna i próg muszą odpowiadać wysokości nuty.")
+        validate_notes(riff.notes, instrument, bounds["start"], bounds["end"])
         rhythm = riff.rhythm
         if rhythm is not None:
             if not bounds["start"] <= rhythm.firstBar < bounds["end"] or len(rhythm.corrections) != len(riff.notes):
@@ -496,6 +487,43 @@ def create_app(root: Path, password: str, static: Path | None = None):
         omitted = {"rhythm"} if rhythm is None else set()
         if not store.save_riff(project, fragment, instrument, riff.model_dump_json(exclude=omitted)):
             raise HTTPException(404, "Brak gotowego projektu lub zapisanego fragmentu.")
+
+    def validate_notes(notes, instrument, start, end, full=False):
+        tuning = RIFF_TUNING[instrument]
+        ends, strings = {}, {}
+        for note in sorted(notes, key=lambda note: note.time):
+            if note.time < start or note.time + note.duration > end + 0.000001:
+                raise HTTPException(422, "Nuty muszą mieścić się w wybranym zakresie.")
+            if note.time < ends.get(note.pitch, 0) - 0.000001:
+                raise HTTPException(422, "Nuty o tej samej wysokości nie mogą się nakładać.")
+            ends[note.pitch] = note.time + note.duration
+            if (note.string is None) != (note.fret is None) or (
+                note.string is not None and (
+                    note.string > len(tuning) or tuning[note.string - 1] + note.fret != note.pitch
+                )
+            ):
+                raise HTTPException(422, "Struna i próg muszą odpowiadać wysokości nuty.")
+            if full and note.string is not None:
+                if note.time < strings.get(note.string, 0) - 0.000001:
+                    raise HTTPException(422, "Dwie nuty na jednej strunie nie mogą się nakładać.")
+                strings[note.string] = note.time + note.duration
+
+    @app.get("/api/projects/{project}/tabs/{instrument}")
+    def get_tab(project: str, instrument: RiffInstrument):
+        ready_project(project)
+        saved = store.find_tab(project, instrument)
+        return json.loads(saved) if saved else None
+
+    @app.put("/api/projects/{project}/tabs/{instrument}", status_code=204)
+    def save_tab(project: str, instrument: RiffInstrument, tab: SongTab):
+        row = ready_project(project)
+        try:
+            duration = project_duration(row)
+        except (ValueError, OSError, EOFError, wave.Error, ZeroDivisionError):
+            raise HTTPException(409, "Nie można odczytać długości utworu.")
+        validate_notes(tab.notes, instrument, 0, duration, full=True)
+        if not store.save_tab(project, instrument, tab.model_dump_json()):
+            raise HTTPException(404, "Brak gotowego projektu.")
 
     @app.put("/api/projects/{project}/harmony", status_code=204)
     def save_harmony(project: str, harmony: Harmony):
