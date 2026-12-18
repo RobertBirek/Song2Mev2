@@ -31,17 +31,34 @@ export function positions(instrument: RiffInstrument, pitch: number) {
 
 export function suggestPositions(instrument: RiffInstrument, notes: RiffNote[], tolerance = .02) {
   const arranged: RiffNote[] = [];
-  const ends = new Map<number, number>();
+  const ringing = new Map<number, RiffNote>();
   let hand = 3;
   for (const note of notes) {
-    const choices = positions(instrument, note.pitch).filter(({ string }) =>
-      (ends.get(string) ?? 0) <= note.time + tolerance);
+    for (const [string, prior] of ringing) {
+      if (prior.time + prior.duration <= note.time + tolerance) ringing.delete(string);
+    }
     const cost = (fret: number) => fret === 0 ? 1 : Math.abs(fret - hand) + fret / 5;
-    choices.sort((a, b) => cost(a.fret) - cost(b.fret));
-    const position = choices[0];
-    if (position) ends.set(position.string, note.time + note.duration);
-    if (position && position.fret) hand = position.fret;
-    arranged.push({ ...note, ...position });
+    const visited = new Set<number>();
+    // Prefer free strings. If none work, move another finger in this chord
+    // to an alternative string, without disturbing earlier sustained notes.
+    function assign(target: RiffNote): boolean {
+      const choices = positions(instrument, target.pitch).sort((a, b) =>
+        Number(ringing.has(a.string)) - Number(ringing.has(b.string)) || cost(a.fret) - cost(b.fret));
+      for (const choice of choices) {
+        if (visited.has(choice.string)) continue;
+        visited.add(choice.string);
+        const prior = ringing.get(choice.string);
+        if (prior && (prior.time !== note.time || !assign(prior))) continue;
+        Object.assign(target, choice);
+        ringing.set(choice.string, target);
+        return true;
+      }
+      return false;
+    }
+    const placed = { ...note };
+    assign(placed);
+    if (placed.fret) hand = placed.fret;
+    arranged.push(placed);
   }
   return arranged;
 }
