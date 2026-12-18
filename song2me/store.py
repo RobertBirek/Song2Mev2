@@ -175,7 +175,9 @@ class Store:
         return None
 
     def enqueue(self, project, stem_count, model="melband"):
-        if stem_count not in (2, 4, 6, 16) or model not in ("melband", "demucs") or (stem_count == 16 and model != "demucs"):
+        if stem_count not in (2, 4, 6, 16) or model not in ("melband", "demucs", "demucs_6s"):
+            return False
+        if (stem_count == 16 and model != "demucs") or (model == "demucs_6s" and stem_count != 4):
             return False
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")

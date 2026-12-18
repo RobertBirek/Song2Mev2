@@ -1,7 +1,10 @@
+import sys
 import tempfile
+import types
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -24,6 +27,40 @@ class PCMTest(unittest.TestCase):
         with wave.open(str(self.folder / f"{name}.wav")) as file:
             self.assertEqual(file.getparams()[:4], (2, 2, 44100, len(self.original)))
             return np.frombuffer(file.readframes(file.getnframes()), dtype="<i2").reshape(-1, 2).astype(int)
+
+    def test_alternate_model_outputs_four_stems_and_preserves_input(self):
+        from song2me.separate import separate
+
+        class Tensor:
+            def __init__(self, value):
+                self.value = value
+
+            def detach(self):
+                return self
+
+            def numpy(self):
+                return self.value
+
+        models = []
+        tracks = {name: Tensor(self.part * gain) for name, gain in
+                  (("vocals", .5), ("bass", .1), ("drums", .2), ("guitar", .15), ("piano", .05))}
+
+        class Separator:
+            def __init__(self, model, **kwargs):
+                models.append(model)
+
+            def separate_audio_file(self, path):
+                return None, tracks
+
+        modules = {"torch": types.SimpleNamespace(set_num_threads=lambda n: None, set_num_interop_threads=lambda n: None),
+                   "demucs": types.ModuleType("demucs"), "demucs.api": types.SimpleNamespace(Separator=Separator)}
+        with patch.dict(sys.modules, modules):
+            separate(self.folder, self.source, 4, "demucs_6s")
+        self.assertEqual(models, ["htdemucs_6s"])
+        names = {"vocals", "bass", "drums", "other"}
+        self.assertEqual({p.stem for p in self.folder.glob("*.wav")}, names)
+        np.testing.assert_array_equal(self.read("vocals"), np.rint(self.original * .5))
+        np.testing.assert_array_equal(sum(self.read(name) for name in names), self.original)
 
     def test_rounding_errors_cancel_across_block_boundary(self):
         stems = {"bass": self.part * .11, "drums": self.part * .33, "vocals": self.part * .23}

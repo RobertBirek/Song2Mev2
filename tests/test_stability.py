@@ -104,6 +104,28 @@ class ImportTest(unittest.TestCase):
             self.assertTrue(healthy())
         self.assertFalse(healthy())
 
+    def test_tempo_map_validation_and_persistence(self):
+        store = Store(self.root)
+        project = store.reserve("tempo.wav")
+        store.update(project, "ready")
+        path = f"/api/projects/{project}"
+        rhythm = dict(bpm=100.5, beats=3, anchor=.12, grid=True, snap=True, click=False,
+                      changes=[dict(at=12, bpm=125), dict(at=25, bpm=98)])
+        mix = dict(start=0, end=5, rhythm=rhythm, tracks={
+            stem: dict(gain=1, mute=False, solo=False) for stem in ("vocals", "bass", "drums", "other")
+        })
+        self.assertEqual(self.client.put(path + "/mix", json=mix).status_code, 204)
+        preset = self.client.post(path + "/mix-presets", json={"name": "Tempo", "mix": mix})
+        self.assertEqual(preset.json()["mix"], mix)
+        for patch in (dict(bpm=0), dict(beats=5), dict(anchor=-1), dict(snap="true"),
+                      dict(changes=[dict(at=0, bpm=123)]), dict(changes=[dict(at=1, bpm=301)]),
+                      dict(changes=rhythm["changes"][::-1]), dict(changes=rhythm["changes"] * 2),
+                      dict(changes=[dict(at=i+1, bpm=120) for i in range(65)])):
+            invalid = {**mix, "rhythm": {**rhythm, **patch}}
+            self.assertEqual(self.client.put(path + "/mix", json=invalid).status_code, 422)
+        self.assertEqual(self.client.get("/api/projects").json()[0]["mix"], mix)
+        self.assertEqual(self.client.get(path + "/mix-presets").json()[0]["mix"], mix)
+
     def test_master_is_bounded_and_persists_in_mix_and_preset(self):
         store = Store(self.root)
         project = store.reserve("mix.wav")

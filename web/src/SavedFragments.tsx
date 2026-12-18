@@ -70,7 +70,7 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, startSes
   }
 
   return <>
-    <SectionsPanel key={`${rhythm.bpm}:${rhythm.beats}:${rhythm.anchor}:${Object.keys(buffers).length}`}
+    <SectionsPanel key={`${rhythm.bpm}:${rhythm.beats}:${rhythm.anchor}:${JSON.stringify(rhythm.changes)}:${Object.keys(buffers).length}`}
       buffers={buffers} rhythm={rhythm} formatTime={formatTime} startSession={startSession} onSelect={(section) => {
         onSection(section);
         setDraft({ name: section.name });

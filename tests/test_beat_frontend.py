@@ -159,6 +159,73 @@ class BeatTest(unittest.TestCase):
         expect(self.page.get_by_label("BPM utworu", exact=True)).to_have_value("79.5")
         expect(self.page.get_by_label("Początek taktu (s)")).to_have_value("0.137")
 
+    def test_tempo_changes_save_restore_snap_and_click(self):
+        page = self.page
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", ""))
+            samples = bytearray(44100 * 2 * 24)
+            for start, step in [(0, .6), (12, .5)]:
+                for i in range(round(12 / step)):
+                    at = round((start + i * step) * 44100) * 2
+                    samples[at:at + 800] = struct.pack("<h", 8000) * 400
+            target.writeframes(samples)
+        page.on("dialog", lambda dialog: dialog.accept())
+        self.detect(data, len(samples))
+        page.get_by_role("button", name="Wykryj zmiany tempa").click()
+        at = page.get_by_label("Czas zmiany 1 (s)")
+        tempo = page.get_by_label("Tempo zmiany 1 (BPM)")
+        expect(at).to_have_value("12")
+        expect(tempo).to_have_value("120")
+        expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("100")
+        page.get_by_label("Metronom", exact=True).check()
+        page.get_by_label("Przyciągaj A–B do taktów").check()
+        page.get_by_label("Pozycja odtwarzania").fill("14.2")
+        page.locator(".loop button").nth(1).click()
+        with page.expect_request("**/beat/mix") as request:
+            page.get_by_role("button", name="Zapisz miks", exact=True).click()
+        mix = request.value.post_data_json
+        self.assertEqual(mix["rhythm"]["changes"], [{"at": 12, "bpm": 120}])
+        self.assertEqual(mix["end"], 14)
+        page.get_by_text("Zapisano ustawienia miksu.").wait_for()
+        page.route("**/api/projects", lambda r: r.fulfill(json=[{
+            "id": "beat", "name": "Beat.wav", "status": "ready", "stem_count": 4, "mix": mix,
+        }]))
+        page.reload(wait_until="domcontentloaded")
+        page.get_by_role("button", name="Otwórz", exact=True).first.click()
+        page.get_by_text("Rytm i metronom", exact=True).click()
+        expect(page.get_by_label("Metronom", exact=True)).to_be_checked()
+        expect(at).to_have_value("12")
+        page.evaluate("""() => {
+            const start = AudioBufferSourceNode.prototype.start;
+            window.clicks = [];
+            AudioBufferSourceNode.prototype.start = function(...args) {
+              if (this.buffer?.sampleRate === 8000) {
+                const data = this.buffer.getChannelData(0);
+                for (let i=0;i<data.length;i++) if (Math.abs(data[i]) > .01) {
+                  window.clicks.push(i/8000); i+=500;
+                }
+              }
+              return start.apply(this, args);
+            };
+        }""")
+        page.get_by_role("button", name="Odtwórz", exact=True).click()
+        page.wait_for_function("window.clicks.length >= 44")
+        clicks = page.evaluate("window.clicks")
+        self.assertEqual(len(clicks), 44)
+        self.assertAlmostEqual(clicks[20] - clicks[19], .6, places=3)
+        self.assertAlmostEqual(clicks[21] - clicks[20], .5, places=3)
+        page.get_by_role("button", name="Pauza", exact=True).click()
+        tempo.fill("135")
+        tempo.blur()
+        expect(tempo).to_have_value("135")
+        page.get_by_role("button", name="Usuń zmianę tempa 1").click()
+        expect(tempo).to_have_count(0)
+        page.get_by_label("Cofnij zmianę miksu").click()
+        expect(tempo).to_have_value("135")
+        page.get_by_label("Cofnij zmianę miksu").click()
+        expect(tempo).to_have_value("120")
+
     def detect(self, data, size):
         page = self.page
         silent = io.BytesIO()

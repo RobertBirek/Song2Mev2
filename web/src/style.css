@@ -160,3 +160,11 @@
 .eq-bands input[type=range]{writing-mode:vertical-lr;direction:rtl;accent-color:var(--teal);height:112px;width:40px;cursor:pointer;margin:0;touch-action:none}
 .mix-effects p{font-size:.8rem;margin:10px 0}
 @media(max-width:600px){.mix-effects{padding:6px 12px}.eq-bands label{font-size:.69rem}.eq-select label{flex-wrap:wrap}}
+.tempo-map{padding:10px 0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.tempo-map small{flex:1 1 270px;color:var(--muted)}
+.tempo-map p,.tempo-map ol{flex-basis:100%;margin:0}
+.tempo-map ol{max-height:15rem;overflow:auto;padding:2px}
+.tempo-map li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;border-left:3px solid #ffd078;padding:4px 10px;margin-top:5px;background:var(--panel2)}
+.tempo-map input{background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:6px;padding:8px;width:10ch}
+.vocal-model{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.9rem;min-height:44px}
+.vocal-model input[type=checkbox]{width:18px;height:18px;flex-shrink:0;accent-color:var(--teal)}

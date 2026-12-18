@@ -1,5 +1,5 @@
 import type { Buffers } from "./audio";
-import type { Rhythm } from "./beat";
+import { beatTimes, tempoAt, type Rhythm } from "./beat";
 
 export type Section = { name: string; start: number; end: number };
 
@@ -22,11 +22,12 @@ export function detectSections(buffers: Buffers, rhythm: Rhythm): Section[] {
   const tracks = [buffers.vocals ?? buffers.a_vocals, buffers.guitar, buffers.drums ?? buffers.a_drums,
     buffers.bass ?? buffers.a_bass, buffers.other ?? buffers.a_other, buffers.piano, buffers.instrumental];
   const duration = tracks[0]?.duration ?? 0;
-  const bar = rhythm.beats * 60 / rhythm.bpm;
   const edges = [0];
-  // Merge short pickup and tail bars with their neighbors.
-  for (let t = rhythm.anchor % bar; t < duration - bar / 2; t += bar) {
-    if (t >= bar / 2) edges.push(t);
+  // Merge short pickups and tails, keeping explicit tempo boundaries.
+  for (const { time, accent, change } of beatTimes(rhythm, duration)) {
+    if (!accent) continue;
+    const bar = rhythm.beats * 60 / tempoAt(rhythm, time);
+    if (change || (time >= bar / 2 && time < duration - bar / 2)) edges.push(time);
   }
   edges.push(duration);
   if (edges.length < 5) return [];

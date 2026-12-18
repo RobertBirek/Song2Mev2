@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from .audio_validation import REFINED, STEM_SETS
@@ -32,7 +32,33 @@ class TrackMix(BaseModel):
     solo: bool
 
 
+Tempo = Annotated[float, Field(strict=True, ge=30, le=300)]
+
+
+class TempoChange(BaseModel):
+    at: Annotated[float, Field(strict=True, gt=0, lt=MAX_SECONDS)]
+    bpm: Tempo
+
+
+class Rhythm(BaseModel):
+    bpm: Tempo
+    beats: Literal[2, 3, 4]
+    anchor: Annotated[float, Field(strict=True, ge=0, le=MAX_SECONDS)]
+    grid: bool = Field(strict=True)
+    snap: bool = Field(strict=True)
+    click: bool = Field(strict=True)
+    changes: list[TempoChange] = Field(default_factory=list, max_length=64)
+
+    @field_validator("changes")
+    @classmethod
+    def ordered(cls, changes):
+        if any(b.at - a.at < .1 - 1e-8 for a, b in zip(changes, changes[1:])):
+            raise ValueError("Zachowaj kolejność zmian tempa i co najmniej 0,1 s odstępu.")
+        return changes
+
+
 class Mix(BaseModel):
+    rhythm: Rhythm | None = None
     tracks: dict[str, TrackMix]
     master: Annotated[float, Field(ge=0, le=1)] = 1
     limiter: bool = Field(default=False, strict=True)
@@ -341,7 +367,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
 
     class Separation(BaseModel):
         stem_count: Literal[4] = 4
-        model: Literal["demucs"] = "demucs"
+        model: Literal["demucs", "demucs_6s"] = "demucs"
 
     @app.post("/api/projects/{project}/separate", status_code=202)
     def enqueue(project: str, choice: Separation):

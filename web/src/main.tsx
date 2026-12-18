@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
 import { savePractice } from "./offlinePractice";
 import { BeatGrid, RhythmPanel } from "./RhythmPanel";
-import { defaultRhythm, snapBar, type Rhythm } from "./beat";
+import { defaultRhythm, snapBar, tempoAt, type Rhythm } from "./beat";
 import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
@@ -44,7 +44,7 @@ import "./karaoke.css";
 type SongMetadata = { title: string; artist: string; album: string; release_date: string; cover_url: string; genres: string; label: string; isrc: string; spotify_id: string; acr_id: string };
 const emptyMetadata: SongMetadata = { title: "", artist: "", album: "", release_date: "", cover_url: "", genres: "", label: "", isrc: "", spotify_id: "", acr_id: "" };
 type SeparationProgress = { phase: "loading" | "separating" | "saving"; percent: number | null; elapsed_seconds: number; remaining_seconds: number | null };
-type Project = { id: string; name: string; status: string; error: string | null; mix: Mix | null; stem_count?: number; progress?: number | null; metadata?: SongMetadata | null; has_cover?: boolean; lyrics?: { words: LyricWord[] } | null; separation_progress?: SeparationProgress | null; refinement?: { status: string; error: string | null; progress?: SeparationProgress | null } };
+type Project = { id: string; name: string; status: string; error: string | null; mix: Mix | null; model?: string; stem_count?: number; progress?: number | null; metadata?: SongMetadata | null; has_cover?: boolean; lyrics?: { words: LyricWord[] } | null; separation_progress?: SeparationProgress | null; refinement?: { status: string; error: string | null; progress?: SeparationProgress | null } };
 type Group = "a" | "b" | "c";
 const groupNames: Record<Group, string> = { a: "A · 4 z oryginału", b: "B · 6 z oryginału", c: "C · 6 z pozostałych" };
 const labels = { vocals: "Wokal", instrumental: "Podkład", bass: "Bas", drums: "Perkusja", guitar: "Gitara", piano: "Pianino", other: "Pozostałe" };
@@ -112,7 +112,7 @@ function App() {
   const { mix, dirty } = history;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [rhythm, setRhythm] = useState(defaultRhythm);
+  const rhythm = mix?.rhythm ?? defaultRhythm;
   const [practiceExport, setPracticeExport] = useState(false);
   const [matchWavLevel, setMatchWavLevel] = useState(false);
   const [loop, setLoop] = useState(false);
@@ -124,6 +124,7 @@ function App() {
   const [youtubeLink, setYoutubeLink] = useState("");
   const [youtubeImportLink, setYoutubeImportLink] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [alternativeVocals, setAlternativeVocals] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SongMetadata>(emptyMetadata);
   const [spotifyLink, setSpotifyLink] = useState("");
@@ -438,9 +439,8 @@ function App() {
         setConcert(nextConcert);
         setBeats(0);
       }
-      if (sameProject) player.setRhythm(rhythm);
-      else {
-        setRhythm(defaultRhythm);
+      player.setRhythm(saved?.rhythm ?? defaultRhythm);
+      if (!sameProject) {
         setPracticeExport(false);
         setMatchWavLevel(false);
       }
@@ -459,6 +459,7 @@ function App() {
       setRestoredExercise(null);
       if (!sameProject) setWords(project.lyrics?.words ?? []);
       const initialMix = {
+        rhythm: saved?.rhythm,
         master: saved?.master,
         limiter,
         tracks: projectTracks({ ...project, mix: saved }, projectStems),
@@ -508,6 +509,7 @@ function App() {
   function stepMix(direction: -1 | 1) {
     const next = history.step(direction);
     if (!next || !mix) return;
+    if (next.rhythm !== mix.rhythm) engine.current?.setRhythm(next.rhythm ?? defaultRhythm);
     if (next.start !== mix.start || next.end !== mix.end) applyLoop(loop, next);
     else engine.current?.update(next);
   }
@@ -643,6 +645,7 @@ function App() {
   }
 
   function applyLoop(enabled: boolean, updated: Mix, position?: number) {
+    if (updated.rhythm !== mix?.rhythm) engine.current?.setRhythm(updated.rhythm ?? defaultRhythm);
     const shouldLoop = enabled && updated.end - updated.start >= 0.05;
     const changedBounds = updated.start !== mix?.start || updated.end !== mix?.end;
     const changed = !shouldLoop || changedBounds;
@@ -688,9 +691,12 @@ function App() {
   }
 
   function changeRhythm(value: Rhythm) {
+    const current = latestKaraoke.current.mix;
+    if (!current) return;
     if (value.click !== rhythm.click || (value.click && (value.anchor !== rhythm.anchor ||
-        value.bpm !== rhythm.bpm || value.beats !== rhythm.beats))) engine.current?.setRhythm(value);
-    setRhythm(value);
+        value.bpm !== rhythm.bpm || value.beats !== rhythm.beats || value.changes !== rhythm.changes)))
+      engine.current?.setRhythm(value);
+    history.edit({ ...current, rhythm: value });
   }
 
   async function remove(project: Project) {
@@ -715,6 +721,7 @@ function App() {
   const projectList = projects.filter((project) => project.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const preview = projects.find((project) => project.id === previewId);
   useLayoutEffect(() => {
+    setAlternativeVocals(false);
     setMetadata({ ...emptyMetadata, ...preview?.metadata });
     setRecognitionChoices([]);
     setSpotifyLink("");
@@ -879,7 +886,7 @@ function App() {
               history.beginDrag();
             }
           }} onLostPointerCapture={history.endDrag} onPointerCancel={history.endDrag} onPointerUpCapture={history.endDrag}>
-            <div className="mixer-top"><div><span className="section-label">AKTYWNY PROJEKT</span><strong>{active.name}</strong></div><div className="mixer-meta"><span>{projectStems.length} ŚCIEŻKI</span><span>WAV · 44.1 kHz</span><button onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects"); }}>Oryginał</button></div></div>
+            <div className="mixer-top"><div><span className="section-label">AKTYWNY PROJEKT</span><strong>{active.name}</strong></div><div className="mixer-meta"><span>{projectStems.length} ŚCIEŻKI</span>{active.model === "demucs_6s" && <span>HTDemucs 6s</span>}<span>WAV · 44.1 kHz</span><button onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects"); }}>Oryginał</button></div></div>
             {active.stem_count === 16 && <div aria-label="Grupy porównania">
               {(["a", "b", "c"] as Group[]).map((g) => <div key={g}>{groupNames[g]}</div>)}
               <p>Łącz ścieżki z różnych grup przyciskami M i S.</p>
@@ -962,7 +969,7 @@ function App() {
               <small>{practiceExport ? "WAV: stałe tempo z chwili rozpoczęcia eksportu, bez metronomu i przewodnika nutowego." :
                 "Eksport WAV zachowuje oryginalne tempo i tonację"}</small>
             </div>
-            <RhythmPanel key={`rhythm-${active.id}`} player={engine.current} rhythm={rhythm} onChange={changeRhythm} />
+            <RhythmPanel key={`rhythm-${active.id}`} player={engine.current} time={time} rhythm={rhythm} onChange={changeRhythm} />
             <PracticePanel key={`practice-${active.id}`} disabled={!!busy || mix.end - mix.start < 0.05}
               progress={engine.current.practiceProgress} stop={stopPractice}
               start={(settings) => void action(tempoBusy, () => startPractice(settings))} />
@@ -1108,6 +1115,7 @@ function App() {
                   if (saved.limiter) await player?.prepareLimiter();
                   if (!player || player !== engine.current) return;
                   updateLoop(loop, {
+                    rhythm: saved.rhythm,
                     master: saved.master,
                     limiter: saved.limiter,
                     tracks: projectTracks({ ...active, mix: saved }, projectStems),
@@ -1181,7 +1189,7 @@ function App() {
                      semitones: engine.current!.semitones, playing, toggle,
                      pause: () => { engine.current!.pause(); setPlaying(false); setTime(engine.current!.time); },
                      restart: count => {
-                       engine.current!.play(mix.start, mix, true, count ? rhythm.bpm : null);
+                       engine.current!.play(mix.start, mix, true, count ? tempoAt(rhythm, mix.start) : null);
                        setTime(mix.start);
                        setPlaying(true);
                      },
@@ -1302,9 +1310,14 @@ function App() {
             </fieldset>
             {["uploaded", "failed"].includes(preview.status) && <>
               <p>Demucs rozdzieli wokal, bas, perkusję i pozostałe instrumenty. Te same ścieżki wykorzystasz do karaoke.</p>
+              <label className="vocal-model"><input type="checkbox" disabled={!!busy}
+                checked={alternativeVocals} onChange={event => setAlternativeVocals(event.target.checked)} />
+                Alternatywna separacja wokalu (HTDemucs 6s)</label>
+              <p>Ten model może lepiej oddzielić głos od podkładu. Zmienia też brzmienie basu i perkusji.
+                Gitara i pianino pozostają w „Pozostałych”.</p>
               <button className="primary" disabled={!!busy} onClick={() => void action("Dodawanie do kolejki…", async () => {
-                await request(`/api/projects/${preview.id}/separate`, { method: "POST", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ stem_count: 4, model: "demucs" }) });
-                await refresh(); setMessage("Utwór został dodany do kolejki separacji.");
+                await request(`/api/projects/${preview.id}/separate`, { method: "POST", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ stem_count: 4, model: alternativeVocals ? "demucs_6s" : "demucs" }) });
+                setAlternativeVocals(false); await refresh(); setMessage("Utwór został dodany do kolejki separacji.");
               })}>Rozdziel ścieżki</button></>}
             {preview.status === "ready" && <button disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open(preview))}>Otwórz mikser</button>}
           </section>}

@@ -2,6 +2,10 @@
 
 Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, bas, perkusję i pozostałe instrumenty. W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Karaoke korzysta z tych samych ścieżek: wycisz wokal, aby śpiewać z podkładem, i przygotuj tekst w panelu Karaoke.
 
+### Wybór modelu przy imporcie
+
+Przed kliknięciem **Rozdziel ścieżki** możesz zaznaczyć **Alternatywna separacja wokalu (HTDemucs 6s)**. Warto ją wypróbować, gdy w wokalu słychać podkład. Wynik zależy od nagrania. Model szacuje też bas i perkusję, więc te partie mogą brzmieć inaczej. Oba warianty dają cztery ścieżki w mikserze. Gitara i pianino pozostają w „Pozostałych”. Możesz je później wydzielić osobno. Domyślnie działa dotychczasowy HTDemucs.
+
 ### Brzmienie miksu
 
 - W **Korektorze ścieżek** wybierz instrument i ustaw pięć pasm od 80 Hz do 12 kHz w zakresie ±12 dB. **Wyzeruj EQ** przywraca neutralne brzmienie wybranej ścieżki. Zmianę można cofnąć.
@@ -81,7 +85,9 @@ Zielony suwak **L–P** ustawia panoramę instrumentu. Kliknij wartość obok su
 
 **Cofnij** i **Ponów** obejmują ostatnie 50 zmian miksu, w tym ustawienia ścieżek i granice A–B. Jedno przeciągnięcie suwaka to jedna zmiana. Historia jest lokalna dla otwartego miksera i zeruje się przy zmianie projektu lub załadowaniu nowego zestawu ścieżek.
 
-W panelu **Rytm i metronom** kliknij **Wykryj BPM**. Przeglądarka szuka stałego pulsu w pierwszych 90 sekundach perkusji (lub podkładu) w zakresie 60–190 BPM. Jeśli wolisz liczyć co drugie uderzenie albo dwa razy gęściej, użyj **½ BPM** lub **2× BPM**. Początek taktu pozostaje w tym samym miejscu. Przy zmiennym tempie lub synkopach popraw BPM ręcznie. Wybierz metrum 2/4, 3/4 albo 4/4 i użyj **Tu zaczyna się takt** na pierwszym uderzeniu. Siatka pokazuje takty, a na długich nagraniach grupy taktów. Metronom podąża za pętlą, tempem i drabinką. Ustawienia rytmu dotyczą bieżącego odsłuchu.
+W panelu **Rytm i metronom** kliknij **Wykryj BPM**. Przeglądarka szuka stałego pulsu w pierwszych 90 sekundach perkusji (lub podkładu) w zakresie 60–190 BPM. Jeśli wolisz liczyć co drugie uderzenie albo dwa razy gęściej, użyj **½ BPM** lub **2× BPM**. Początek taktu pozostaje w tym samym miejscu. Przy zmiennym tempie lub synkopach popraw BPM ręcznie. Wybierz metrum 2/4, 3/4 albo 4/4 i użyj **Tu zaczyna się takt** na pierwszym uderzeniu. Siatka pokazuje takty, a na długich nagraniach grupy taktów. Metronom podąża za pętlą, tempem i drabinką. Kliknij **Zapisz miks**, żeby zachować rytm, metrum, siatkę, przyciąganie i metronom w projekcie. Nazwane warianty też pamiętają te ustawienia. Klik metronomu słychać tylko w odsłuchu.
+
+**Wykryj zmiany tempa** analizuje cały utwór. Detektor szuka odcinków o utrzymującym się tempie. Krótkie przejścia, stopniowe przyspieszenie i słaba perkusja mogą wymagać ręcznej korekty. Złote linie oznaczają początek nowego tempa. Każda zmiana zaczyna nowy takt. Wpisz czas w sekundach i BPM w wierszu zmiany albo ustaw pozycję odtwarzania i kliknij **Dodaj zmianę w miejscu odtwarzania**. Edycję zatwierdzasz po opuszczeniu pola. Możesz usunąć znacznik lub cofnąć ostatnią zmianę. Udane **Wykryj BPM** zastępuje mapę stałym tempem. Ustawienia siatki nie zmieniają szybkości nagrania.
 
 Włącz **Przyciągaj A–B do taktów**, aby przyciski A i B wybierały najbliższy początek taktu lub krawędź nagrania. Jeśli nowa granica skróciłaby pętlę poniżej 0,05 s, pozostanie poprzednia.
 

@@ -115,7 +115,10 @@ def separate(folder, decoded, stem_count=4, model="melband"):
         return
     selected = STEMS_6 if stem_count == 6 else STEMS
     progress = DemucsProgress(folder / "separation-progress.json")
-    separator = Separator(model="htdemucs_6s" if stem_count == 6 else "htdemucs", device="cpu",
+    # For the alternate four-stem mix use the 6s estimates for vocals,
+    # drums and bass. The PCM residual keeps guitar and piano in other.
+    use_six = stem_count == 6 or model == "demucs_6s"
+    separator = Separator(model="htdemucs_6s" if use_six else "htdemucs", device="cpu",
                           shifts=0, jobs=0, callback=progress.chunk)
     progress.start()
     original, tracks = separator.separate_audio_file(decoded)

@@ -1,4 +1,4 @@
-import { detectBeat } from "./src/beat";
+import { detectBeat, detectTempoMap } from "./src/beat";
 
 const rate = 44100;
 const duration = 15;
@@ -32,3 +32,29 @@ for (const pattern of ["pulse", "offbeat", "accent", "sparse", "intro"]) {
   console.log({ pattern, correct: results.length - wrong.length, wrong });
 }
 if (errors) throw new Error("Tempo or anchor regression");
+
+async function verifyChanges() {
+  const cases: [number[], number][] = [
+    [[100, 120], 12], [[120, 90, 120], 16], [[120, 120], 12], [[100, 120, 100], 12],
+    [[140, 100], 12], [[80, 130], 12], [[90, 130, 110], 16],
+  ];
+  for (const [tempos, span] of cases) {
+    const duration = tempos.length * span;
+    const samples = new Float32Array(rate * duration);
+    const expected = [];
+    for (const [index, bpm] of tempos.entries()) {
+      if (index && bpm !== tempos[index - 1]) expected.push({ at: index * span, bpm });
+      for (let beat = 0; beat * 60 / bpm < span - .01; beat++) {
+        const first = Math.round((index * span + beat * 60 / bpm) * rate);
+        samples.fill(.8, first, first + 360);
+      }
+    }
+    const result = await detectTempoMap({ sampleRate: rate, duration, numberOfChannels: 1,
+      getChannelData: () => samples } as AudioBuffer, new AbortController().signal);
+    if ((result && result.bpm !== tempos[0]) || JSON.stringify(result?.changes ?? []) !== JSON.stringify(expected)) {
+      throw new Error(`Tempo map regression for ${tempos.join(", ")}`);
+    }
+  }
+  console.log("Tempo maps verified", cases.length);
+}
+void verifyChanges();

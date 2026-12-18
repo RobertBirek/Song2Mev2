@@ -10,7 +10,7 @@ export const stems = ["vocals", "instrumental", "bass", "drums", "guitar", "pian
 export type Stem = (typeof stems)[number];
 export type TrackId = Stem | `${"a" | "b" | "c"}_${Stem}`;
 export type Track = { gain: number; mute: boolean; solo: boolean; pan?: number; eq?: number[] };
-export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number; master?: number; limiter?: boolean };
+export type Mix = { tracks: Partial<Record<TrackId, Track>>; start: number; end: number; rhythm?: Rhythm; master?: number; limiter?: boolean };
 export type Buffers = Partial<Record<TrackId, AudioBuffer>>;
 type PitchCorrection = { node: StretchNode; latency: number };
 export type VocalTiming = { position: (eventTime: number) => number | null; stop: () => void };

@@ -49,6 +49,11 @@ class RefinementApiTest(unittest.TestCase):
             choice = route.body_field.type_
             with self.assertRaises(ValidationError):
                 choice(stem_count=2, model="melband")
+            with self.assertRaises(ValidationError):
+                choice(stem_count=4, model="other")
+            self.assertFalse(store.enqueue(first, 2, "demucs_6s"))
+            route.endpoint(first, choice(stem_count=4, model="demucs_6s"))
+            self.assertEqual(store.find(first)["model"], "demucs_6s")
             route.endpoint(second, choice(stem_count=4, model="demucs"))
             self.assertEqual(store.find(second)["model"], "demucs")
 

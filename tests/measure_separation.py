@@ -67,10 +67,13 @@ def read(path, seconds, start=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stems", type=int, choices=(4, 6), default=4)
+    parser.add_argument("--model", choices=("demucs", "demucs_6s"), default="demucs")
     parser.add_argument("--onair", type=Path, help="Under My Skin or Set Me Free stem directory")
     parser.add_argument("--start", type=int, default=0, help="Start of 12-second OnAir excerpt in seconds")
     args = parser.parse_args()
     count = args.stems
+    if count != 4 and args.model == "demucs_6s":
+        parser.error("The alternate mix uses four output stems")
     seconds = 12 if args.onair else 6
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -80,7 +83,7 @@ def main():
             file.setparams((2, 2, RATE, 0, "NONE", ""))
             file.writeframes(original.tobytes())
         start = time.monotonic()
-        separate(folder, decoded, count, "demucs")
+        separate(folder, decoded, count, args.model)
         elapsed = time.monotonic() - start
         tracks = ("vocals", "drums", "bass", "other")
         stems = {name: read(folder / f"{name}.wav", seconds) for name in tracks}
@@ -96,7 +99,7 @@ def main():
             for name, ref in references.items()
         }
         print(json.dumps({
-            "stems": count, "frames": len(diff), "unequal_samples": int(np.count_nonzero(diff)),
+            "model": args.model, "stems": count, "frames": len(diff), "unequal_samples": int(np.count_nonzero(diff)),
             "peak_error_pcm": np.abs(diff).max(axis=0).tolist(),
             "rms_error_pcm": float(np.sqrt(np.mean(diff.astype(float) ** 2))),
             "sdr_improvement_db": improvements,

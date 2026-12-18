@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { tempoAt } from "./beat";
 import { Player, type Buffers, type Mix } from "./audio";
 import { LearningView } from "./LearningView";
 import type { LyricWord } from "./KaraokePanel";
@@ -38,7 +39,8 @@ export function SongPractice({ projectId, title, context, buffers, mix, parts, i
   function play(from: number, count = false) {
     if (!player.current) return;
     if (from >= 2 * duration) { close(); return; }
-    const at = player.current.play(from % duration, track, true, count ? bpm : null, (2 * duration - from) / tempo);
+    const startBpm = mix.rhythm ? tempoAt(mix.rhythm, from % duration) : bpm;
+    const at = player.current.play(from % duration, track, true, count ? startBpm : null, (2 * duration - from) / tempo);
     origin.current = at - from / tempo;
     setElapsed(from);
     setPlaying(true);

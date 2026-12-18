@@ -1104,7 +1104,7 @@ class FrontendTest(unittest.TestCase):
             self.assertEqual(choices, [{"stem_count": 4, "model": "demucs"}])
             browser.close()
 
-    def test_select_demucs_karaoke(self):
+    def test_alternate_vocal_model_keeps_four_stems(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={"width": 390, "height": 844})
@@ -1119,9 +1119,12 @@ class FrontendTest(unittest.TestCase):
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_role("button", name="Oryginał").click()
+            variant = page.get_by_label("Alternatywna separacja wokalu")
+            self.assertFalse(variant.is_checked())
+            variant.check()
             page.get_by_role("button", name="Rozdziel ścieżki").click()
             page.get_by_text("Utwór został dodany do kolejki separacji.").wait_for()
-            self.assertEqual(choices, [{"stem_count": 4, "model": "demucs"}])
+            self.assertEqual(choices, [{"stem_count": 4, "model": "demucs_6s"}])
             browser.close()
 
     def test_progress_counts_four_and_six_loaded_tracks(self):
