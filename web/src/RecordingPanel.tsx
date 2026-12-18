@@ -5,7 +5,7 @@ import type { Passage } from "./vocalCoach";
 import { exportWav, type Buffers, type Mix } from "./audio";
 import { emptySession, renderSession, restore, storageKey, type Session } from "./multitrack";
 import { MultitrackPanel } from "./MultitrackPanel";
-import { capture, compareTake, takeWav, type Settings, type Take } from "./takes";
+import { calibrate, calibration, forgetCalibration, capture, compareTake, takeWav, type Settings, type Take } from "./takes";
 import { listTakes, readTake, saveTake, deleteTake, type TakeKey } from "./takeStorage";
 import "./recording.css";
 
@@ -23,7 +23,8 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   const session = useRef<AbortController | null>(null);
   const stop = useRef<() => void>(() => {});
   const switchTrack = useRef<(original: boolean, gain: number) => void>(() => {});
-  const [phase, setPhase] = useState<"idle" | "preparing" | "recording" | "playing" | "saving" | "mixing">("idle");
+  const [phase, setPhase] = useState<"idle" | "calibrating" | "preparing" | "recording" | "playing" | "saving" | "mixing">("idle");
+  const [measured, setMeasured] = useState(() => calibration(context));
   const [studio, setStudio] = useState(emptySession);
   const [part, setPart] = useState<Settings["part"]>("vocals");
   const [fragment, setFragment] = useState(loop);
@@ -72,10 +73,13 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     })
       .catch(() => { if (active) setError("Pamięć lokalna jest niedostępna. Możesz pobrać nagranie WAV."); });
     const hide = () => reset();
+    const deviceChanged = () => setMeasured(undefined);
+    navigator.mediaDevices?.addEventListener?.("devicechange", deviceChanged);
     window.addEventListener("pagehide", hide);
     return () => {
       active = false;
       window.removeEventListener("pagehide", hide);
+      navigator.mediaDevices?.removeEventListener?.("devicechange", deviceChanged);
       session.current?.abort();
       element.close();
     };
@@ -128,6 +132,20 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     }
   }
 
+  async function measureDelay() {
+    if (busy) return;
+    const controller = session.current = new AbortController();
+    setError(""); setMessage(""); setPhase("calibrating");
+    try {
+      const seconds = await calibrate(context, controller.signal);
+      if (!controller.signal.aborted) setMeasured(seconds);
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof DOMException
+        ? "Sprawdź dostęp do mikrofonu i wyjście audio."
+        : e instanceof Error ? e.message : "Pomiar nie powiódł się.");
+    } finally { if (session.current === controller) reset(); }
+  }
+
   async function record(overdub = false) {
     if (busy || !canDiscard()) return;
     const controller = session.current = new AbortController();
@@ -145,6 +163,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
         progress: (elapsed, peak) => { setSeconds(elapsed); setPeak(peak); },
       });
       if (controller.signal.aborted) return;
+      setMeasured(calibration(context));
       const names = new Set(saved.map(key => key[2]));
       let number = 1;
       while (names.has(`${labels[part]} ${number}`)) number++;
@@ -195,7 +214,23 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     onCancel={e => { e.preventDefault(); dismiss(); }}>
     <header><h2 id="record-heading">Nagraj partię</h2>
       <button disabled={phase === "saving"} aria-label="Zamknij nagrywanie" onClick={dismiss}>×</button></header>
-    <p>Załóż słuchawki. Mikrofon nagrywa tylko podczas podejścia. Nagrania pozostają na tym urządzeniu.</p>
+    <p>Załóż słuchawki do nagrania. Mikrofon działa podczas podejścia lub pomiaru opóźnienia. Dźwięk pozostaje na urządzeniu.</p>
+    <details className="take-calibration">
+      <summary>Opóźnienie mikrofonu · {measured === undefined ? "szacowane" : Math.round(measured * 1000) + " ms"}</summary>
+      <p>Zdejmij słuchawki i zbliż jedną z nich do mikrofonu. W ciszy odtworzymy trzy krótkie sygnały.
+        Pomiar obejmuje wyjście i wejście audio. Działa dla kolejnych nagrań w tej karcie do odświeżenia.
+        Po zmianie sprzętu powtórz pomiar.</p>
+      <div className="take-row">
+        {phase === "calibrating" ? <>
+          <span role="status">Trwa pomiar…</span>
+          <button onClick={reset}>Anuluj pomiar</button>
+        </> : <button disabled={busy} onClick={measureDelay}>Zmierz opóźnienie</button>}
+        {measured !== undefined && <button disabled={busy} onClick={() => {
+          forgetCalibration(context);
+          setMeasured(undefined);
+        }}>Wróć do oszacowania</button>}
+      </div>
+    </details>
     <div className="take-row">
       <label>Partia <select disabled={busy} value={part} onChange={e => setPart(e.target.value as Settings["part"])}>
         <option value="vocals">Wokal</option><option value="guitar">Gitara</option>
@@ -226,7 +261,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     {message && <p role="status">{message}</p>}
     {take && phase !== "recording" && <section>
       <h3>{labels[take.part]} · od {clock(take.start)} · {(take.samples.length / context.sampleRate).toFixed(1)} s</h3>
-      <p>Tempo {Math.round(take.tempo * 100)}% · {take.semitones} półtonów · szacowana kompensacja {Math.round(take.latency * 1000)} ms</p>
+      <p>Tempo {Math.round(take.tempo * 100)}% · {take.semitones} półtonów · {take.calibrated ? "zmierzona" : "szacowana"} kompensacja {Math.round(take.latency * 1000)} ms</p>
       <div className="take-row">
         {phase === "playing" ? <button className="primary" onClick={reset}>Zatrzymaj odsłuch</button>
           : <button className="primary" disabled={busy} onClick={listen}>Odsłuchaj podejście</button>}

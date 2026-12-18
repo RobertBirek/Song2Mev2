@@ -63,7 +63,9 @@ Zapisz podejście, żeby zachować wynik w historii i wybrać **Ćwicz w pętli*
 
 W mikserze ustaw tempo, tonację i proporcje podkładu. Zakończ drabinkę tempa, załóż słuchawki i wybierz **Nagraj partię**. Wybierz wokal lub gitarę oraz cały utwór albo jeden przebieg A–B. Po kliknięciu **Rozpocznij nagrywanie** udziel przeglądarce dostępu do mikrofonu. Własny sygnał usłyszysz dopiero w odsłuchu. Jeśli gitara jest w podkładzie, najpierw wydziel ją osobno. W projekcie 16-ścieżkowym mikser nagrań zastępuje słyszalne „A · Pozostałe” jego składowymi z grupy C.
 
-Kliknij **Odsłuchaj podejście** i przełączaj **Moja partia** / **Partia oryginalna** bez zatrzymywania podkładu. Odsłuch używa tempa i tonacji z chwili nagrywania. Kompensacja opóźnienia jest szacowana na podstawie danych przeglądarki. Jeśli partia brzmi za późno, wpisz ujemną korektę w milisekundach, a jeśli za wcześnie — dodatnią. Przesunięcie zachowuje długość nagrania i przycina dźwięk wychodzący poza jego granice.
+Przed pierwszym podejściem możesz wybrać **Opóźnienie mikrofonu → Zmierz opóźnienie**. Zdejmij słuchawki i przyłóż jedną słuchawkę do mikrofonu. Pozwól przeglądarce odtworzyć trzy sygnały w ciszy. Kiedy zobaczysz wynik w milisekundach, załóż słuchawki i rozpocznij nagrywanie. Pomiar dotyczy kolejnych podejść, dogrywek i ćwiczeń z mikrofonem w trenerze riffów w tej karcie. Próbka z pomiaru nie jest zapisywana. Po zmianie sprzętu lub odświeżeniu strony wykonaj pomiar ponownie. **Wróć do oszacowania** przywraca ustawienie przeglądarki.
+
+Kliknij **Odsłuchaj podejście** i przełączaj **Moja partia** / **Partia oryginalna** bez zatrzymywania podkładu. Odsłuch używa tempa i tonacji z chwili nagrywania. Przy podejściu zobaczysz zastosowaną kompensację opóźnienia. Domyślnie aplikacja korzysta z danych przeglądarki. Jeśli partia brzmi za późno, wpisz ujemną korektę w milisekundach, a jeśli za wcześnie — dodatnią. Przesunięcie zachowuje długość nagrania i przycina dźwięk wychodzący poza jego granice.
 
 **Zapisz podejście** tworzy lokalną kopię w pamięci tej przeglądarki (IndexedDB). Nagrania nie trafiają na serwer ani do kopii zapasowej projektów. Usunięcie projektu w tej przeglądarce lub wyczyszczenie jej danych usuwa lokalne podejścia. **Pobierz nagranie WAV** zapisuje samą partię z korektą i ustawioną głośnością, bez podkładu.
 
@@ -79,7 +81,7 @@ Zielony suwak **L–P** ustawia panoramę instrumentu. Kliknij wartość obok su
 
 **Cofnij** i **Ponów** obejmują ostatnie 50 zmian miksu, w tym ustawienia ścieżek i granice A–B. Jedno przeciągnięcie suwaka to jedna zmiana. Historia jest lokalna dla otwartego miksera i zeruje się przy zmianie projektu lub załadowaniu nowego zestawu ścieżek.
 
-W panelu **Rytm i metronom** kliknij **Wykryj BPM**. Przeglądarka szuka stałego pulsu w pierwszych 90 sekundach perkusji (lub podkładu) w zakresie 60–190 BPM. To przybliżenie: przy zmiennym tempie lub synkopach popraw BPM ręcznie. Wybierz metrum 2/4, 3/4 albo 4/4 i użyj **Tu zaczyna się takt** na pierwszym uderzeniu. Siatka pokazuje takty, a na długich nagraniach grupy taktów. Metronom podąża za pętlą, tempem i drabinką. Ustawienia rytmu dotyczą bieżącego odsłuchu.
+W panelu **Rytm i metronom** kliknij **Wykryj BPM**. Przeglądarka szuka stałego pulsu w pierwszych 90 sekundach perkusji (lub podkładu) w zakresie 60–190 BPM. Jeśli wolisz liczyć co drugie uderzenie albo dwa razy gęściej, użyj **½ BPM** lub **2× BPM**. Początek taktu pozostaje w tym samym miejscu. Przy zmiennym tempie lub synkopach popraw BPM ręcznie. Wybierz metrum 2/4, 3/4 albo 4/4 i użyj **Tu zaczyna się takt** na pierwszym uderzeniu. Siatka pokazuje takty, a na długich nagraniach grupy taktów. Metronom podąża za pętlą, tempem i drabinką. Ustawienia rytmu dotyczą bieżącego odsłuchu.
 
 Włącz **Przyciągaj A–B do taktów**, aby przyciski A i B wybierały najbliższy początek taktu lub krawędź nagrania. Jeśli nowa granica skróciłaby pętlę poniżej 0,05 s, pozostanie poprzednia.
 

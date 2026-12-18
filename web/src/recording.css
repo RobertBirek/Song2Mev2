@@ -24,3 +24,6 @@
 .lane-controls label{justify-content:space-between}
 .lane-controls input{width:100%;margin:0}
 .multitrack .take-row button[aria-label]{margin-left:auto}
+.take-calibration{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 0}
+.take-calibration summary{color:var(--teal);cursor:pointer;font-size:.9rem}
+.take-calibration .take-row{margin-bottom:0}

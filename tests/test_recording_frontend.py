@@ -251,6 +251,66 @@ class RecordingTest(unittest.TestCase):
         expect(original).to_have_attribute("aria-pressed", "false")
         self.assertEqual(p.evaluate("mics.length"), 0)
 
+    def test_measured_delay_is_applied_to_capture_and_can_be_reset(self):
+        p, d = self.page, self.panel
+        # Simulate the acoustic path with a known delay, keeping the real
+        # worklet and its timestamps. The next take gets a pulse at +300 ms.
+        p.evaluate("""() => {
+          const start = AudioBufferSourceNode.prototype.start;
+          const path = new DelayNode(audio, {delayTime:.137});
+          // getUserMedia in this fixture allocates a fresh synthetic stream
+          // each time. Model two uses of the same physical microphone.
+          const mic = navigator.mediaDevices.getUserMedia;
+          navigator.mediaDevices.getUserMedia = async () => {
+            const stream = await mic();
+            stream.getAudioTracks()[0].getSettings = () => ({ deviceId: "test-mic" });
+            return stream;
+          };
+          audio.createMediaStreamSource = () => path;
+          AudioBufferSourceNode.prototype.start = function(at, ...args) {
+            if (mics.length === 1) this.connect(path);
+            if (mics.length === 2 && !window.pulsed) {
+              window.pulsed = true;
+              const pulse = audio.createBufferSource();
+              pulse.buffer = audio.createBuffer(1, 200, audio.sampleRate);
+              pulse.buffer.getChannelData(0).fill(.25);
+              pulse.connect(path);
+              start.call(pulse, at + .3);
+            }
+            return start.call(this, at, ...args);
+          };
+        }""")
+        summary = d.locator(".take-calibration summary")
+        summary.click()
+        d.get_by_role("button", name="Zmierz opóźnienie").click()
+        expect(summary).to_contain_text("137 ms", timeout=12000)
+        self.assertEqual(p.evaluate("mics[0].readyState"), "ended")
+        d.get_by_label("Zakres nagrania").select_option("fragment")
+        self.start.click()
+        expect(d.get_by_text("zmierzona kompensacja 137 ms", exact=False)).to_be_visible(timeout=12000)
+        with p.expect_download() as downloaded:
+            d.get_by_role("button", name="Pobierz nagranie WAV").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            left = [l for l, _ in struct.iter_unpack("<hh", output.readframes(output.getnframes()))]
+            self.assertAlmostEqual(next(i for i, v in enumerate(left) if v) / output.getframerate(), .3, delta=.002)
+        d.get_by_role("button", name="Wróć do oszacowania").click()
+        expect(summary).to_contain_text("szacowane")
+        self.assertEqual(p.evaluate("mics.map(t => t.readyState)"), ["ended", "ended"])
+
+    def test_calibration_rejects_unrelated_audio_and_releases_on_cancel(self):
+        p, d = self.page, self.panel
+        summary = d.locator(".take-calibration summary")
+        summary.click()
+        measure = d.get_by_role("button", name="Zmierz opóźnienie")
+        measure.click()
+        expect(d.get_by_role("alert")).to_contain_text("Brak powtarzalnego", timeout=12000)
+        expect(summary).to_contain_text("szacowane")
+        measure.click()
+        p.wait_for_function("mics.length === 2")
+        d.get_by_role("button", name="Anuluj pomiar").click()
+        p.wait_for_function("mics.every(m => m.readyState === 'ended')")
+        expect(self.start).to_be_enabled()
+
     def test_close_releases_late_permission(self):
         p = self.page
         p.evaluate("""() => {

@@ -88,6 +88,12 @@ class BeatTest(unittest.TestCase):
         expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("100", timeout=10000)
         self.assertAlmostEqual(float(page.get_by_label("Początek taktu (s)").input_value()), 0.1, delta=0.015)
         self.assertEqual(page.locator(".beat-grid").count(), 4)
+        page.get_by_role("button", name="Podwój BPM").click()
+        expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("200")
+        expect(page.get_by_role("button", name="Podwój BPM")).to_be_disabled()
+        page.get_by_role("button", name="Podziel BPM przez dwa").click()
+        expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("100")
+        expect(page.get_by_label("Początek taktu (s)")).to_have_value("0.1")
         page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
         page.get_by_label("Metronom", exact=True).check()
         page.evaluate("""() => {
@@ -135,15 +141,33 @@ class BeatTest(unittest.TestCase):
                 start = round(hit * 44100 * 60 / 128)
                 samples[start * 2:start * 2 + 800] = struct.pack("<h", 8000) * 400
             target.writeframes(samples)
+        self.detect(data, len(samples))
+        self.assertEqual(page.get_by_label("BPM utworu", exact=True).input_value(), "128")
+        self.assertEqual(page.get_by_label("Początek taktu (s)").input_value(), "0")
+
+    def test_quieter_subdivisions_do_not_double_tempo(self):
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((1, 2, 44100, 0, "NONE", ""))
+            samples = bytearray(44100 * 2 * 15)
+            for hit in range(39):
+                start = round((.137 + hit * 30 / 79.5) * 44100)
+                amplitude = 2000 if hit % 2 else 8000
+                samples[start * 2:start * 2 + 800] = struct.pack("<h", amplitude) * 400
+            target.writeframes(samples)
+        self.detect(data, len(samples))
+        expect(self.page.get_by_label("BPM utworu", exact=True)).to_have_value("79.5")
+        expect(self.page.get_by_label("Początek taktu (s)")).to_have_value("0.137")
+
+    def detect(self, data, size):
+        page = self.page
         silent = io.BytesIO()
         with wave.open(silent, "wb") as target:
             target.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
-            target.writeframes(bytes(len(samples)))
+            target.writeframes(bytes(size))
         page.route("**/api/projects/beat/stems/*", lambda route: route.fulfill(
             body=(data if route.request.url.endswith("/drums") else silent).getvalue(), content_type="audio/wav"))
         page.reload(wait_until="domcontentloaded")
         page.get_by_role("button", name="Otwórz", exact=True).first.click()
         page.get_by_text("Rytm i metronom", exact=True).click()
         page.get_by_role("button", name="Wykryj BPM").click()
-        self.assertEqual(page.get_by_label("BPM utworu", exact=True).input_value(), "128")
-        self.assertEqual(page.get_by_label("Początek taktu (s)").input_value(), "0")

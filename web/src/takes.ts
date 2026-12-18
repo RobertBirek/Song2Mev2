@@ -1,10 +1,11 @@
+import { calibrationTone, estimateLatency } from "./latency";
 import { Player, exportWav, volume, type Buffers, type Mix, type TrackId } from "./audio";
 
 export type Settings = {
   start: number; end: number; tempo: number; semitones: number; part: "vocals" | "guitar";
 };
 export type Take = Settings & {
-  name: string; samples: Float32Array; latency: number; shift: number; gain: number;
+  name: string; samples: Float32Array; latency: number; calibrated?: boolean; shift: number; gain: number;
 };
 
 type CaptureSettings = Omit<Settings, "part"> & { part: Settings["part"] | "bass" };
@@ -60,11 +61,70 @@ type Capture = {
   progress: (seconds: number, peak: number) => void;
 };
 
+type Calibration = { device: string; seconds: number };
+let calibrations = new WeakMap<AudioContext, Calibration>();
+// A route change can invalidate the round trip even for the same microphone.
+// Keep no device identifiers or calibration audio in persistent storage.
+navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+  calibrations = new WeakMap();
+});
+
+export function calibration(context: AudioContext) {
+  return calibrations.get(context)?.seconds;
+}
+
+export function forgetCalibration(context: AudioContext) {
+  calibrations.delete(context);
+}
+
+export async function calibrate(context: AudioContext, signal: AbortSignal) {
+  const { buffer, tone } = calibrationTone(context);
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  let device = "";
+  try {
+    const { samples } = await recordInput(context, { signal, started: () => {}, progress: () => {} }, info => {
+      device = info.deviceId ?? "";
+      const origin = context.currentTime + .05;
+      source.start(origin);
+      return { origin, seconds: buffer.duration, latency: 0 };
+    });
+    signal.throwIfAborted();
+    const seconds = estimateLatency(samples, tone, context.sampleRate);
+    calibrations.set(context, { device, seconds });
+    return seconds;
+  } finally {
+    source.disconnect();
+  }
+}
+
 export async function capture(context: AudioContext, buffers: Buffers, mix: Mix, settings: CaptureSettings,
-  { signal, started, progress }: Capture) {
+  options: Capture) {
+  const player = await prepare(context, buffers, mix, settings, options.signal);
+  try {
+    return await recordInput(context, options, info => {
+      const current = calibrations.get(context);
+      if (current && current.device !== (info.deviceId ?? "")) forgetCalibration(context);
+      const measured = calibration(context);
+      const latency = measured ?? Math.min(1, (context.baseLatency || 0) +
+        (context.outputLatency || 0) + (info.latency || 0));
+      const seconds = (settings.end - settings.start) / settings.tempo;
+      const origin = player.play(settings.start, backing(mix, settings.part), false, null, seconds);
+      return { origin, seconds, latency, calibrated: measured !== undefined };
+    });
+  } finally {
+    player.dispose();
+  }
+}
+
+type Timing = { origin: number; seconds: number; latency: number; calibrated?: boolean };
+async function recordInput(context: AudioContext, { signal, started, progress }: Capture,
+  schedule: (info: MediaTrackSettings & { latency?: number }) => Timing) {
   if (!navigator.mediaDevices?.getUserMedia || !context.audioWorklet)
     throw new Error("Nagrywanie wymaga obsługi mikrofonu i AudioWorklet przez przeglądarkę.");
-  const player = await prepare(context, buffers, mix, settings, signal);
+  await context.resume();
+  signal.throwIfAborted();
   if (!modules.has(context)) {
     modules.set(context, context.audioWorklet.addModule(new URL("./microphone.js", import.meta.url)).catch(error => {
       modules.delete(context);
@@ -82,20 +142,17 @@ export async function capture(context: AudioContext, buffers: Buffers, mix: Mix,
   try {
     signal.throwIfAborted();
     const track = stream.getAudioTracks()[0];
-    const info = track.getSettings() as MediaTrackSettings & { latency?: number };
-    const latency = Math.min(1, (context.baseLatency || 0) + (context.outputLatency || 0) + (info.latency || 0));
     const rate = context.sampleRate;
-    const seconds = (settings.end - settings.start) / settings.tempo;
-    const samples = new Float32Array(Math.round(seconds * rate));
     source = context.createMediaStreamSource(stream);
     node = new AudioWorkletNode(context, "song2me-microphone", {
       channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
     });
     source.connect(node).connect(context.destination);
-    const origin = player.play(settings.start, backing(mix, settings.part), false, null, seconds);
+    const { origin, seconds, latency, calibrated } = schedule(track.getSettings());
+    const samples = new Float32Array(Math.round(seconds * rate));
     const first = Math.round((origin + latency) * rate);
     const processor = node;
-    return await new Promise<Pick<Take, "samples" | "latency">>((resolve, reject) => {
+    return await new Promise<Pick<Take, "samples" | "latency" | "calibrated">>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       track.onended = () => reject(new Error("Mikrofon został odłączony."));
       processor.onprocessorerror = () => reject(new Error("Błąd przetwarzania sygnału mikrofonu."));
@@ -103,7 +160,7 @@ export async function capture(context: AudioContext, buffers: Buffers, mix: Mix,
         const offset = data.frame - first;
         if (data.done) {
           if (offset < 0.05 * rate) reject(new Error("Nagranie jest za krótkie. Spróbuj ponownie."));
-          else resolve({ latency, samples: offset >= samples.length ? samples : samples.slice(0, offset) });
+          else resolve({ latency, calibrated, samples: offset >= samples.length ? samples : samples.slice(0, offset) });
           return;
         }
         const block: Float32Array = data.samples;
@@ -123,7 +180,6 @@ export async function capture(context: AudioContext, buffers: Buffers, mix: Mix,
     node?.port.postMessage("stop");
     node?.disconnect();
     node?.port.close();
-    player.dispose();
   }
 }
 

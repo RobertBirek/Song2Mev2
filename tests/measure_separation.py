@@ -1,4 +1,4 @@
-"""Reproducible Demucs reconstruction and isolation measurements on synthesized stereo audio."""
+"""Reproducible Demucs reconstruction and isolation measurements on synthetic audio or OnAir v4 stems."""
 import argparse
 import json
 import resource
@@ -34,21 +34,48 @@ def power(signal):
     return max(float(np.mean(signal.astype(float) ** 2)), 1e-12)
 
 
-def read(path):
+def onair(folder, start):
+    # OnAir Music Dataset v4-misc. Reconstruct the input from the stems to
+    # keep the references independent of the mastering on the released mix.
+    skin = (folder / "Break Drums.wav").exists()
+    groups = {
+        "vocals": ["Vox"], "bass": ["Bass"],
+        "drums": ["Kick", "Snare", "Build Drums", "Break Drums" if skin else "Hats"],
+        "other": ["Chords", "FX, Ambience, Drones", "Guitar", "Piano"] if skin
+                 else ["Ambience, FX, Drones", "Lead Fill", "Pluck"],
+    }
+    refs = {group: sum(read(folder / (name + ".wav"), 12, start).astype(float) for name in names)
+            for group, names in groups.items()}
+    if any(power(x) <= 1 for x in refs.values()):
+        raise ValueError("Choose a segment with all four sources active")
+    mix = sum(refs.values())
+    gain = 24000 / np.max(np.abs(mix))
+    return np.rint(mix * gain).astype("<i2"), {name: x * gain for name, x in refs.items()}
+
+
+def read(path, seconds, start=None):
     with wave.open(str(path)) as audio:
-        if audio.getparams()[:4] != (2, 2, RATE, RATE * 6):
+        if start is not None:
+            audio.setpos(start * RATE)
+        if audio.getparams()[:3] != (2, 2, RATE) or (
+            start is None and audio.getnframes() != RATE * seconds
+        ) or audio.getnframes() - audio.tell() < RATE * seconds:
             raise ValueError("Unexpected stem format or duration")
-        return np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2").astype(np.int32).reshape(-1, 2)
+        return np.frombuffer(audio.readframes(RATE * seconds), dtype="<i2").astype(np.int32).reshape(-1, 2)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stems", type=int, choices=(4, 6), default=4)
-    count = parser.parse_args().stems
+    parser.add_argument("--onair", type=Path, help="Under My Skin or Set Me Free stem directory")
+    parser.add_argument("--start", type=int, default=0, help="Start of 12-second OnAir excerpt in seconds")
+    args = parser.parse_args()
+    count = args.stems
+    seconds = 12 if args.onair else 6
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         decoded = folder / "input.wav"
-        original, references = synthesize()
+        original, references = onair(args.onair, args.start) if args.onair else synthesize()
         with wave.open(str(decoded), "wb") as file:
             file.setparams((2, 2, RATE, 0, "NONE", ""))
             file.writeframes(original.tobytes())
@@ -56,14 +83,14 @@ def main():
         separate(folder, decoded, count, "demucs")
         elapsed = time.monotonic() - start
         tracks = ("vocals", "drums", "bass", "other")
-        stems = {name: read(folder / f"{name}.wav") for name in tracks}
-        # Compare on the same four groups. Neither synth is a real guitar or piano.
+        stems = {name: read(folder / f"{name}.wav", seconds) for name in tracks}
+        # Compare on the same four groups. Fold guitar and piano back into other.
         if count == 6:
             for name in ("guitar", "piano"):
-                stems["other"] += read(folder / f"{name}.wav")
+                stems["other"] += read(folder / f"{name}.wav", seconds)
         diff = sum(stems.values()) - original
         # Positive SDR improvement means less squared error than using the
-        # mixture as the estimate. No singing here, so report leakage separately.
+        # mixture as the estimate. Only the synthetic mix has no singing.
         improvements = {
             name: round(10 * np.log10(power(original - ref) / power(stems[name] - ref)), 2)
             for name, ref in references.items()
@@ -73,7 +100,8 @@ def main():
             "peak_error_pcm": np.abs(diff).max(axis=0).tolist(),
             "rms_error_pcm": float(np.sqrt(np.mean(diff.astype(float) ** 2))),
             "sdr_improvement_db": improvements,
-            "vocals_relative_to_mix_db": round(10 * np.log10(power(stems["vocals"]) / power(original)), 2),
+            "vocals_relative_to_mix_db": None if args.onair else round(
+                10 * np.log10(power(stems["vocals"]) / power(original)), 2),
             "seconds": round(elapsed, 2),
             "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
         }))

@@ -8,6 +8,12 @@ export function RhythmPanel({ player, rhythm, onChange }: Props) {
   const [message, setMessage] = useState("");
   const [bpm, setBpm] = useState(String(rhythm.bpm));
   const [anchor, setAnchor] = useState(String(rhythm.anchor));
+  function scaleTempo(factor: number) {
+    const next = Math.round(rhythm.bpm * factor * 10) / 10;
+    setBpm(String(next));
+    setMessage("");
+    onChange({ ...rhythm, bpm: next });
+  }
   function detect() {
     const { drums, a_drums, instrumental, bass } = player.buffers;
     const source = drums ?? a_drums ?? instrumental ?? bass;
@@ -31,6 +37,10 @@ export function RhythmPanel({ player, rhythm, onChange }: Props) {
           setMessage("");
           if (target.validity.valid && target.value) onChange({ ...rhythm, bpm: target.valueAsNumber });
         }} onBlur={() => setBpm(String(rhythm.bpm))} /></label>
+      <button type="button" disabled={rhythm.bpm < 60} onClick={() => scaleTempo(.5)}
+        aria-label="Podziel BPM przez dwa">½ BPM</button>
+      <button type="button" disabled={rhythm.bpm > 150} onClick={() => scaleTempo(2)}
+        aria-label="Podwój BPM">2× BPM</button>
       <label>Metrum utworu <select value={rhythm.beats} onChange={(e) => onChange({ ...rhythm, beats: Number(e.target.value) })}>
         {[2, 3, 4].map((n) => <option key={n} value={n}>{n}/4</option>)}
       </select></label>
