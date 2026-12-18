@@ -5,7 +5,7 @@ import wave
 from pathlib import Path
 
 from song2me.store import Store
-from deploy.backup import snapshot
+from deploy.backup import file_hashes, snapshot, verify, verify_restore
 
 
 class BackupTest(unittest.TestCase):
@@ -38,6 +38,36 @@ class BackupTest(unittest.TestCase):
         self.assertEqual((self.out / self.folder.name / "original").read_bytes(), b"music")
         with sqlite3.connect(self.out / "projects.sqlite3") as db:
             self.assertEqual(db.execute("SELECT name FROM projects").fetchone(), ("test",))
+
+    def test_restore_rejects_modified_audio_even_if_lengths_match(self):
+        self.copy()
+        expected = file_hashes(self.out)
+        self.assertEqual(verify_restore(self.out, expected), (1, 2))
+        with (self.out / self.folder.name / "vocals.wav").open("r+b") as audio:
+            audio.seek(80)
+            audio.write(b"\x01")
+        self.assertEqual(verify(self.out), (1, 2))
+        with self.assertRaisesRegex(ValueError, "różnią"):
+            verify_restore(self.out, expected)
+
+    def test_restore_rejects_different_database_with_same_project_count(self):
+        self.copy()
+        expected = file_hashes(self.out)
+        with sqlite3.connect(self.out / "projects.sqlite3") as db:
+            db.execute("UPDATE projects SET name='other'")
+        db.close()
+        self.assertEqual(verify(self.out), (1, 2))
+        with self.assertRaisesRegex(ValueError, "różnią"):
+            verify_restore(self.out, expected)
+
+    def test_restore_rejects_link_to_identical_source(self):
+        self.copy()
+        expected = file_hashes(self.out)
+        path = self.out / self.folder.name / "original"
+        path.unlink()
+        path.symlink_to(self.folder / "original")
+        with self.assertRaisesRegex(ValueError, "Dowiązanie"):
+            verify_restore(self.out, expected)
 
     def test_busy_worker(self):
         self.db.execute("UPDATE projects SET status='running'")

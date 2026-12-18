@@ -1,4 +1,5 @@
 """Run with python3 -m deploy.backup from the Song2Me checkout."""
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,30 @@ from song2me.audio_validation import REFINED, STEM_SETS, validate_tracks
 ROOT = Path("/var/lib/docker/volumes/song2me_projects/_data")
 REPO = Path("/opt/backups/song2me-restic")
 DB = "projects.sqlite3"
+
+
+def file_hashes(folder):
+    """Bind the restore check to the staged SQLite snapshot and project files."""
+    hashes = {}
+    pending = [folder]
+    while pending:
+        path = pending.pop()
+        if path.is_symlink():
+            raise ValueError("Dowiązanie w kopii")
+        if path.is_dir():
+            pending.extend(path.iterdir())
+        elif path.is_file():
+            with path.open("rb") as stream:
+                hashes[path.relative_to(folder)] = hashlib.file_digest(stream, "sha256").digest()
+        else:
+            raise ValueError("Nieprawidłowy plik w kopii")
+    return hashes
+
+
+def verify_restore(folder, expected):
+    if file_hashes(folder) != expected:
+        raise ValueError("Odtworzone pliki różnią się od kopii źródłowej")
+    return verify(folder)
 
 
 def verify(folder):
@@ -79,14 +104,15 @@ def main():
     with tempfile.TemporaryDirectory(dir="/var/lib/song2me-backup") as tmp:
         stage = Path(tmp) / "projects"
         stage.mkdir()
-        expected = snapshot(ROOT, stage)
+        snapshot(ROOT, stage)
+        expected = file_hashes(stage)
         result = restic("backup", "--json", "--tag", "song2me", ".", cwd=stage)
         snapshot_id = json.loads(result.splitlines()[-1])["snapshot_id"]
         shutil.rmtree(stage)
         restic("restore", snapshot_id, "--target", stage, "--verify")
-        if verify(stage) != expected:
-            raise ValueError("Niepełne odtworzenie")
-        print(f"{snapshot_id}: odtworzono {expected[0]} projektów, {expected[1]} WAV", flush=True)
+        projects, tracks = verify_restore(stage, expected)
+        print(f"{snapshot_id}: odtworzono {projects} projektów, {tracks} WAV, "
+              f"zgodne SHA-256 dla {len(expected)} plików", flush=True)
     restic("check")
     restic("forget", "--tag", "song2me", "--group-by", "tags", "--keep-last", "3",
            "--keep-daily", "7", "--keep-weekly", "4", "--prune", "--max-repack-size", "512M")

@@ -1,3 +1,4 @@
+import faulthandler
 import fcntl
 import json
 import os
@@ -11,7 +12,7 @@ import wave
 from pathlib import Path
 
 from .audio_validation import REFINED, STEM_SETS, frame_count, validate_tracks
-from .health import refresh_worker
+from .health import WORKER_GRACE, refresh_worker
 from .store import STEMS_2, STEMS_6, Store
 
 JOB_TIMEOUT = 15 * 60
@@ -19,6 +20,14 @@ KARAOKE_TIMEOUT = 4 * 60 * 60
 TRANSCRIPTION_TIMEOUT = 30 * 60
 REFINEMENT_TIMEOUT = 60 * 60
 HARMONY_TIMEOUT = 15 * 60
+# Allow Compose to report the stale heartbeat before Docker restarts us.
+RESTART_GRACE = 120
+
+
+def renew_watchdog(lock, timeout=0):
+    # CPython's watchdog thread still fires when the queue blocks in native code.
+    faulthandler.dump_traceback_later(timeout + WORKER_GRACE + RESTART_GRACE, exit=True)
+    refresh_worker(lock, timeout)
 
 
 def job_timeout(stem_count, model="melband"):
@@ -177,8 +186,7 @@ def run_refinement_job(store, project):
         clear_demucs_progress(folder, "refinement")
 
 
-def run(store, lock):
-    refresh_worker(lock)
+def process_queue(store, lock):
     store.interrupt_lyrics_jobs()
     store.interrupt_harmony_jobs()
     recover_refinement_jobs(store)
@@ -196,14 +204,14 @@ def run(store, lock):
     )
     while True:
         if time.monotonic() >= refresh_at:
-            refresh_worker(lock)
+            renew_watchdog(lock)
             refresh_at = time.monotonic() + 30
         project = store.claim()
         if project is None:
             for claim, process, timeout in secondary_jobs:
                 key = claim()
                 if key is not None:
-                    refresh_worker(lock, timeout)
+                    renew_watchdog(lock, timeout)
                     refresh_at = 0
                     process(store, key)
                     break
@@ -214,7 +222,7 @@ def run(store, lock):
         row = store.find(project)
         stem_count, model = row["stem_count"], row["model"]
         timeout = job_timeout(stem_count, model)
-        refresh_worker(lock, timeout)
+        renew_watchdog(lock, timeout)
         refresh_at = 0
         try:
             result = subprocess.run([sys.executable, "-m", "song2me.separate", str(folder), str(stem_count), model],
@@ -238,10 +246,18 @@ def run(store, lock):
             clear_demucs_progress(folder, "separation")
 
 
-if __name__ == "__main__":
-    store = Store(Path("/data"))
-    path = store.root / "worker.lock"
+def run(root):
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "worker.lock"
     path.touch(exist_ok=True)
     with path.open("r+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(store, lock)
+        try:
+            renew_watchdog(lock)
+            process_queue(Store(root), lock)
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
+
+if __name__ == "__main__":
+    run(Path("/data"))

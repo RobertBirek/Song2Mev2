@@ -1,4 +1,6 @@
 import fcntl
+import subprocess
+import sys
 import unittest
 import tempfile
 import wave
@@ -10,6 +12,81 @@ from song2me.worker import cleanup, job_timeout
 
 
 class WorkerTest(unittest.TestCase):
+    def test_watchdog_exits_and_releases_lock_after_stall(self):
+        # Exercise the native timer in a separate process with a private lock.
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "worker.lock"
+            probe = """
+import fcntl, sys, time
+import song2me.worker as worker
+worker.WORKER_GRACE = 0
+worker.RESTART_GRACE = 1
+with open(sys.argv[1], 'w+b') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    worker.renew_watchdog(lock)
+    time.sleep(20)
+"""
+            result = subprocess.run([sys.executable, "-B", "-c", probe, str(path)],
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"Timeout", result.stderr)
+            with path.open("r+b") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_watchdog_respects_karaoke_timeout_and_returns_to_idle(self):
+        from song2me.health import WORKER_GRACE
+        from song2me.worker import KARAOKE_TIMEOUT, RESTART_GRACE, renew_watchdog
+        grace = WORKER_GRACE + RESTART_GRACE
+        with tempfile.TemporaryFile() as lock, patch("song2me.worker.faulthandler") as timer:
+            renew_watchdog(lock, KARAOKE_TIMEOUT)
+            timer.dump_traceback_later.assert_called_with(4 * 3600 + grace, exit=True)
+            renew_watchdog(lock)
+            timer.dump_traceback_later.assert_called_with(grace, exit=True)
+
+    def test_second_owner_cannot_arm_watchdog_or_touch_queue(self):
+        from song2me.worker import run
+        with tempfile.TemporaryDirectory() as temp, (Path(temp) / "worker.lock").open("w+b") as lock, \
+                patch("song2me.worker.faulthandler") as timer:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                run(Path(temp))
+            timer.dump_traceback_later.assert_not_called()
+            self.assertFalse((Path(temp) / "projects.sqlite3").exists())
+
+    def test_restart_preserves_original_and_processes_next_queued_project(self):
+        from song2me.store import Store
+        from song2me.worker import run
+        with tempfile.TemporaryDirectory() as temp:
+            store = Store(Path(temp))
+            first, second = store.reserve("first.wav"), store.reserve("second.wav")
+            for key in (first, second):
+                folder = store.root / key
+                folder.mkdir()
+                (folder / "original").write_bytes(b"source")
+                store.update(key, "uploaded")
+                self.assertTrue(store.enqueue(key, 2, "demucs"))
+            self.assertEqual(store.claim(), first)
+            (store.root / first / "vocals.wav").write_bytes(b"partial")
+
+            def separate(args, **kwargs):
+                self.assertEqual(Path(args[-3]), store.root / second)
+                for stem in ("vocals", "instrumental"):
+                    with wave.open(str(store.root / second / f"{stem}.wav"), "wb") as target:
+                        target.setparams((2, 2, 44100, 0, "NONE", ""))
+                        target.writeframes(bytes(400))
+                return SimpleNamespace(returncode=0)
+
+            with patch("song2me.worker.subprocess.run", side_effect=separate), \
+                    patch("song2me.worker.faulthandler") as timer, \
+                    patch("song2me.worker.time.sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
+                run(store.root)
+            timer.cancel_dump_traceback_later.assert_called_once()
+            self.assertEqual(store.find(first)["status"], "failed")
+            self.assertFalse((store.root / first / "vocals.wav").exists())
+            self.assertEqual((store.root / first / "original").read_bytes(), b"source")
+            self.assertEqual(store.find(second)["status"], "ready")
+            self.assertTrue(store.enqueue(first, 2, "demucs"))
+
     def test_worker_deadline_covers_long_job_and_resets_to_idle(self):
         from song2me.health import WORKER_GRACE, refresh_worker, worker_running
         from song2me.worker import KARAOKE_TIMEOUT
@@ -60,13 +137,13 @@ class WorkerTest(unittest.TestCase):
         recover_refinement_jobs(store)
         self.assertEqual(store.find_refinement(key)["status"], "failed")
         self.assertTrue(store.enqueue_refinement(key))
-        with (store.root / "worker.lock").open("w+b") as lock, \
-                patch("song2me.worker.refresh_worker", wraps=refresh_worker) as heartbeat, \
+        with patch("song2me.worker.refresh_worker", wraps=refresh_worker) as heartbeat, \
                 patch("song2me.worker.subprocess.run", side_effect=self.generate_refinement), \
                 patch("song2me.worker.time.sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
-            run(store, lock)
+            run(store.root)
+        lock = heartbeat.call_args.args[0]
         heartbeat.assert_any_call(lock, REFINEMENT_TIMEOUT)
-        heartbeat.assert_called_with(lock)
+        heartbeat.assert_called_with(lock, 0)
         self.assertEqual(store.find_refinement(key)["status"], "ready")
         for name in ("other", "refined/guitar", "refined/piano", "refined/other"):
             self.assertEqual((folder / f"{name}.wav").read_bytes(), original)
@@ -267,9 +344,8 @@ class WorkerTest(unittest.TestCase):
             (folder / "original").write_bytes(b"original")
             store.update(key, "uploaded")
             store.enqueue(key, 4, "demucs")
-            with (store.root / "worker.lock").open("w+b") as lock, \
-                    patch("song2me.worker.subprocess.run", return_value=SimpleNamespace(returncode=0)), \
+            with patch("song2me.worker.subprocess.run", return_value=SimpleNamespace(returncode=0)), \
                     patch("song2me.worker.time.sleep", side_effect=StopIteration), self.assertRaises(StopIteration):
-                run(store, lock)
+                run(store.root)
             self.assertEqual(store.find(key)["status"], "failed")
             self.assertEqual((folder / "original").read_bytes(), b"original")

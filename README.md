@@ -96,6 +96,8 @@ W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować git
 
 `deploy/song2me-backup.timer` uruchamia usługę codziennie o 05:30 czasu serwera. Skrypt tworzy kopię SQLite z WAL i katalogami projektów, odrzuca zmiany bazy podczas kopiowania i aktywne zadania. Weryfikacja wymaga oryginału także po nieudanej separacji. Sprawdza format PCM stereo 16 bitów przy 44,1 kHz, zgodną liczbę ramek ścieżek w projekcie oraz odczyt ostatniej ramki. Systemd ponawia nieudaną próbę do trzech razy co 20 minut. Wymaga rezerwy 8 GiB poza miejscem na dwie kopie danych. Po odtworzeniu z `--verify`, kontroli SQLite, WAV i `restic check` zachowuje ostatnie 3 kopie, 7 dziennych i 4 tygodniowe.
 
+Przed zapisem do Restic skrypt oblicza SHA-256 każdego pliku przygotowanej kopii, w tym bazy SQLite, oryginałów i ścieżek audio. Po odtworzeniu porównuje listę plików i sumy. Każda różnica przerywa operację przed usunięciem starszych kopii. Sumy pozostają w pamięci na czas tej kontroli.
+
 Repozytorium i hasło są lokalne. Przechowuj też niezależną kopię repozytorium i osobno hasło poza serwerem. Kopia nie zawiera `.env`, `.secrets`, modeli ani danych przeglądarki.
 
 Na nowym serwerze z Restic 0.16.4 i Pythonem 3.12 utwórz jako root prywatne katalogi `/etc/song2me` i `/opt/backups/song2me-restic` (0700), zapisz losowe hasło w `/etc/song2me/restic-password` (0600). Dla nowego repozytorium wykonaj `restic -r /opt/backups/song2me-restic -p /etc/song2me/restic-password init`. Z `/opt/song2me`:
@@ -116,7 +118,9 @@ Lokalny plik `.env` w katalogu Compose może przechowywać aktywny tag `SONG2ME_
 
 Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W czystym katalogu ustaw `export SONG2ME_VERSION=$(git rev-parse --short=12 HEAD)` przed budowaniem i uruchamianiem Compose. Zachowaj tag oraz ustawienia wdrożenia (w tym `SONG2ME_EXTENDED_HARMONY`) dla kolejnych poleceń. Domyślne `latest` służy do pracy lokalnej. Do powrotu do wcześniejszych obrazów ustaw ich tag i użyj `docker compose up -d --no-build --pull never --wait` po sprawdzeniu zgodności bazy.
 
-`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Worker w spoczynku co 30 sekund odnawia sygnał aktywności w pliku blokady. Kontrola wymaga zajętej blokady i sygnału ważnego przez 90 sekund. Na czas obliczeń worker wydłuża ten okres o limit zadania. Gdy zadanie stoi, sprawdź postęp w aplikacji oraz `docker compose logs --tail 100 worker`. Sam stan `unhealthy` nie restartuje kontenera.
+`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Worker w spoczynku co 30 sekund odnawia sygnał aktywności w pliku blokady. Kontrola wymaga zajętej blokady i sygnału ważnego przez 90 sekund. Na czas obliczeń worker wydłuża ten okres o limit zadania.
+
+Jeżeli sygnał pozostaje nieważny przez kolejne 120 sekund, wewnętrzny wątek diagnostyczny zapisuje stos wywołań i kończy proces. Docker uruchamia kontener ponownie zgodnie z polityką `unless-stopped`. Po restarcie worker sprawdza przerwane zadania i obsługuje kolejkę. Przerwaną separację oznaczoną jako nieudaną można ponowić z zachowanego oryginału. Przy powtarzających się restartach sprawdź `docker compose logs --tail 100 worker` oraz wolne miejsce. Zatrzymanie całego kontenera przez `docker pause` wstrzymuje również wątek diagnostyczny.
 
 ## Weryfikacja
 
