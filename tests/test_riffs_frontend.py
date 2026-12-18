@@ -10,6 +10,72 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffsFrontendTest(unittest.TestCase):
+    def test_full_song(self):
+        rate = 22050
+        samples = bytearray(33 * rate * 2)
+        for start, frequencies in [(1, [196, 329.63]), (23.7, [261.63]), (31, [392])]:
+            for i in range(rate):
+                t = i / rate
+                tone = sum(math.sin(math.tau * frequency * t * h) / (h * h)
+                           for frequency in frequencies for h in range(1, 5))
+                struct.pack_into("<h", samples, 2 * (round(start * rate) + i), round(8000 * tone * math.exp(-2 * t)))
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, rate, 0, "NONE", ""))
+            target.writeframes(samples)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            saved = {}
+
+            def tabs(route):
+                instrument = route.request.url.split("/")[-1]
+                if route.request.method == "PUT":
+                    saved[instrument] = route.request.post_data_json
+                    route.fulfill(status=204)
+                else:
+                    route.fulfill(body=json.dumps(saved.get(instrument)), content_type="application/json")
+
+            page.route("**/api/**", lambda r: r.fulfill(json=[]))
+            page.route("**/api/projects", lambda r: r.fulfill(json=[{
+                "id": "test", "name": "Solo.wav", "status": "ready", "stem_count": 6,
+                "mix": {"start": 2, "end": 4, "tracks": {}},
+            }]))
+            page.route("**/stems/*", lambda r: r.fulfill(body=audio.getvalue(), content_type="audio/wav"))
+            page.route("**/tabs/*", tabs)
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_label("Zakres tabulatury").select_option("full", timeout=3500)
+            analyze = page.get_by_role("button", name="Rozpoznaj cały utwór")
+            analyze.click()
+            page.get_by_role("button", name="Anuluj analizę nut").click()
+            expect(page.get_by_text("Anulowano analizę nut.")).to_be_visible()
+            analyze.click()
+            expect(page.get_by_label("MIDI nuty 1", exact=True)).to_be_visible(timeout=180000)
+            self.assertEqual(len(saved), 0)
+            page.get_by_label("Pozycja odtwarzania", exact=True).fill("1.3")
+            expect(page.locator(".fretboard [data-now]")).to_have_count(2)
+            page.get_by_role("button", name="Zapisz tabulaturę", exact=True).click()
+            expect(page.get_by_text("Zapisano tabulaturę.", exact=True)).to_be_visible()
+            notes = saved["guitar"]["notes"]
+            self.assertEqual({n["pitch"] for n in notes if n["time"] < 2}, {55, 64})
+            self.assertEqual(len({n["string"] for n in notes if n["time"] < 2}), 2)
+            self.assertEqual(len([n for n in notes if n["pitch"] == 60 and 23 < n["time"] < 25]), 1)
+            self.assertTrue(any(n["time"] > 30 and n["pitch"] == 67 for n in notes))
+            instrument = page.get_by_role("combobox", name="Instrument", exact=True)
+            instrument.select_option("bass")
+            expect(page.get_by_label("MIDI nuty 1", exact=True)).to_have_count(0)
+            page.get_by_role("button", name="Dodaj nutę").click()
+            page.once("dialog", lambda dialog: dialog.accept())
+            analyze.click()
+            page.get_by_role("button", name="Anuluj analizę nut").click(timeout=3000)
+            expect(page.get_by_label("MIDI nuty 1", exact=True)).to_have_value("43")
+            instrument.select_option("guitar")
+            expect(page.get_by_label("MIDI nuty 1", exact=True)).to_have_value(str(notes[0]["pitch"]))
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+            browser.close()
+
     def test_bass_sustains_do_not_generate_extra_attacks(self):
         phrase = list(zip(
             (0.35, 0.60, 0.90, 1.65, 1.95, 2.40, 2.70, 3.30, 3.60, 4.20),

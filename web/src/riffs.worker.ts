@@ -13,7 +13,7 @@ const firstModelPitch = 21;
 const shortBassNoteFrames = 8;
 const clearBassAttack = 0.65;
 
-self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: Bounds; instrument: RiffInstrument }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: Bounds; instrument: RiffInstrument; full?: boolean }>) => {
   try {
     const { bounds, instrument, samples } = data;
     setWasmPaths({
@@ -41,9 +41,16 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
     const candidates = noteFramesToTime(playable).sort((a, b) => b.amplitude - a.amplitude);
     const melody: typeof candidates = [];
     for (const note of candidates) {
-      if (!melody.some((other) =>
-        Math.min(note.startTimeSeconds + note.durationSeconds, other.startTimeSeconds + other.durationSeconds) -
-        Math.max(note.startTimeSeconds, other.startTimeSeconds) > (note.pitchMidi === other.pitchMidi ? 0 : 0.045))) melody.push(note);
+      const duplicate = melody.some(other => {
+        const overlap = Math.min(note.startTimeSeconds + note.durationSeconds, other.startTimeSeconds + other.durationSeconds)
+          - Math.max(note.startTimeSeconds, other.startTimeSeconds);
+        if (note.pitchMidi === other.pitchMidi) return overlap > 0;
+        if (!data.full || instrument === "bass") return overlap > .045;
+        // A shorter, weaker octave inside a ringing note is often a partial.
+        return note.pitchMidi === other.pitchMidi + 12 && overlap >= .85 * note.durationSeconds
+          && note.durationSeconds < .65 * other.durationSeconds && note.amplitude < other.amplitude * .8;
+      });
+      if (!duplicate) melody.push(note);
     }
     const notes: RiffNote[] = melody
       .flatMap((note) => {
@@ -53,7 +60,7 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
         return duration >= 0.03 ? [{ time, duration, pitch: note.pitchMidi, string: null, fret: null }] : [];
       })
       .sort((a, b) => a.time - b.time || a.pitch - b.pitch);
-    self.postMessage({ notes: suggestPositions(instrument, notes.slice(0, 600)) });
+    self.postMessage({ notes: data.full ? notes : suggestPositions(instrument, notes.slice(0, 600)) });
   } catch (problem) {
     console.error(problem);
     self.postMessage({ error: "Nie udało się rozpoznać nut w tej przeglądarce." });

@@ -6,13 +6,14 @@ type Props = {
   instrument: RiffInstrument;
   highest: number;
   current?: RiffNote;
+  sounding?: RiffNote[];
   next?: RiffNote;
 };
 
 const tuning = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 
 // Keep the scale fixed while the playhead moves. Only redraw when the fingering changes.
-export const Fretboard = memo(function Fretboard({ instrument, highest, current, next }: Props) {
+export const Fretboard = memo(function Fretboard({ instrument, highest, current, sounding, next }: Props) {
   const strings = riffTunings[instrument];
   const sections = highest > 12 ? [0, 13] : [0];
   return <div className="fretboard" role="img" aria-label={instrument === "bass" ? "Gryf basu" : "Gryf gitary"}>
@@ -42,7 +43,7 @@ export const Fretboard = memo(function Fretboard({ instrument, highest, current,
           return <div className="neck-string" key={string} style={{ gridTemplateColumns: columns }}>
             <b>{string} {tuning[pitch % 12]}</b>
             <div style={{ height: 1 + index * 0.4 }} />
-            {marker(current, true)}
+            {marker(sounding ? sounding.find(note => note.string === string) : current, true)}
             {marker(next, false)}
           </div>;
         })}
