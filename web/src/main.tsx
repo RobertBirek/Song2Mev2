@@ -113,6 +113,7 @@ function App() {
   const [playing, setPlaying] = useState(false);
   const [rhythm, setRhythm] = useState(defaultRhythm);
   const [practiceExport, setPracticeExport] = useState(false);
+  const [matchWavLevel, setMatchWavLevel] = useState(false);
   const [loop, setLoop] = useState(false);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
@@ -415,7 +416,7 @@ function App() {
       const audio = context.current ??= new AudioContext({ sampleRate: 44100 });
       await audio.resume();
       const buffers = await loadProjectStems(project.id, projectStems, audio,
-        (path) => request(path, { signal: controller.signal }), (done, stem) => {
+        (path) => request(path, { signal: controller.signal, headers: { "X-Song2Me-Layout": String(projectStems.length) } }), (done, stem) => {
         controller.signal.throwIfAborted();
         setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
       }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
@@ -430,6 +431,7 @@ function App() {
       else {
         setRhythm(defaultRhythm);
         setPracticeExport(false);
+        setMatchWavLevel(false);
       }
       const saved = sameProject ? latestKaraoke.current.mix : project.mix;
       engine.current?.dispose();
@@ -655,8 +657,8 @@ function App() {
     if (!engine.current || !mix || !active) return;
     const { buffers, tempo, semitones } = engine.current;
     const blob = practiceExport || offline
-      ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones)
-      : await exportWav(buffers, mix, fragment);
+      ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones, matchWavLevel && !offline)
+      : await exportWav(buffers, mix, fragment, matchWavLevel);
     if (offline) {
       await savePractice(active.id, active.name, blob, words, mix.start, mix.end, tempo, semitones);
       setMessage("Miks zapisany na tym urządzeniu. Otwórz Ćwiczenia offline.");
@@ -932,6 +934,9 @@ function App() {
               </select> półtonów</label>
               <label><input type="checkbox" checked={practiceExport} disabled={!!busy}
                 onChange={(event) => setPracticeExport(event.target.checked)} /> Eksportuj z tempem i tonacją odsłuchu</label>
+              <label><input type="checkbox" checked={matchWavLevel} disabled={!!busy}
+                onChange={(event) => setMatchWavLevel(event.target.checked)} /> Wyrównaj głośność pobieranego miksu WAV</label>
+              {matchWavLevel && <small>Cel −18 dBFS RMS, szczyty do −1 dBFS. Dotyczy całego miksu i fragmentu A–B.</small>}
               <small>{practiceExport ? "WAV: stałe tempo z chwili rozpoczęcia eksportu, bez metronomu i przewodnika nutowego." :
                 "Eksport WAV zachowuje oryginalne tempo i tonację"}</small>
             </div>
@@ -943,6 +948,18 @@ function App() {
             <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</button>
               <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => void action("Eksport fragmentu…", () => download(true))}>Pobierz A–B</button>
               <button className="primary" disabled={!!busy} onClick={() => void action("Eksport WAV…", () => download(false))}>↓ Pobierz cały miks</button></div></div>
+            <details className="stem-downloads">
+              <summary>Pobierz osobne ścieżki · {projectStems.length} WAV</summary>
+              <p>Pełne ścieżki stereo 44,1 kHz po separacji. Zachowują oryginalne tempo, tonację i poziomy sprzed miksowania.</p>
+              <div>
+                <a className="stem-archive" href={`/api/projects/${active.id}/stems.zip?layout=${projectStems.length}`}
+                  download={`${active.name.replace(/\.[^.]+$/, "")}-sciezki.zip`}>↓ Wszystkie w ZIP</a>
+                {projectStems.map((stem) => <a key={stem} href={`/api/projects/${active.id}/stems/${stem}?layout=${projectStems.length}`}
+                  download={`${active.name.replace(/\.[^.]+$/, "")}-${stem}.wav`} aria-label={`Pobierz WAV · ${trackLabel(stem)}`}>
+                  <span style={{ background: colors[baseStem(stem)] }} />{trackLabel(stem)}
+                </a>)}
+              </div>
+            </details>
             <div className="offline-save">
               <button disabled={!!busy} onClick={() => void action("Zapisywanie na urządzeniu…", () => download(false, true))}>Zapisz do ćwiczeń offline</button>
               <small>Zapisuje cały miks, tempo, tonację, tekst i A–B w tej przeglądarce. Zastępuje poprzednią kopię utworu. Dostęp bez logowania na tym urządzeniu.</small>

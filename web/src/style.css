@@ -137,3 +137,11 @@
 .setlist-checks span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: .8rem; }
 .setlist-ok { color: #a7e4c9; }
 .setlist-missing { color: #f1ce92; }
+.stem-downloads{border-block:1px solid var(--line);margin:12px 0;padding:12px 0}
+.stem-downloads summary{font-weight:600;cursor:pointer}
+.stem-downloads p{font-size:.84rem;color:var(--muted);margin:10px 0}
+.stem-downloads>div{display:flex;flex-wrap:wrap;gap:8px}
+.stem-downloads a{display:inline-flex;align-items:center;gap:8px;min-height:42px;padding:8px 13px;border:1px solid var(--line);border-radius:8px;color:inherit;text-decoration:none;font-size:.84rem;font-weight:600}
+.stem-downloads .stem-archive{color:var(--teal);background:#193433}
+.stem-downloads a:is(:hover,:focus-visible){border-color:var(--teal);text-decoration:underline}
+.stem-downloads a span{width:8px;height:8px;border-radius:50%}

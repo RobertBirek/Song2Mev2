@@ -557,8 +557,8 @@ export function riffBuffer(buffers: Buffers, instrument: RiffInstrument) {
     : buffers.bass ?? buffers.a_bass;
 }
 
-export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: boolean, tempo: number, semitones: number) {
-  if (tempo === 1 && semitones === 0) return exportWav(buffers, mix, fragment);
+export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: boolean, tempo: number, semitones: number, matchLevel = false) {
+  if (tempo === 1 && semitones === 0) return exportWav(buffers, mix, fragment, matchLevel);
   const { sampleRate, duration } = Object.values(buffers)[0]!;
   const start = fragment ? mix.start : 0;
   const length = (fragment ? mix.end : duration) - start;
@@ -585,7 +585,7 @@ export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: bo
     return exportWav({ other: rendered }, {
       tracks: { other: { gain: 1, mute: false, solo: false } },
       start: latency / sampleRate, end: (latency + frames) / sampleRate,
-    }, true);
+    }, true, matchLevel);
   } finally {
     node.disconnect();
     node.port.close();
@@ -665,15 +665,18 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   const gain = matchLevel && peak > 0
     ? Math.min(measuredFrames ? targetRms / Math.sqrt(energy / measuredFrames) : 1, ceiling / peak, 10 ** (18 / 20))
     : 1 / Math.max(1, peak);
-  const scale = 32767 * gain;
+  // Web Audio decodes signed PCM16 in units of 1/32768. Saturate +1
+  // explicitly so it never wraps around to the negative endpoint.
+  const scale = 32768 * gain;
+  const pcm16 = (value: number) => Math.max(-32768, Math.min(32767, Math.round(value * scale)));
   const parts: BlobPart[] = [encoded.buffer];
   const pcm = new DataView(new ArrayBuffer(blockFrames * 4));
   for (let start = 0; start < frames; start += blockFrames) {
     if (performance.now() >= nextYield) await yieldToBrowser();
     const count = renderBlock(start);
     for (let frame = 0; frame < count; frame++) {
-      pcm.setInt16(frame * 4, Math.round(left[frame] * scale), true);
-      pcm.setInt16(frame * 4 + 2, Math.round(right[frame] * scale), true);
+      pcm.setInt16(frame * 4, pcm16(left[frame]), true);
+      pcm.setInt16(frame * 4 + 2, pcm16(right[frame]), true);
     }
     parts.push(new Blob([new Uint8Array(pcm.buffer, 0, count * 4)]));
   }

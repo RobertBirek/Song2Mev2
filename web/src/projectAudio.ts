@@ -34,6 +34,38 @@ export function projectTracks(project: ProjectAudio, ids: TrackId[], backingOnly
   return tracks;
 }
 
+// The worker writes canonical 44-byte PCM16 WAV headers. Some browsers
+// divide positive samples by 32767 but negative ones by 32768 on decode.
+// Preserve the same unit on both sides of zero so summing stems is exact.
+async function decodeStem(audio: BaseAudioContext, data: ArrayBuffer) {
+  const view = new DataView(data);
+  if (data.byteLength < 44 || view.getUint32(0) !== 0x52494646 || // RIFF
+      view.getUint32(8) !== 0x57415645 || view.getUint32(12) !== 0x666d7420 || // WAVE fmt
+      view.getUint32(16, true) !== 16 || view.getUint16(20, true) !== 1 ||
+      view.getUint16(22, true) !== 2 || view.getUint32(24, true) !== audio.sampleRate ||
+      view.getUint16(32, true) !== 4 || view.getUint16(34, true) !== 16 ||
+      view.getUint32(36) !== 0x64617461) { // data
+    return audio.decodeAudioData(data);
+  }
+  const bytes = view.getUint32(40, true);
+  if (bytes === 0 || bytes % 4 || data.byteLength < 44 + bytes) throw new Error("Niepełna ścieżka WAV.");
+  const output = audio.createBuffer(2, bytes / 4, audio.sampleRate);
+  const left = output.getChannelData(0), right = output.getChannelData(1);
+  let nextYield = performance.now() + 16;
+  for (let start = 0; start < output.length; start += 65536) {
+    const end = Math.min(start + 65536, output.length);
+    for (let i = start; i < end; i++) {
+      left[i] = view.getInt16(44 + 4 * i, true) / 32768;
+      right[i] = view.getInt16(46 + 4 * i, true) / 32768;
+    }
+    if (performance.now() >= nextYield) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      nextYield = performance.now() + 16;
+    }
+  }
+  return output;
+}
+
 export async function loadProjectStems(
   projectId: string,
   ids: TrackId[],
@@ -49,7 +81,7 @@ export async function loadProjectStems(
     if (cached) buffers[stem] = cached;
     else {
       const response = await request(`/api/projects/${encodeURIComponent(projectId)}/stems/${stem}`);
-      buffers[stem] = await audio.decodeAudioData(await response.arrayBuffer());
+      buffers[stem] = await decodeStem(audio, await response.arrayBuffer());
     }
     const first = buffers[ids[0]]!, current = buffers[stem]!;
     if (current.length !== first.length || current.sampleRate !== first.sampleRate) {

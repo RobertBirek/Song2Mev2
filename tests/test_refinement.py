@@ -1,3 +1,4 @@
+import struct
 import sys
 import tempfile
 import types
@@ -5,6 +6,12 @@ import unittest
 import wave
 from pathlib import Path
 from unittest.mock import patch
+
+
+def source_wav(path, value):
+    with wave.open(str(path), "wb") as target:
+        target.setparams((2, 2, 44100, 0, "NONE", ""))
+        target.writeframes(struct.pack("<h", round(value * 32768)) * 64)
 
 
 class RefinementTest(unittest.TestCase):
@@ -28,7 +35,7 @@ class RefinementTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, modules):
             folder = Path(temp)
             source = folder / "source.wav"
-            source.touch()
+            source_wav(source, 0.9)
             with self.assertRaisesRegex(ValueError, "zakres audio"):
                 refine(source, folder)
             self.assertTrue(source.exists())
@@ -54,11 +61,11 @@ class RefinementTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, modules):
             folder = Path(temp)
             source = folder / "source.wav"
-            source.touch()
+            source_wav(source, 0.3)
             refine(source, folder)
             values = []
             for name in ("guitar", "piano", "other"):
                 with wave.open(str(folder / f"{name}.wav"), "rb") as audio:
                     self.assertEqual((audio.getnframes(), audio.getframerate(), audio.getnchannels()), (32, 44100, 2))
                     values.append(int.from_bytes(audio.readframes(1)[:2], "little", signed=True))
-            self.assertAlmostEqual(sum(values) / 32768, 0.3, delta=0.0001)
+            self.assertEqual(sum(values), round(0.3 * 32768))

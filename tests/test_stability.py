@@ -192,6 +192,37 @@ class MixerTest(unittest.TestCase):
         page.get_by_role("button", name="Przywróć głośność miksu").click()
         self.assertEqual(master.input_value(), "1")
 
+    def test_pcm_endpoints_and_optional_wav_level_are_independent_of_stem_downloads(self):
+        page = self.page
+        data = io.BytesIO()
+        with wave.open(data, "wb") as target:
+            target.setparams((2, 2, 44100, 0, "NONE", ""))
+            target.writeframes(struct.pack("<hhhh", 32767, -32768, 22000, -22000) * 22050)
+        page.route("**/api/projects/two/stems/*", lambda route: route.fulfill(
+            body=data.getvalue(), content_type="audio/wav"))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Projekty", exact=True).click()
+        page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
+        page.get_by_label("Solo: Wokal").click()
+        with page.expect_download() as downloaded:
+            page.get_by_text("Pobierz cały miks", exact=False).click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual(struct.unpack("<hh", output.readframes(1)), (32767, -32768))
+            self.assertEqual(struct.unpack("<hh", output.readframes(1)), (22000, -22000))
+        page.get_by_label("Wyrównaj głośność pobieranego miksu WAV").check()
+        with page.expect_download() as normalized:
+            page.get_by_text("Pobierz cały miks", exact=False).click()
+        with wave.open(str(normalized.value.path())) as output:
+            left, right = struct.unpack("<hh", output.readframes(1))
+            amplitude = 32768 * 10 ** (-18 / 20) / ((1 + (22000 / 32768) ** 2) / 2) ** 0.5
+            self.assertAlmostEqual(left, amplitude, delta=1)
+            self.assertAlmostEqual(right, -amplitude, delta=1)
+        page.get_by_text("Pobierz osobne ścieżki", exact=False).click()
+        self.assertEqual(page.get_by_role("link", name="Pobierz WAV · Bas").get_attribute("href"),
+                         "/api/projects/two/stems/bass?layout=4")
+        self.assertEqual(page.get_by_role("link", name="Wszystkie w ZIP").get_attribute("href"),
+                         "/api/projects/two/stems.zip?layout=4")
+
     def test_edit_during_save_stays_dirty(self):
         page = self.page
         pending = []

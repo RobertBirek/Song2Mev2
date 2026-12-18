@@ -2,6 +2,12 @@
 
 Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, bas, perkusję i pozostałe instrumenty. W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Karaoke korzysta z tych samych ścieżek: wycisz wokal, aby śpiewać z podkładem, i przygotuj tekst w panelu Karaoke.
 
+### Eksport miksu i ścieżek
+
+- **Pobierz cały miks** i **Pobierz A–B** zapisują stereo WAV z ustawieniami miksera. Opcja **Eksportuj z tempem i tonacją odsłuchu** uwzględnia zmiany tempa i transpozycji.
+- **Wyrównaj głośność pobieranego miksu WAV** jest domyślnie wyłączone. Po włączeniu poziom dąży do −18 dBFS RMS z ograniczeniem szczytów próbek do −1 dBFS i podbicia do 18 dB. Ciche fragmenty poniżej −50 dBFS RMS są pomijane przy pomiarze. To ustawienie nie zmienia odsłuchu.
+- W **Pobierz osobne ścieżki** wybierz instrument albo **Wszystkie w ZIP**. Dostajesz pełne pliki po separacji, również dla wyciszonych instrumentów, w oryginalnym tempie i tonacji. Aby pobrać dodatkowo gitarę i pianino, po zakończeniu separacji kliknij najpierw **Wczytaj gitarę i pianino**.
+
 ### Śpiewnik na gitarę i pianino
 
 1. W **Karaoke** przygotuj słowa z czasami, a w **Tonacja i akordy** rozpoznaj lub wprowadź akordy. Zapisz oba wyniki, żeby móc wrócić do nich później.

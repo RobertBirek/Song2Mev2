@@ -8,7 +8,7 @@ REFINED = ("guitar", "piano", "other")
 
 
 def frame_count(path):
-    with wave.open(str(path), "rb") as audio:
+    with wave.open(path if hasattr(path, "read") else str(path), "rb") as audio:
         frames = audio.getnframes()
         if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (2, 2, 44100):
             raise ValueError("Niepoprawny format WAV.")

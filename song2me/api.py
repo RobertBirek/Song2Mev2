@@ -13,11 +13,13 @@ from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from .audio_validation import REFINED, STEM_SETS
+from .stem_export import open_archive
 from .store import MAX_SECONDS, STEMS, STEMS_2, STEMS_6, STEMS_16, UPLOAD_BYTES, InsufficientSpace, Store
 
 
@@ -696,18 +698,35 @@ def create_app(root: Path, password: str, static: Path | None = None):
         if not store.delete_mix_preset(project, preset):
             raise HTTPException(404, "Nie znaleziono zapisanego miksu.")
 
-    @app.get("/api/projects/{project}/stems/{stem}")
-    def stem_audio(project: str, stem: str):
-        row = store.find(project)
-        job = store.find_refinement(project) if row and row["stem_count"] == 4 else None
+    def stem_paths(project, layout):
+        row = ready_project(project)
+        count = row["stem_count"]
+        # A four-track mixer may still be open when refinement finishes.
+        job = store.find_refinement(project) if count == 4 and layout != 4 else None
         refined = bool(job and job["status"] == "ready")
-        allowed = STEMS_16 if row and row["stem_count"] == 16 else STEMS_2 if row and row["stem_count"] == 2 else STEMS_6 if row and (row["stem_count"] == 6 or refined) else STEMS
-        if not row or row["status"] != "ready" or stem not in allowed:
-            raise HTTPException(404, "Ścieżka nie jest dostępna.")
-        path = root / project / ("refined" if refined and stem in ("guitar", "piano", "other") else "") / f"{stem}.wav"
-        if not path.is_file():
+        names = STEM_SETS[6 if refined else count]
+        if layout is not None and layout != len(names):
+            raise HTTPException(409, "Wczytaj ponownie ścieżki projektu.")
+        folder = root / project
+        return {name: folder / ("refined" if refined and name in REFINED else "") / f"{name}.wav"
+                for name in names}
+
+    @app.get("/api/projects/{project}/stems/{stem}")
+    def stem_audio(project: str, stem: str, layout: int | None = None,
+                   loaded: Annotated[int | None, Header(alias="X-Song2Me-Layout")] = None):
+        path = stem_paths(project, layout if layout is not None else loaded).get(stem)
+        if path is None or not path.is_file():
             raise HTTPException(404, "Ścieżka nie jest dostępna.")
         return FileResponse(path, media_type="audio/wav")
+
+    @app.get("/api/projects/{project}/stems.zip")
+    def download_stems(project: str, layout: int | None = None):
+        paths = stem_paths(project, layout)
+        try:
+            chunks = open_archive(paths)
+        except (ValueError, wave.Error, EOFError, OSError):
+            raise HTTPException(409, "Nie można pobrać kompletu zsynchronizowanych ścieżek.") from None
+        return StreamingResponse(chunks, media_type="application/zip", headers={"Content-Disposition": "attachment"})
 
     @app.delete("/api/projects/{project}", status_code=204)
     def delete(project: str):

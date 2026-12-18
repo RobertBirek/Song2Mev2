@@ -17,7 +17,7 @@ function entryName(name: string, index: number) {
 
 export async function exportSetlist(
   songs: Song[],
-  request: (path: string) => Promise<Response>,
+  request: (path: string, init?: RequestInit) => Promise<Response>,
   progress: (message: string) => void,
   matchLevel: boolean,
 ) {
@@ -35,7 +35,8 @@ export async function exportSetlist(
         const mix = { start: 0, end: 0, master: song.mix?.master, tracks: projectTracks(song, ids, !song.mix) };
         const audible = ids.filter((id) => volume(mix, id) > 0);
         // A fully muted mix still needs one stem to retain its original duration.
-        const buffers = await loadProjectStems(song.id, audible.length ? audible : ids.slice(0, 1), decoder, request);
+        const buffers = await loadProjectStems(song.id, audible.length ? audible : ids.slice(0, 1), decoder,
+          (path) => request(path, { headers: { "X-Song2Me-Layout": String(ids.length) } }));
         await zip.add(`${base}.wav`, new BlobReader(await exportWav(buffers, mix, false, matchLevel)));
         playlist.push(`${base}.wav`);
         offlineSongs.push({ audio: `${base}.wav`, label: base, words: song.lyrics?.words ?? [] });

@@ -1,11 +1,9 @@
 """Dodatkowy podział ścieżki „Pozostałe”, bez modyfikowania źródła."""
 import gc
 import sys
-import wave
 from pathlib import Path
 from .demucs_progress import DemucsProgress
-
-RATE = 44100
+from .pcm import write_stems
 
 
 def refine(source: Path, destination: Path):
@@ -20,19 +18,11 @@ def refine(source: Path, destination: Path):
     progress.saving()
     guitar = tracks["guitar"]
     piano = tracks["piano"]
-    del tracks, model
+    del original, tracks, model
     gc.collect()
 
-    if original.ndim != 2 or original.shape[0] != 2 or guitar.shape != original.shape or piano.shape != original.shape:
-        raise ValueError("Niezsynchronizowane ścieżki.")
-    remaining = original - guitar - piano
-    for name, samples in (("guitar", guitar), ("piano", piano), ("other", remaining)):
-        if not torch.isfinite(samples).all() or samples.abs().max().item() > 1:
-            raise ValueError("Wynik przekracza zakres audio; oryginalny miks pozostaje bez zmian.")
-        encoded = (samples.T * 32768).round().clamp(-32768, 32767).to(torch.int16).contiguous()
-        with wave.open(str(destination / f"{name}.wav"), "wb") as target:
-            target.setparams((2, 2, RATE, 0, "NONE", "not compressed"))
-            target.writeframes(encoded.numpy().tobytes())
+    write_stems(source, destination, {"guitar": guitar.detach().numpy(), "piano": piano.detach().numpy()},
+                "other", allow_attenuation=False)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import wave
 from pathlib import Path
 
 from .demucs_progress import DemucsProgress
+from .pcm import write_stems
 from .store import MAX_SECONDS, STEMS, STEMS_6
 
 RATE = 44100
@@ -117,17 +118,13 @@ def separate(folder, decoded, stem_count=4, model="melband"):
     separator = Separator(model="htdemucs_6s" if stem_count == 6 else "htdemucs", device="cpu",
                           shifts=0, jobs=0, callback=progress.chunk)
     progress.start()
-    _, tracks = separator.separate_audio_file(decoded)
+    original, tracks = separator.separate_audio_file(decoded)
+    del original, separator
     progress.saving()
-    if stem_count == 2:
-        tracks = {"vocals": tracks["vocals"], "instrumental": tracks["bass"] + tracks["drums"] + tracks["other"]}
-        selected = ("vocals", "instrumental")
-    peak = max(1.0, *(tracks[stem].abs().max().item() for stem in selected))
-    for stem in selected:
-        samples = (tracks[stem].T * (32767 / peak)).round().to(torch.int16).contiguous()
-        with wave.open(str(folder / f"{stem}.wav"), "wb") as target:
-            target.setparams((2, 2, RATE, 0, "NONE", "not compressed"))
-            target.writeframes(samples.numpy().tobytes())
+    remainder = "instrumental" if stem_count == 2 else "other"
+    parts = ("vocals",) if stem_count == 2 else tuple(name for name in selected if name != "other")
+    write_stems(decoded, folder, {name: tracks[name].detach().numpy() for name in parts},
+                remainder, allow_attenuation=True)
     decoded.unlink()
 
 
