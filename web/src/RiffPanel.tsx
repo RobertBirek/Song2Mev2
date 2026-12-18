@@ -19,7 +19,7 @@ type Props = {
   buffers: Buffers;
   drafts: Map<string, RiffDraft>;
   request: (path: string, init?: RequestInit) => Promise<Response>;
-  seek: (time: number) => void;
+  seek: (time: number, leaveLoop?: boolean) => void;
   readPlayhead: () => number;
   setGuide: (guide: RiffGuide | null) => void;
   openCoach?: (instrument: RiffInstrument, notes: RiffNote[]) => void;
@@ -371,7 +371,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
               }} /></td>
             <td>
               <button type="button" aria-label={`Przejdź do nuty ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
-                onClick={() => seek(note.time)}>Przejdź</button>
+                onClick={() => seek(note.time, full)}>Przejdź</button>
               <button type="button" aria-label={`Odsłuchaj nutę ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
                 onClick={() => listen(instrument, note)}>Odsłuchaj</button>
               <button type="button" aria-label={`Porównaj wysokość nuty ${number}`} aria-expanded={comparedNote === note}

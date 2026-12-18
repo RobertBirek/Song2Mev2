@@ -10,6 +10,48 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffsFrontendTest(unittest.TestCase):
+    def test_long_tab_reopen_and_seek(self):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, 8000, 0, "NONE", ""))
+            target.writeframes(bytes(65 * 16000))
+        notes = [dict(pitch=64, string=1, fret=0, time=i / 10, duration=.08) for i in range(601)]
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/**", lambda r: r.fulfill(json=[]))
+            page.route("**/api/projects", lambda r: r.fulfill(json=[{
+                "id": "test", "name": "Solo.wav", "status": "ready", "stem_count": 6,
+                "mix": {"start": 2, "end": 4, "tracks": {}},
+            }]))
+            page.route("**/stems/*", lambda r: r.fulfill(body=audio.getvalue(), content_type="audio/wav"))
+            page.route("**/tabs/guitar", lambda r: r.fulfill(json={"notes": notes}))
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_label("Zakres tabulatury").select_option("full")
+            expect(page.get_by_text("Nuty 1–40 z 601")).to_be_visible()
+            page.get_by_label("Pozycja odtwarzania", exact=True).fill("60")
+            page.get_by_role("button", name="Pokaż miejsce odsłuchu").click()
+            expect(page.get_by_label("MIDI nuty 601")).to_have_value("64")
+            loop = page.locator(".loop button").last
+            loop.click()
+            page.get_by_role("button", name="Odtwórz", exact=True).click()
+            page.get_by_role("button", name="Przejdź do nuty 601").click()
+            expect(loop).to_have_attribute("aria-pressed", "false", timeout=2000)
+            browser.close()
+
+    def test_full_chord_keeps_high_string_free(self):
+        import shutil
+        if not shutil.which("node"):
+            self.skipTest("Test wymaga Node")
+        result = subprocess.check_output(["node", "--experimental-strip-types", "--input-type=module", "-e", """
+            import {suggestPositions} from './src/riffs.ts';
+            const notes = [64,84].map(pitch => ({pitch, time: 0, duration: 1, fret: null, string: null}));
+            console.log(JSON.stringify(suggestPositions('guitar', notes, .000001).map(n => n.string)));
+        """], cwd="web", text=True)
+        self.assertEqual(json.loads(result), [2, 1])
+
     def test_full_song(self):
         rate = 22050
         samples = bytearray(33 * rate * 2)
