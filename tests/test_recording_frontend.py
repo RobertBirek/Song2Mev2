@@ -103,6 +103,7 @@ class RecordingTest(unittest.TestCase):
             add = d.get_by_role("button", name=f"Dodaj do miksu: {name}")
             self.assertTrue(add.is_visible())
             add.click()
+            expect(d.get_by_label(f"Usuń z miksu: {name}")).to_be_visible()
         return d.get_by_role("region", name="Studio wielościeżkowe")
 
     def export_studio(self, studio):

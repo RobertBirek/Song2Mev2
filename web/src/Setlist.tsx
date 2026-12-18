@@ -66,11 +66,11 @@ export function Setlist({ lists, current, onSelect, onSaveList, available, entri
       </form>
       <form className="setlist-controls" onSubmit={(event) => {
         event.preventDefault();
-        if (!canAdd) return;
+        if (!canAdd || busy) return;
         onChange([...ids, candidate]);
         setCandidate("");
       }}>
-        <label>Gotowy projekt <select value={canAdd ? candidate : ""} onChange={(event) => setCandidate(event.target.value)}>
+        <label>Gotowy projekt <select disabled={busy} value={canAdd ? candidate : ""} onChange={(event) => setCandidate(event.target.value)}>
           <option value="">{available.length ? "Wybierz utwór" : "Brak projektów do dodania"}</option>
           {available.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
         </select></label>

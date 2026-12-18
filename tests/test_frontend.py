@@ -369,6 +369,7 @@ class FrontendTest(unittest.TestCase):
             for project in ("a", "b"):
                 page.get_by_label("Gotowy projekt").select_option(project)
                 page.get_by_role("button", name="Dodaj do setlisty").click()
+                page.get_by_label("Gotowy projekt").locator(f'option[value="{project}"]').wait_for(state="detached")
             page.get_by_role("button", name="Przenieś Drugi.wav wyżej").click()
             entries = page.get_by_role("list", name="Utwory w setliście")
             entries.get_by_role("listitem").first.get_by_role("button", name="Drugi.wav", exact=True).wait_for()
