@@ -223,9 +223,12 @@ export function RecordingPanel({ project, deleted, context, buffers, mix, tempo,
     if (patch.gain !== undefined) switchTrack.current(original, patch.gain);
   }
 
-  const downloadTake = take && <button disabled={busy} onClick={() => void fileAction(async () => {
-    download(await takeWav(context, take), `${take.name.trim() || "nagranie"}.wav`);
-  })}>Pobierz nagranie WAV</button>;
+  function downloadTake(clip: Take, raw = false) {
+    return <button disabled={busy} onClick={() => void fileAction(async () => {
+      const wav = await takeWav(context, raw ? { ...clip, gain: 1, shift: 0 } : clip);
+      download(wav, `${clip.name.trim() || "nagranie"}${raw ? "-surowe" : ""}.wav`);
+    })}>{raw ? "Pobierz surowy WAV" : "Pobierz nagranie WAV"}</button>;
+  }
 
   return <dialog ref={dialog} className="recording" aria-labelledby="record-heading"
     onCancel={e => { e.preventDefault(); dismiss(); }}>
@@ -233,7 +236,10 @@ export function RecordingPanel({ project, deleted, context, buffers, mix, tempo,
       <button disabled={phase === "saving"} aria-label="Zamknij nagrywanie" onClick={dismiss}>×</button></header>
     {deleted ? <>
       <p role="alert">Projekt usunięto w innej karcie. Możesz jeszcze pobrać niezapisane podejście jako WAV.</p>
-      {unsaved && downloadTake}
+      {unsaved && take && <div className="take-row">
+        {(take.gain !== 1 || take.shift !== 0) && downloadTake(take, true)}
+        {take.gain > 0 && downloadTake(take)}
+      </div>}
       {error && <p>{error}</p>}
     </> : <>
     <p>Załóż słuchawki do nagrania. Mikrofon działa podczas podejścia lub pomiaru opóźnienia. Dźwięk pozostaje na urządzeniu.</p>
@@ -309,7 +315,7 @@ export function RecordingPanel({ project, deleted, context, buffers, mix, tempo,
           setSelected(key); setSaved(keys);
           setUnsaved(false); setMessage("Zapisano na tym urządzeniu.");
         })}>Zapisz podejście</button>
-        {downloadTake}
+        {downloadTake(take)}
       </div>
       {coach && (take.part === "guitar"
         ? <GuitarCoach key={`${takeVersion}:${take.shift}`} {...coach} project={project} rate={context.sampleRate} />

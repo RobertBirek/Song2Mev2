@@ -4,10 +4,13 @@ import type { Progress } from "./vocalCoach";
 // Keep names in the keys so listing takes doesn't hydrate minutes of PCM.
 export type TakeKey = [project: string, id: string, name: string];
 
+const database = "song2me-takes";
+const blockedProjects = new Set<string>();
+
 function transact<T>(mode: IDBTransactionMode,
   operation: (store: IDBObjectStore, scores: IDBObjectStore, deleted: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
-    const request = indexedDB.open("song2me-takes", 3);
+    const request = indexedDB.open(database, 3);
     request.onupgradeneeded = event => {
       if (event.oldVersion < 1) request.result.createObjectStore("takes");
       if (event.oldVersion < 2) request.result.createObjectStore("scores");
@@ -45,7 +48,8 @@ export function pendingTakeCleanups(): string[] {
   } catch { return []; }
 }
 
-function cleanupPending(project: string) {
+function writeBlocked(project: string) {
+  if (blockedProjects.has(project)) return true;
   try { return localStorage.getItem(pendingPrefix + project) !== null; }
   catch { return false; }
 }
@@ -55,13 +59,30 @@ function deletionChannel() {
   catch { return null; }
 }
 
+async function recoverCleanups(notify: (project: string) => void) {
+  // Avoid creating or upgrading a recording database just to check the retry queue.
+  const databases = await indexedDB.databases?.();
+  if (databases && !databases.some(db => db.name === database && db.version === 3)) return;
+  // Only array keys are retry requests. Permanent deletion markers have string keys.
+  const pending = await transact<string[]>("readonly", (_, __, deleted) => deleted.getAll(range("pending")));
+  await Promise.all(pending.map(project => {
+    notify(project);
+    return purge(project);
+  }));
+}
+
 export function onProjectDeleted(listener: (project: string) => void) {
+  const receive = (project: string) => {
+    blockedProjects.add(project);
+    listener(project);
+  };
   const channel = deletionChannel();
-  if (channel) channel.onmessage = ({ data }) => { if (typeof data === "string") listener(data); };
+  if (channel) channel.onmessage = ({ data }) => { if (typeof data === "string") receive(data); };
   const storage = (event: StorageEvent) => {
-    if (event.key?.startsWith(pendingPrefix) && event.newValue) listener(event.key.slice(pendingPrefix.length));
+    if (event.key?.startsWith(pendingPrefix) && event.newValue) receive(event.key.slice(pendingPrefix.length));
   };
   window.addEventListener("storage", storage);
+  void recoverCleanups(receive).catch(() => { /* An aborted cleanup keeps its marker for the next launch. */ });
   return () => {
     channel?.close();
     window.removeEventListener("storage", storage);
@@ -78,7 +99,7 @@ export const saveTake = async (project: string, take: Take) => {
   await transact("readwrite", (store, _, deleted) => {
     const removed = deleted.getKey(project);
     removed.onsuccess = () => {
-      if (removed.result !== undefined || cleanupPending(project)) store.transaction.abort();
+      if (removed.result !== undefined || writeBlocked(project)) store.transaction.abort();
       else store.add(take, key);
     };
     return removed;
@@ -89,7 +110,17 @@ export const deleteTake = (key: TakeKey) => transact("readwrite", (store, scores
   scores.delete(key);
   return store.delete(key);
 });
+function purge(project: string) {
+  return transact("readwrite", (store, scores, deleted) => {
+    deleted.put(true, project);
+    deleted.delete(["pending", project]);
+    scores.delete(range(project));
+    return store.delete(range(project));
+  });
+}
+
 export async function clearTakes(project: string) {
+  blockedProjects.add(project);
   const key = pendingPrefix + project;
   // Setting the retry marker notifies other tabs. Fall back if storage is full.
   try { localStorage.setItem(key, "1"); }
@@ -97,19 +128,25 @@ export async function clearTakes(project: string) {
     const channel = deletionChannel();
     channel?.postMessage(project);
     channel?.close();
+    // Commit the block and the retry request before the larger delete can roll back.
+    try {
+      await transact("readwrite", (_, __, deleted) => {
+        deleted.put(true, project);
+        return deleted.put(project, ["pending", project]);
+      });
+    } catch { /* Deleting PCM may still succeed when there is no space for a new key. */ }
   }
-  await transact("readwrite", (store, scores, deleted) => {
-    deleted.put(true, project);
-    scores.delete(range(project));
-    return store.delete(range(project));
-  });
+  await purge(project);
   try { localStorage.removeItem(key); } catch { /* Retrying is idempotent. */ }
 }
 export const listScores = (project: string) =>
   transact<Progress[]>("readonly", (_, scores) => scores.getAll(range(project)));
-export const saveScore = (key: TakeKey, progress: Progress) => transact("readwrite", (store, scores) => {
+export const saveScore = (key: TakeKey, progress: Progress) => transact("readwrite", (store, scores, deleted) => {
   // Don't resurrect a take removed in another tab while the worker was running.
+  const removed = deleted.getKey(key[0]);
   const found = store.getKey(key);
-  found.onsuccess = () => { if (found.result && !cleanupPending(key[0])) scores.put(progress, key); };
+  found.onsuccess = () => {
+    if (found.result && removed.result === undefined && !writeBlocked(key[0])) scores.put(progress, key);
+  };
   return found;
 });
