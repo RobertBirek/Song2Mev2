@@ -10,6 +10,8 @@ import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 
+from song2me.lyrics import to_enhanced_lrc
+
 
 def mock_setlists(page):
     lists = {}
@@ -31,6 +33,98 @@ def mock_setlists(page):
 
 
 class FrontendTest(unittest.TestCase):
+    def test_setlist_uses_only_the_saved_lyrics_even_after_a_late_refresh(self):
+        pcm = io.BytesIO()
+        with wave.open(pcm, "wb") as target:
+            target.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+            target.writeframes(bytes(44100 * 4))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            mock_setlists(page)
+            page.add_init_script('localStorage.setItem("song2me-setlist", JSON.stringify(["test"]));')
+            original = [{"id": "test", "status": "ready", "name": "Test.wav", "mix": None, "stem_count": 2}]
+            page.route("**/api/projects", lambda r: r.fulfill(json=original))
+            page.route("**/api/projects/*/stems/*", lambda r: r.fulfill(body=pcm.getvalue(), content_type="audio/wav"))
+            words = [{"line": 0, "text": "Test", "start": .125, "end": .375},
+                     {"line": 0, "text": "Drugi   wyraz", "start": .5, "end": .75}]
+            page.route("**/api/projects/*/lyrics/transcription",
+                       lambda r: r.fulfill(json={"status": "ready", "result": {"words": words}}))
+            page.route("**/api/projects/*/lyrics", lambda r: r.fulfill(status=204))
+            page.route("**/api/projects/*/lyrics.lrc", lambda r: r.fulfill(body="Inna wersja z drugiej karty"))
+            page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_text("Wczytaj propozycję", exact=True).click()
+            waiting = []
+            page.route("**/api/projects", lambda r: waiting.append(r), times=1)
+            with page.expect_request("**/api/projects"):
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            field = page.get_by_label("Słowo 1", exact=True)
+            for value in ("Pierwszy", "Poprawiony"):
+                field.fill(value)
+                page.get_by_role("button", name="Zapisz tekst", exact=True).click()
+                page.get_by_text("Zapisano tekst karaoke.", exact=True).wait_for()
+                if waiting:
+                    with page.expect_response("**/api/projects"):
+                        waiting.pop().fulfill(json=original)
+                field.fill("Szkic")
+                page.get_by_role("button", name="Setlista", exact=True).click()
+                expect(page.locator(".setlist-checks")).to_contain_text("Tekst karaoke zapisany", timeout=2500)
+                with page.expect_download() as downloaded:
+                    page.get_by_role("button", name="Pobierz paczkę ZIP", exact=True).click()
+                with zipfile.ZipFile(downloaded.value.path()) as archive:
+                    words[0]["text"] = value
+                    self.assertEqual(archive.read("01 - Test.lrc").decode(), to_enhanced_lrc(words))
+                    html = archive.read("index.html").decode()
+                    self.assertIn(value, html)
+                    self.assertNotIn("Szkic", html)
+                page.get_by_role("button", name="Studio", exact=True).click()
+                expect(field).to_have_value("Szkic")
+            browser.close()
+
+    def test_metadata_lookup_cannot_replace_the_new_project_form(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_default_timeout(8000)
+            page.route("**/api/**", lambda r: r.fulfill(json=[]))
+            page.route("**/api/projects", lambda r: r.fulfill(json=[
+                {"id": key, "status": "ready", "name": f"{key}.wav", "mix": None, "stem_count": 2,
+                 "metadata": {"title": key}} for key in ("A", "B")]))
+            pcm = io.BytesIO()
+            with wave.open(pcm, "wb") as target:
+                target.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+                target.writeframes(bytes(44100 * 4))
+            page.route("**/api/projects/A/stems/*", lambda r: r.fulfill(body=pcm.getvalue(), content_type="audio/wav"))
+            page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.locator("#gain-vocals").wait_for()
+            for path, label, link in [
+                ("recognize", "Rozpoznaj utwór", None),
+                ("metadata-from-spotify", "Uzupełnij z linku Spotify", "Link Spotify"),
+                ("metadata-from-youtube", "Uzupełnij z linku YouTube", "Link z YouTube"),
+            ]:
+                with self.subTest(path=path):
+                    page.get_by_role("button", name="Projekty", exact=True).click()
+                    page.locator(".projects li").filter(has_text="B.wav").get_by_text("Oryginał").click()
+                    if link:
+                        page.get_by_label(link, exact=True).fill("https://example.test/track")
+                    waiting = []
+                    url = f"**/api/projects/B/{path}"
+                    page.route(url, lambda r: waiting.append(r))
+                    with page.expect_request(url):
+                        page.get_by_role("button", name=label, exact=True).click()
+                    page.get_by_role("button", name="Studio", exact=True).click()
+                    page.locator(".mixer-top").get_by_text("Oryginał").click()
+                    title = page.get_by_label("Tytuł", exact=True)
+                    expect(title).to_have_value("A")
+                    waiting.pop().fulfill(json={"title": "Wynik B"})
+                    expect(title).to_be_enabled()
+                    self.assertEqual(title.input_value(), "A")
+            browser.close()
+
     def test_setlist_download_contains_full_mixes_and_saved_lyrics_in_setlist_order(self):
         def stem_audio(sample):
             audio = io.BytesIO()
@@ -60,8 +154,8 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/*/stems/*", lambda route: route.fulfill(
                 body=stem_audio(8192 if route.request.url.endswith("/vocals") else 1024),
                 content_type="audio/wav"))
-            lyrics = "[00:00.10]<00:00.10>Hej\n[00:00.50]<00:00.50></script><script>window.injected=true</script>\n"
-            page.route("**/api/projects/second/lyrics.lrc", lambda route: route.fulfill(body=lyrics))
+            lyrics = ("[00:00.10]<00:00.10>Hej<00:00.40>\n"
+                      "[00:00.50]<00:00.50></script><script>window.injected=true</script><00:00.85>\n")
             page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Setlista", exact=True).click()
             page.get_by_role("button", name="Rozpocznij setlistę").wait_for()

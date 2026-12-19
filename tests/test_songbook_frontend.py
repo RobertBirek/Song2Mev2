@@ -433,6 +433,26 @@ class SongbookTest(unittest.TestCase):
         p.get_by_role("button", name="Tonacja i akordy", exact=True).click()
         expect(self.book.locator(".sheet-chord").first).to_have_text("Em")
 
+    def test_edits_invalidate_save_notice_and_survive_closing_both_panels(self):
+        p = self.page
+        editor = p.get_by_role("button", name="Tonacja i akordy", exact=True)
+        book = p.get_by_role("button", name="Śpiewnik", exact=True)
+        editor.click()
+        panel = p.get_by_role("region", name="Tonacja i akordy", exact=True)
+        panel.get_by_role("button", name="Zapisz akordy").click()
+        saved = panel.get_by_text("Zapisano tonację i akordy.", exact=True)
+        expect(saved).to_be_visible()
+        p.get_by_label("Akord 1", exact=True).select_option("Em")
+        with self.subTest("notice"):
+            expect(saved).to_have_count(0, timeout=1000)
+        editor.click()
+        book.click()
+        book.click()
+        expect(self.book.locator(".sheet-chord").first).to_have_text("Em", timeout=2000)
+        editor.click()
+        expect(p.get_by_label("Akord 1", exact=True)).to_have_value("Em")
+        expect(panel).to_contain_text("Niezapisane")
+
     def test_unknown_chord_breaks_previous_symbol(self):
         expect(self.book.get_by_role("button", name="Brak rozpoznanego akordu")).to_have_text("—", timeout=2000)
 

@@ -15,6 +15,24 @@ function entryName(name: string, index: number) {
   return `${String(index + 1).padStart(2, "0")} - ${title || "Utwór"}`;
 }
 
+// Match song2me.lyrics.to_enhanced_lrc, including rounding half to even.
+// Both files in the ZIP must use the same snapshot, even during another PUT.
+function enhancedLrc(words: LyricWord[]) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  function stamp(seconds: number) {
+    const raw = seconds * 100;
+    const cs = raw % 2 === .5 ? Math.floor(raw) : Math.round(raw);
+    return `${pad(Math.floor(cs / 6000))}:${pad(Math.floor(cs / 100) % 60)}.${pad(cs % 100)}`;
+  }
+  const lines: string[] = [];
+  for (const [i, word] of words.entries()) {
+    if (words[i - 1]?.line !== word.line) lines.push(`[${stamp(word.start)}]`);
+    else lines[lines.length - 1] += " ";
+    lines[lines.length - 1] += `<${stamp(word.start)}>${word.text.trim().replace(/\s+/g, " ")}<${stamp(word.end)}>`;
+  }
+  return lines.join("\n") + "\n";
+}
+
 export async function exportSetlist(
   songs: Song[],
   request: (path: string, init?: RequestInit) => Promise<Response>,
@@ -40,11 +58,9 @@ export async function exportSetlist(
           (path) => request(path, { headers: { "X-Song2Me-Layout": String(ids.length) } }));
         await zip.add(`${base}.wav`, new BlobReader(await exportWav(buffers, mix, false, matchLevel)));
         playlist.push(`${base}.wav`);
-        offlineSongs.push({ audio: `${base}.wav`, label: base, words: song.lyrics?.words ?? [] });
-        if (song.lyrics?.words.length) {
-          const response = await request(`/api/projects/${encodeURIComponent(song.id)}/lyrics.lrc`);
-          await zip.add(`${base}.lrc`, new TextReader(await response.text()));
-        }
+        const words = song.lyrics?.words ?? [];
+        offlineSongs.push({ audio: `${base}.wav`, label: base, words });
+        if (words.length) await zip.add(`${base}.lrc`, new TextReader(enhancedLrc(words)));
       } catch (problem) {
         const detail = problem instanceof Error ? ` ${problem.message}` : "";
         throw new Error(`Nie udało się wyeksportować utworu „${song.name}”.${detail}`);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { VocalTiming } from "./audio";
 import { LineTiming } from "./LineTiming";
 import { alignVocals } from "./musicTiming";
+import type { ProjectDraft } from "./useProjectDrafts";
 
 export type LyricWord = { text: string; start: number; end: number; line: number };
 type Job = { status: string; error: string | null; result: { words: LyricWord[] } | null };
@@ -9,7 +10,8 @@ type Props = {
   vocals?: AudioBuffer;
   projectId: string;
   words: LyricWord[];
-  setWords: (words: LyricWord[]) => void;
+  edits: ProjectDraft<LyricWord[]>;
+  onSaved: (projectId: string, words: LyricWord[]) => void;
   duration: number;
   previewVocal: (start: number, end: number, exact?: boolean) => void;
   startVocalTiming: () => VocalTiming;
@@ -43,7 +45,7 @@ function compareWords(words: LyricWord[], reference: string[]) {
   return { different, missing };
 }
 
-export function KaraokePanel({ projectId, words, setWords, duration, previewVocal, startVocalTiming, openDisplay, request, vocals }: Props) {
+export function KaraokePanel({ projectId, words, edits, onSaved, duration, previewVocal, startVocalTiming, openDisplay, request, vocals }: Props) {
   const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[]; offset: number } | null>(null);
   const adjusted = proposal?.source === words ? proposal.adjusted : null;
   const corrections = useMemo(() => adjusted?.flatMap((word, i) => word === words[i] ? [] : [i]) ?? [], [adjusted, words]);
@@ -51,7 +53,9 @@ export function KaraokePanel({ projectId, words, setWords, duration, previewVoca
   const [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [running, setBusy] = useState(false);
+  const busy = running || edits.saving;
+  const setWords = edits.edit;
   const [reference, setReference] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const selectedWord = selectedIndex === null ? undefined : words[selectedIndex];
@@ -81,6 +85,7 @@ export function KaraokePanel({ projectId, words, setWords, duration, previewVoca
   }
 
   function edit(index: number, patch: Partial<LyricWord>) {
+    setMessage("");
     setWords(words.map((word, i) => i === index ? { ...word, ...patch } : word));
   }
 
@@ -124,14 +129,18 @@ export function KaraokePanel({ projectId, words, setWords, duration, previewVoca
         setWords(job.result!.words); setSelectedIndex(null); setMessage("Wczytano propozycję. Sprawdź ją przed zapisaniem.");
       }}>Wczytaj propozycję</button>}
       <button type="button" disabled={busy || !words.length} onClick={() => void run(async () => {
-        await request(`/api/projects/${projectId}/lyrics`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ words }) });
+        await edits.save(words, async () => {
+          await request(`/api/projects/${projectId}/lyrics`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ words }) });
+          onSaved(projectId, words);
+        });
         setMessage("Zapisano tekst karaoke.");
       })}>Zapisz tekst</button>
       {words.length > 0 && <a href={`/api/projects/${projectId}/lyrics.lrc`} download>Pobierz zapisany Enhanced LRC</a>}
     </div>
     {(job?.status === "queued" || job?.status === "running") && <p role="status">{job.status === "queued" ? "Tekst czeka w kolejce." : "Trwa transkrypcja wokalu."}</p>}
     {job?.status === "failed" && <p role="alert">{job.error || "Transkrypcja nie powiodła się."}</p>}
-    {message && <p role="status">{message}</p>}
+    {edits.value && <p role="status">Niezapisane zmiany tekstu.</p>}
+    {message && !(edits.value && message === "Zapisano tekst karaoke.") && <p role="status">{message}</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {!!words.length && vocals && <div className="karaoke-word-timing">
       <button disabled={busy} onClick={() => {

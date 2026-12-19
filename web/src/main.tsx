@@ -9,6 +9,8 @@ import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
+import type { Harmony } from "./harmony";
+import { useProjectDrafts } from "./useProjectDrafts";
 import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
 import { PracticePanel } from "./PracticePanel";
@@ -84,6 +86,7 @@ async function request(path: string, init?: RequestInit) {
 }
 
 const mutation = { "X-Song2Me-Request": "1" };
+const emptyLyrics: LyricWord[] = [];
 
 function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -128,6 +131,7 @@ function App() {
   const originalPlayer = useRef<HTMLAudioElement>(null);
   const [alternativeVocals, setAlternativeVocals] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const metadataRequest = useRef(0);
   const [metadata, setMetadata] = useState<SongMetadata>(emptyMetadata);
   const [spotifyLink, setSpotifyLink] = useState("");
   const [recognitionChoices, setRecognitionChoices] = useState<SongMetadata[]>([]);
@@ -145,12 +149,16 @@ function App() {
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [exerciseVersion, setExerciseVersion] = useState(0);
   const [restoredExercise, setRestoredExercise] = useState<(ExerciseResume & { fragment: string; version: number }) | null>(null);
-  const [words, setWords] = useState<LyricWord[]>([]);
+  const lyrics = useProjectDrafts<LyricWord[]>(active?.id);
+  const harmony = useProjectDrafts<Harmony>(active?.id);
+  const words = lyrics.value ?? active?.lyrics?.words ?? emptyLyrics;
   const [channelId, setChannelId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
   const projectRequest = useRef(0);
+  const latestProjects = useRef(projects);
+  useLayoutEffect(() => { latestProjects.current = projects; }, [projects]);
   const pendingLoad = useRef<AbortController | null>(null);
   const engine = useRef<Player | null>(null);
   const riffDrafts = useRef(new Map<string, RiffDraft>());
@@ -364,28 +372,40 @@ function App() {
     await showImportedProject(response);
   }
 
-  async function fillFromYouTube(project: Project) {
+  function metadataAction(label: string, work: (current: () => boolean) => Promise<void>) {
+    const token = ++metadataRequest.current;
+    const current = () => token === metadataRequest.current;
+    return action(label, async () => {
+      try { await work(current); }
+      catch (problem) { if (current()) throw problem; }
+    });
+  }
+
+  async function fillFromYouTube(project: Project, current: () => boolean) {
     const skipFields = youtubeFields.filter((field) => metadata[field] !== (project.metadata?.[field] ?? ""));
     const response = await request(`/api/projects/${project.id}/metadata-from-youtube`, {
       method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
       body: JSON.stringify({ url: youtubeLink.trim(), skip_fields: skipFields }),
     });
     const added = await response.json() as Partial<Pick<SongMetadata, typeof youtubeFields[number]>>;
-    setMetadata((current) => ({ ...current, ...added }));
-    setRecognitionChoices([]);
+    if (current()) {
+      setMetadata(previous => ({ ...previous, ...added }));
+      setRecognitionChoices([]);
+    }
     await refresh();
+    if (!current()) return;
     setMessage(Object.keys(added).length ? "Zapisano znalezione informacje z linku YouTube." : "Brak nowych informacji do uzupełnienia.");
   }
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !lyrics.dirty && !harmony.dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, lyrics.dirty, harmony.dirty]);
 
   function openBlock(block: PracticeBlock, current: Mix) {
     const { fragment, instrument } = block;
@@ -460,7 +480,6 @@ function App() {
       setCoach(null);
       setSelectedFragment(null);
       setRestoredExercise(null);
-      if (!sameProject) setWords(project.lyrics?.words ?? []);
       const initialMix = {
         rhythm: saved?.rhythm,
         master: saved?.master,
@@ -471,7 +490,8 @@ function App() {
       };
       history.reset(initialMix, (sameProject && dirty) || limiter !== saved?.limiter);
       if (typeof target === "object") openBlock(target, initialMix);
-      setActive(project);
+      const latest = latestProjects.current.find(item => item.id === project.id);
+      setActive(latest ? { ...project, lyrics: latest.lyrics } : project);
       setView("studio");
     } catch (problem) {
       if (!controller.signal.aborted) throw problem;
@@ -486,7 +506,7 @@ function App() {
     await request(`/api/projects/${active.id}/mix`, {
       method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify(mix),
     });
-    setActive({ ...active, mix });
+    setActive(current => current?.id === active.id ? { ...current, mix } : current);
     history.markSaved(mix);
     if (latestKaraoke.current.mix === mix) {
       setMessage("Zapisano ustawienia miksu.");
@@ -495,6 +515,14 @@ function App() {
     }
     await refresh();
   }
+
+  const lyricsSaved = useCallback((id: string, saved: LyricWord[]) => {
+    // A GET started before the PUT completed may still contain the old text.
+    projectRequest.current++;
+    const update = (item: Project) => item.id === id ? { ...item, lyrics: { words: saved } } : item;
+    setProjects(previous => previous.map(update));
+    setActive(current => current && update(current));
+  }, []);
 
   function updateLevels(updated: Mix) {
     history.edit(updated);
@@ -705,6 +733,8 @@ function App() {
   async function remove(project: Project) {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
     await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
+    lyrics.discard(project.id);
+    harmony.discard(project.id);
     clearResults(project.id);
     void clearTakes(project.id).catch(() => setError("Nie udało się usunąć lokalnych nagrań projektu."));
     try { localStorage.removeItem(studioKey(project.id)); } catch { /* Local storage is optional. */ }
@@ -724,6 +754,7 @@ function App() {
   const projectList = projects.filter((project) => project.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const preview = projects.find((project) => project.id === previewId);
   useLayoutEffect(() => {
+    metadataRequest.current++;
     setAlternativeVocals(false);
     setMetadata({ ...emptyMetadata, ...preview?.metadata });
     setRecognitionChoices([]);
@@ -1042,7 +1073,7 @@ function App() {
                   updateLoop(true, { ...mix, start, end }, start);
                 }}
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
-             {(harmonyOpen || bookOpen || concert) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers}
+             {(harmonyOpen || bookOpen || concert) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers} edits={harmony}
                stage={concert ? {
                  project: active.id, title: active.name.replace(/\.[^.]+$/, ""), words, playing, concert, beats: playing ? beats : 0, busy, error,
                  position: setlistPosition < 0 ? "" : `${setlistPosition + 1}/${setlistProjects.length}`,
@@ -1080,7 +1111,7 @@ function App() {
                } : undefined}
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
             <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
-           {karaokeOpen && <KaraokePanel projectId={active.id} words={words} setWords={setWords} request={request}
+           {karaokeOpen && <KaraokePanel key={`karaoke-${active.id}`} projectId={active.id} words={words} edits={lyrics} onSaved={lyricsSaved} request={request}
               vocals={engine.current.buffers.vocals ?? engine.current.buffers.a_vocals}
              duration={duration} startVocalTiming={() => {
                const player = engine.current;
@@ -1267,15 +1298,16 @@ function App() {
                  <label key={field}>{label}<input value={metadata[field]} disabled={!!busy} maxLength={field === "release_date" || field === "isrc" ? 64 : 255} onChange={(event) => setMetadata({ ...metadata, [field]: event.target.value })} /></label>)}
                <form onSubmit={(event) => {
                  event.preventDefault();
-                 if (!busy && youtubeLink.trim()) void action("Wyszukiwanie informacji z YouTube…", () => fillFromYouTube(preview));
+                 if (!busy && youtubeLink.trim()) void metadataAction("Wyszukiwanie informacji z YouTube…", current => fillFromYouTube(preview, current));
                }}>
                  <label>Link z YouTube<input type="url" required maxLength={2048} value={youtubeLink}
                    placeholder="https://youtu.be/…" onChange={(event) => setYoutubeLink(event.target.value)} /></label>
                  <button type="submit" disabled={!!busy || !youtubeLink.trim()}>Uzupełnij z linku YouTube</button>
                </form>
                <small>Zapisuje znalezione informacje w pustych polach. Do wyszukiwania używa linku i tekstu.</small>
-              <button disabled={!!busy} onClick={() => void action("Rozpoznawanie utworu…", async () => {
+              <button disabled={!!busy} onClick={() => void metadataAction("Rozpoznawanie utworu…", async current => {
                 const found = await (await request(`/api/projects/${preview.id}/recognize`, { method: "POST", headers: mutation })).json() as SongMetadata | { candidates: SongMetadata[] };
+                if (!current()) return;
                 if ("candidates" in found) {
                   setRecognitionChoices(found.candidates);
                   setMessage("Wyniki różnią się — wybierz właściwe wykonanie.");
@@ -1287,11 +1319,12 @@ function App() {
               })}>Rozpoznaj utwór</button>
               <small>Rozpoznanie wyśle do ACRCloud do trzech 10-sekundowych fragmentów nagrania; każde zapytanie może zużyć limit usługi.</small>
               <label>Link Spotify<input type="url" maxLength={2048} value={spotifyLink} onChange={(event) => setSpotifyLink(event.target.value)} placeholder="https://open.spotify.com/track/…" /></label>
-              <button type="button" disabled={!!busy || !spotifyLink.trim()} onClick={() => void action("Pobieranie danych…", async () => {
+              <button type="button" disabled={!!busy || !spotifyLink.trim()} onClick={() => void metadataAction("Pobieranie danych…", async current => {
                 const found = await (await request(`/api/projects/${preview.id}/metadata-from-spotify`, {
                   method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
                   body: JSON.stringify({ url: spotifyLink.trim() }),
                 })).json() as SongMetadata;
+                if (!current()) return;
                 setMetadata({ ...emptyMetadata, ...found });
                 setRecognitionChoices([]);
                 setMessage("Sprawdź dane z linku i zapisz informacje.");
@@ -1305,10 +1338,10 @@ function App() {
                   setMessage("Sprawdź rozpoznane dane i zapisz informacje.");
                 }}>{choice.artist} — {choice.title}</button>)}
               </div>}
-              <button disabled={!!busy} onClick={() => void action("Zapisywanie informacji…", async () => {
+              <button disabled={!!busy} onClick={() => void metadataAction("Zapisywanie informacji…", async current => {
                 await request(`/api/projects/${preview.id}/metadata`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify(metadata) });
                 await refresh();
-                setMessage("Zapisano informacje o utworze.");
+                if (current()) setMessage("Zapisano informacje o utworze.");
               })}>Zapisz informacje</button>
             </fieldset>
             {preview.model === "audition" && ["queued", "running"].includes(preview.status) &&

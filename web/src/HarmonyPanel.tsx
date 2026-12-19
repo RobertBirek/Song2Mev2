@@ -4,9 +4,11 @@ import { chordNames, guitarShape, editableChords, transpose } from "./harmony";
 import { Songbook, type SongbookControls } from "./Songbook";
 import { Stage, type StageControls } from "./Stage";
 import type { Harmony } from "./harmony";
+import type { ProjectDraft } from "./useProjectDrafts";
 
 type Props = {
   projectId: string;
+  edits: ProjectDraft<Harmony>;
   editorOpen: boolean;
   book?: SongbookControls;
   stage?: StageControls;
@@ -51,25 +53,35 @@ function analysisInput(buffers: Buffers) {
   return { samples, sampleRate: rate / stride };
 }
 
-export function HarmonyPanel({ projectId, buffers, duration, time, semitones, seek, request, editorOpen, book, stage }: Props) {
-  const [draft, setDraft] = useState<Harmony | null>(null);
+export function HarmonyPanel({ projectId, edits, buffers, duration, time, semitones, seek, request, editorOpen, book, stage }: Props) {
+  const [saved, setSaved] = useState<Harmony | null>(null);
+  const draft = edits.value ?? saved;
   const [picked, setPicked] = useState<Harmony["changes"][number] | null>(null);
   const [undo, setUndo] = useState<{ changes: Harmony["changes"]; time: number } | null>(null);
   const [warning, setWarning] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [running, setBusy] = useState(false);
+  const busy = running || edits.saving;
+  const [notice, setMessage] = useState("");
+  const message = notice || (edits.value ? "Niezapisane zmiany akordów." : "");
+  function setDraft(next: Harmony) {
+    setMessage("");
+    edits.edit(next);
+  }
   const [error, setError] = useState("");
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const activeWorker = useRef<Worker | null>(null);
   const path = `/api/projects/${projectId}/harmony`;
   const waiting = analysis?.status === "queued" || analysis?.status === "running";
+  useEffect(() => () => activeWorker.current?.terminate(), []);
+  const needsLoad = !draft;
   useEffect(() => {
+    if (!needsLoad) return;
     const controller = new AbortController();
     void request(path, { signal: controller.signal }).then((response) => response.json())
-      .then((saved: Harmony | null) => { if (!controller.signal.aborted) setDraft(saved ?? empty); })
+      .then((data: Harmony | null) => { if (!controller.signal.aborted) setSaved(data ?? empty); })
       .catch(() => { if (!controller.signal.aborted) setError("Nie udało się odczytać zapisanych akordów."); });
-    return () => { controller.abort(); activeWorker.current?.terminate(); };
-  }, [path, request]);
+    return () => controller.abort();
+  }, [path, request, needsLoad]);
 
   useEffect(() => {
     if (!editorOpen) return;
@@ -132,11 +144,15 @@ export function HarmonyPanel({ projectId, buffers, duration, time, semitones, se
   }
 
   async function save() {
+    if (!draft || busy) return;
     setBusy(true);
     setMessage("");
     setError("");
     try {
-      await request(path, { method: "PUT", headers: { "X-Song2Me-Request": "1", "Content-Type": "application/json" }, body: JSON.stringify(draft) });
+      await edits.save(draft, async () => {
+        await request(path, { method: "PUT", headers: { "X-Song2Me-Request": "1", "Content-Type": "application/json" }, body: JSON.stringify(draft) });
+        setSaved(draft);
+      });
       setMessage("Zapisano tonację i akordy.");
       setUndo(null);
     } catch (problem) {
