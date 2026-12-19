@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VocalComparison, type Audition } from "./VocalComparison";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
@@ -15,7 +15,7 @@ import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
-import { clearTakes } from "./takeStorage";
+import { clearTakes, onProjectDeleted, pendingTakeCleanups } from "./takeStorage";
 import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
 import { RiffCoach } from "./RiffCoach";
@@ -106,7 +106,10 @@ const views = {
 };
 
 function App() {
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [library, setProjects] = useState<Project[]>([]);
+  const [deletedProjects, setDeletedProjects] = useState(() => new Set<string>());
+  // A refresh started before deletion may still contain useful updates to other projects.
+  const projects = useMemo(() => library.filter(project => !deletedProjects.has(project.id)), [library, deletedProjects]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const savedSetlists = useSetlists(request);
   const currentSetlist = savedSetlists.current;
@@ -774,22 +777,57 @@ function App() {
     history.edit({ ...current, rhythm: value });
   }
 
+  const [failedCleanups, setFailedCleanups] = useState<string[]>([]);
+  const activeDeleted = !!active && deletedProjects.has(active.id);
+
+  function projectDeleted(id: string) {
+    setDeletedProjects(previous => new Set(previous).add(id));
+    setPreviewId(current => current === id ? null : current);
+    lyrics.discard(id);
+    harmony.discard(id);
+    for (const key of riffDrafts.current.keys()) {
+      if (JSON.parse(key)[0] === id) riffDrafts.current.delete(key);
+    }
+    clearResults(id);
+    try { localStorage.removeItem(studioKey(id)); } catch { /* Local storage is optional. */ }
+  }
+
+  async function cleanupRecordings(id: string) {
+    try {
+      await clearTakes(id);
+      setFailedCleanups(items => items.filter(item => item !== id));
+    } catch {
+      setFailedCleanups(items => items.includes(id) ? items : [...items, id]);
+    }
+  }
+
+  useEffect(() => {
+    for (const id of pendingTakeCleanups()) void cleanupRecordings(id);
+    return onProjectDeleted(projectDeleted);
+  }, []);
+
+  function closeProject() {
+    pendingPractice.current?.abort();
+    engine.current?.dispose();
+    engine.current = null;
+    setConcert(null);
+    setCoach(null);
+    setSession(null);
+    setPlaying(false);
+    setActive(null);
+    history.reset(null);
+  }
+
+  useEffect(() => {
+    // Let the recording panel offer an unsaved WAV before releasing the project.
+    if (activeDeleted && !recordOpen) closeProject();
+  }, [activeDeleted, recordOpen]);
+
   async function remove(project: Project) {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
     await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
-    lyrics.discard(project.id);
-    harmony.discard(project.id);
-    clearResults(project.id);
-    void clearTakes(project.id).catch(() => setError("Nie udało się usunąć lokalnych nagrań projektu."));
-    try { localStorage.removeItem(studioKey(project.id)); } catch { /* Local storage is optional. */ }
-    if (previewId === project.id) setPreviewId(null);
-    if (active?.id === project.id) {
-      engine.current?.dispose();
-      engine.current = null;
-      setPlaying(false);
-      setActive(null);
-      history.reset(null);
-    }
+    projectDeleted(project.id);
+    await cleanupRecordings(project.id);
     await refresh();
   }
 
@@ -962,6 +1000,12 @@ function App() {
     <main className="main-content">
       <header className="topbar"><div><span className="breadcrumbs">SONG2ME <span>/</span> {views[view].crumb}</span><h1>{views[view].title}</h1></div>
         <button className="top-add" onClick={() => { engine.current?.pause(); setPlaying(false); setView("projects"); }}>＋ <span>Dodaj utwór</span></button></header>
+      {failedCleanups.length > 0 && <p role="alert" className="error">
+        Nie udało się usunąć lokalnych nagrań. Zamknij pozostałe karty Song2Me i spróbuj ponownie.{" "}
+        <button disabled={!!busy} onClick={() => void action("Usuwanie…", async () => {
+          for (const id of failedCleanups) await cleanupRecordings(id);
+        })}>Ponów usuwanie nagrań</button>
+      </p>}
       {view === "studio" && <section className="studio-view">
         <div className="studio-heading"><div><div className="section-kicker"><span className="online-dot" /> MIKSER ŚCIEŻEK</div><h2>{active ? active.name.replace(/\.[^.]+$/, "") : "Miejsce na Twoją muzykę"}</h2><p>{active ? "Dostosuj ścieżki i ćwicz we własnym rytmie." : "Dodaj utwór, rozdziel ścieżki i przygotuj własny podkład."}</p></div>
           {active && <div className="save-state"><span className={dirty ? "unsaved-dot" : "online-dot"} />{dirty ? "Niezapisane zmiany" : active.mix ? "Ustawienia zapisane" : "Ustawienia domyślne"}</div>}</div>
@@ -1123,15 +1167,10 @@ function App() {
              }}>Nagraj partię</button>
              <button disabled={!!busy} onClick={() => {
                if (dirty && !window.confirm("Miks ma niezapisane zmiany. Zamknąć projekt bez zapisu miksu?")) return;
-               pendingPractice.current?.abort();
-               engine.current?.dispose();
-               engine.current = null;
-               history.reset(null);
-               setActive(null);
-               setPlaying(false);
+               closeProject();
                setMessage("");
              }}>Zamknij projekt</button>
-             {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} context={context.current}
+             {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} deleted={activeDeleted} context={context.current}
                 buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
                 practice={async ({ start, end }, take) => {
                   const player = engine.current!;
