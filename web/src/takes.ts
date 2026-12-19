@@ -17,6 +17,7 @@ export function backing(mix: Mix, part: CaptureSettings["part"] | Settings["part
   const output = { ...mix, tracks };
   const all = Object.keys(tracks) as TrackId[];
   const ids = all.filter(id => parts.some(name => id === name || id.endsWith(`_${name}`)));
+  const heard = ids.filter(id => volume(mix, id) > 0);
   // A replaced solo can hide A Other and the user's existing C levels.
   for (const id of ids) tracks[id] = { ...tracks[id]!, solo: false };
   // C is the six-way decomposition of A Other. Substitute its stems in
@@ -24,12 +25,11 @@ export function backing(mix: Mix, part: CaptureSettings["part"] | Settings["part
   const other = tracks.a_other;
   if (parts.includes("guitar") && other && tracks.c_guitar && volume(output, "a_other") > 0) {
     for (const id of all) {
-      if (id.startsWith("c_") && volume(output, id) === 0) tracks[id] = { ...other };
+      if (id.startsWith("c_") && !heard.includes(id) && volume(output, id) === 0) tracks[id] = { ...other };
     }
     tracks.a_other = { ...other, mute: true, solo: false };
   }
   // Prefer the versions heard in the mixer over any added by substitution.
-  const heard = ids.filter(id => volume(mix, id) > 0);
   const audible = heard.length ? heard : ids.filter(id => !tracks[id]!.mute && tracks[id]!.gain > 0);
   const soloBacking = all.some(id => !ids.includes(id) && tracks[id]!.solo);
   for (const id of ids) {

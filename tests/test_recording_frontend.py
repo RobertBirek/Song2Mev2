@@ -156,37 +156,78 @@ class RecordingTest(unittest.TestCase):
       };
     })"""
 
-    def test_project_deletion_blocks_late_save_in_another_tab(self):
+    def keys_after_cleanup(self, page):
+        # Playwright's wait_for_function treats a Promise as truthy even if it resolves to false.
+        return page.evaluate(f"""async () => {{
+          const read = {self.keys}, deadline = performance.now() + 5000;
+          while (true) {{
+            const keys = await read();
+            if (!keys.flat().some(([project]) => project === 'test') || performance.now() >= deadline) return keys;
+            await new Promise(requestAnimationFrame);
+          }}
+        }}""")
+
+    def hold_save(self):
         p, d = self.page, self.panel
-        self.studio()
         d.get_by_role("button", name="Głos", exact=True).click()
         d.get_by_label("Nazwa podejścia").fill("Spóźnione")
         self.hold_next_open(p)
         save = d.get_by_role("button", name="Zapisz podejście")
         save.click()
         p.wait_for_function("!!window.resumeOpen")
+        return save
 
+    def test_project_deletion_blocks_late_save_in_another_tab(self):
+        p, d = self.page, self.panel
+        self.studio()
+        save = self.hold_save()
         p.context.add_init_script("delete window.BroadcastChannel")
         other = self.other_tab()
         self.delete_project(other)
-        other.wait_for_function(f"async () => !(await ({self.keys})())[0].length")
+        self.assertEqual(self.keys_after_cleanup(other), [[], []])
         p.evaluate("resumeOpen()")
         self.assertEqual(p.evaluate(self.keys), [[], []])
         self.assertIsNone(p.evaluate("localStorage.getItem('song2me-studio:test')"))
         expect(d.get_by_role("alert")).to_contain_text("usunię")
         expect(save).to_have_count(0)
-        with p.expect_download():
+        with p.expect_download() as downloaded:
             d.get_by_role("button", name="Pobierz nagranie WAV").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual(output.readframes(4410), bytes(4410 * 4))
+        expect(d.get_by_role("button", name="Pobierz surowy WAV")).to_be_enabled()
         p.once("dialog", lambda dialog: dialog.accept())
         d.get_by_label("Zamknij nagrywanie").click()
         expect(p.get_by_role("button", name="Nagraj partię", exact=True)).to_have_count(0)
 
+    def test_project_deletion_recovers_raw_pcm_from_muted_shifted_take(self):
+        p, d = self.page, self.panel
+        self.studio()
+        d.get_by_role("button", name="Głos", exact=True).click()
+        expect(d.get_by_label("Korekta nagrania (ms)")).to_have_value("100")
+        d.get_by_label("Głośność nagrania").fill("0")
+        self.delete_project(self.other_tab())
+        expect(d.get_by_role("alert")).to_contain_text("usunię")
+        with p.expect_download() as downloaded:
+            d.get_by_role("button", name="Pobierz").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual((output.getnchannels(), output.getframerate(), output.getnframes()), (2, 44100, 44100))
+            samples = struct.unpack("<88200h", output.readframes(44100))
+        self.assertEqual(samples[::2], samples[1::2])
+        # 440 Hz at gain .22, including both ends that a shift would cut off.
+        for i in [25, 44100 - 25]:
+            self.assertAlmostEqual(samples[2*i], .22 * 32768 * math.sin(math.tau * 440 * i / 44100), delta=1)
+
+    def fill_storage(self, page):
+        script = """
+          Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+        """
+        page.add_init_script(script)
+        page.evaluate("() => {" + script + "}")
+
     def test_project_deletion_stops_capture_even_when_local_storage_is_full(self):
         p, d = self.page, self.panel
         other = self.other_tab()
-        other.evaluate("""() => {
-          Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
-        }""")
+        self.fill_storage(other)
         self.start.click()
         p.wait_for_function("document.querySelector('dialog progress')?.value > 0.2")
         self.delete_project(other)
@@ -231,14 +272,8 @@ class RecordingTest(unittest.TestCase):
         expect(other.get_by_role("button", name="Usuń Zostaje.wav")).to_be_visible()
         expect(removed).to_have_count(0)
 
-    def test_failed_cleanup_retries_on_reload_and_keeps_other_takes_and_offline_mix(self):
-        p = self.page
-        self.studio()
-        self.panel.get_by_label("Zamknij nagrywanie").click()
-        p.get_by_role("button", name="Zapisz do ćwiczeń offline").click()
-        expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
-        p.get_by_role("button", name="Projekty", exact=True).click()
-        p.evaluate("""() => new Promise((resolve, reject) => {
+    def add_other_project_and_scores(self):
+        self.page.evaluate("""() => new Promise((resolve, reject) => {
           const req = indexedDB.open('song2me-takes');
           req.onsuccess = () => {
             const tx = req.result.transaction(['takes', 'scores'], 'readwrite');
@@ -253,8 +288,9 @@ class RecordingTest(unittest.TestCase):
             req.result.close();
           };
         })""")
-        before = p.evaluate(self.keys)
-        p.evaluate("""() => {
+
+    def abort_cleanup(self, page):
+        page.evaluate("""() => {
           const remove = IDBObjectStore.prototype.delete;
           IDBObjectStore.prototype.delete = function(key) {
             const result = remove.call(this, key);
@@ -262,13 +298,71 @@ class RecordingTest(unittest.TestCase):
             return result;
           };
         }""")
+
+    def test_full_storage_and_aborted_cleanup_block_late_save_and_retry_on_reload(self):
+        p, d = self.page, self.panel
+        self.studio()
+        self.add_other_project_and_scores()
+        before = p.evaluate(self.keys)
+        self.hold_save()
+
+        other = self.other_tab()
+        expect(other.get_by_role("button", name="Usuń Próba.wav")).to_be_visible()
+        self.fill_storage(other)
+        self.abort_cleanup(other)
+        self.hold_next_open(other)
+        self.delete_project(other)
+        other.wait_for_function("!!window.resumeOpen")
+        expect(d.get_by_role("alert")).to_contain_text("usunię")
+        # Only the notification has reached this tab; even the marker write is held.
+        p.evaluate("resumeOpen()")
+        expect(d.get_by_role("button", name="Pobierz nagranie WAV")).to_be_enabled()
+        with self.subTest("save blocked by notification"):
+            self.assertEqual(p.evaluate(self.keys), before)
+        other.evaluate("resumeOpen()")
+        expect(other.get_by_role("button", name="Ponów usuwanie nagrań")).to_be_enabled()
+        with self.subTest("cleanup rolled back"):
+            self.assertEqual(other.evaluate(self.keys), before)
+
+        p.close()
+        other.reload(wait_until="domcontentloaded")
+        expected = [["test2", "Głos", "Głos"]]
+        self.assertEqual(self.keys_after_cleanup(other), [expected, expected])
+
+    def test_aborted_cleanup_blocks_a_save_that_missed_the_broadcast(self):
+        p, d = self.page, self.panel
+        p.add_init_script("delete window.BroadcastChannel")
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        self.studio()
+        before = p.evaluate(self.keys)
+        save = self.hold_save()
+        other = self.other_tab()
+        self.fill_storage(other)
+        self.abort_cleanup(other)
+        self.delete_project(other)
+        expect(other.get_by_role("button", name="Ponów usuwanie nagrań")).to_be_enabled()
+        p.evaluate("resumeOpen()")
+        expect(d.get_by_role("button", name="Pobierz nagranie WAV")).to_be_enabled()
+        self.assertEqual(p.evaluate(self.keys), before)
+        expect(save).to_be_enabled()
+
+    def test_failed_cleanup_retries_on_reload_and_keeps_other_takes_and_offline_mix(self):
+        p = self.page
+        self.studio()
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Zapisz do ćwiczeń offline").click()
+        expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
+        p.get_by_role("button", name="Projekty", exact=True).click()
+        self.add_other_project_and_scores()
+        before = p.evaluate(self.keys)
+        self.abort_cleanup(p)
         self.delete_project(p)
         expect(p.get_by_role("alert")).to_contain_text("nagrań")
         self.assertEqual(p.evaluate(self.keys), before)
         p.reload(wait_until="domcontentloaded")
-        p.wait_for_function(f"async () => (await ({self.keys})())[0].length === 1")
         expected = [["test2", "Głos", "Głos"]]
-        self.assertEqual(p.evaluate(self.keys), [expected, expected])
+        self.assertEqual(self.keys_after_cleanup(p), [expected, expected])
         p.get_by_role("button", name="Offline", exact=True).click()
         expect(p.get_by_label("Zapisane miksy")).to_have_text("Próba.wav")
 
@@ -369,9 +463,9 @@ class RecordingTest(unittest.TestCase):
         left, _ = self.export_studio(s)
         self.assertLess(max(map(abs, left[:44000])), 5)
 
-    def guitar_solo(self):
+    def guitar_solo(self, tracks=None):
         p = self.page
-        self.projects[0].update(stem_count=16, mix={"start": 1, "end": 3, "tracks": {
+        self.projects[0].update(stem_count=16, mix={"start": 1, "end": 3, "tracks": tracks or {
             "other": {"gain": 1, "solo": False, "mute": True},
             "a_other": {"gain": 1, "solo": False, "mute": False},
             "b_guitar": {"gain": 1, "solo": True, "mute": False},
@@ -416,6 +510,40 @@ class RecordingTest(unittest.TestCase):
     def test_guitar_solo_capture_replaces_a_other(self):
         self.guitar_solo()
         self.check_guitar_capture()
+
+    def test_original_guitar_keeps_its_gain_when_soloed_with_a_other(self):
+        p, d = self.page, self.panel
+        self.guitar_solo({
+            "a_other": {"gain": 1, "solo": True, "mute": False},
+            "c_guitar": {"gain": .25, "solo": True, "mute": False},
+        })
+        d.get_by_role("combobox", name="Partia", exact=True).select_option("guitar")
+        self.start.click()
+        play = d.get_by_role("button", name="Odsłuchaj podejście")
+        expect(play).to_be_enabled(timeout=20000)
+        p.evaluate("""() => {
+          const connect = AudioBufferSourceNode.prototype.connect;
+          window.levels = [];
+          AudioBufferSourceNode.prototype.connect = function(target, ...args) {
+            if (target instanceof GainNode && this.buffer.getChannelData(0)[0] === 4096/32768) {
+              const gain = target.gain, index = levels.push(gain.value) - 1;
+              const fade = gain.setTargetAtTime.bind(gain);
+              gain.setTargetAtTime = (value, ...rest) => {
+                levels[index] = value;
+                return fade(value, ...rest);
+              };
+            }
+            return connect.call(this, target, ...args);
+          };
+        }""")
+        play.click()
+        original = d.get_by_role("button", name="Partia oryginalna")
+        expect(original).to_be_enabled()
+        self.assertEqual(p.evaluate("levels"), [0, 0])
+        original.click()
+        self.assertEqual(p.evaluate("levels"), [0, .25], "A Other muted, C Guitar at its own level")
+        d.get_by_role("button", name="Moja partia").click()
+        self.assertEqual(p.evaluate("levels"), [0, 0])
 
     def test_studio_recall_transposed_slow_session(self):
         p, d = self.page, self.panel
@@ -531,6 +659,46 @@ class RecordingTest(unittest.TestCase):
         d.get_by_label("Zamknij nagrywanie").click()
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
         expect(summary).to_contain_text("szacowane")
+
+    def test_device_change_after_two_signals_uses_estimated_delay_on_next_take(self):
+        p, d = self.page, self.panel
+        self.acoustic_path()
+        p.evaluate("""() => {
+          Object.defineProperties(audio, {baseLatency: {value: .012}, outputLatency: {value: .025}});
+          // Trigger on the actual worklet blocks: two complete echoes can already give a valid estimate.
+          window.echoes = 0;
+          window.AudioWorkletNode = class extends AudioWorkletNode {
+            constructor(...args) {
+              super(...args);
+              if (args[1] !== 'song2me-microphone' || mics.length !== 1) return;
+              let sounding = false;
+              this.port.addEventListener('message', ({data}) => {
+                if (!data.samples) return;
+                const loud = data.samples.some(v => Math.abs(v) > .01);
+                if (sounding && !loud && ++echoes === 2)
+                  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+                sounding = loud;
+              });
+            }
+          };
+        }""")
+        summary = d.locator(".take-calibration summary")
+        summary.click()
+        measure = d.get_by_role("button", name="Zmierz opóźnienie")
+        measure.click()
+        expect(measure).to_be_enabled(timeout=12000)
+        expect(summary).to_contain_text("szacowane")
+        self.assertEqual(p.evaluate("[echoes, mics[0].readyState]"), [2, "ended"])
+        d.get_by_label("Zakres nagrania").select_option("fragment")
+        self.start.click()
+        expect(d.get_by_text("szacowana kompensacja 37 ms", exact=False)).to_be_visible(timeout=12000)
+        with p.expect_download() as downloaded:
+            d.get_by_role("button", name="Pobierz nagranie WAV").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            pcm = struct.iter_unpack("<hh", output.readframes(output.getnframes()))
+            # 300 ms pulse + 137 ms acoustic delay - 37 ms estimated compensation.
+            self.assertAlmostEqual(next(i for i, (left, _) in enumerate(pcm) if left) / output.getframerate(),
+                                   .400, delta=.002)
 
     def test_measured_delay_is_applied_to_capture_and_can_be_reset(self):
         p, d = self.page, self.panel
