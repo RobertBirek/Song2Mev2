@@ -5,9 +5,10 @@ import json
 import os
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
-from .backup import (REPO, VERIFIED, file_hashes, fingerprint, full_id, published_id,
+from .backup import (REPO, RESTIC_MARGIN, VERIFIED, file_hashes, fingerprint, full_id, published_id,
                      require_space, verify, workspace, write_marker)
 
 REMOTE = "s3:https://eu2.contabostorage.com/song2me/song2me-restic"
@@ -51,16 +52,18 @@ def read_verified(path):
 
 def copy_snapshot(remote, source, record, state, *, restore=False):
     with workspace(state) as work:
-        require_space(work)
+        require_space(work, RESTIC_MARGIN)
         remote("copy", *source, record["id"])
-        snapshot_id = published_id(remote, record.get("original", record["id"]))
+        snapshots = json.loads(remote("snapshots", "--json", "--tag", "song2me"))
+        snapshot_id = published_id(snapshots, record.get("original", record["id"]))
         remote("check")
         last = state / "last-restore"
         if restore or not last.exists() or time.time() - last.stat().st_mtime >= 7 * 86400:
-            require_space(work, record["bytes"])
+            require_space(work, record["bytes"] + RESTIC_MARGIN)
             target = work / "projects"
             target.mkdir()
             remote("restore", snapshot_id, "--target", target, "--verify")
+            require_space(work)
             if fingerprint(file_hashes(target)) != record["sha256"]:
                 raise ValueError("Pliki z S3 różnią się od zweryfikowanej kopii")
             projects, tracks = verify(target)
@@ -78,8 +81,11 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     if args.cleanup:
-        with workspace(STATE):
-            return
+        # Also called before a local backup. S3 may be absent or still running.
+        if (STATE / "work").exists():
+            with suppress(BlockingIOError), workspace(STATE):
+                pass
+        return
     for path in (PROFILE, PASSWORD, LOCAL_PASSWORD):
         if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
             raise ValueError(f"Wymagany prywatny plik {path} (0600)")

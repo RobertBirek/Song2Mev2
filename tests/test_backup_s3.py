@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import tempfile
@@ -103,9 +104,52 @@ class BackupS3Test(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "rezerwy"):
             copy_snapshot(lambda *args: self.fail("no space for Restic"), (), self.record, self.root)
 
+    def test_preflight_cleanup_skips_missing_or_locked_s3_state(self):
+        state = self.root / "optional"
+        self.addCleanup(os.umask, os.umask(0o077))
+        with patch.multiple(backup_s3, STATE=state, PROFILE=self.root / "absent",
+                            PASSWORD=self.root / "unused", LOCAL_PASSWORD=self.root / "unused"), \
+                patch("sys.argv", ["backup_s3", "--cleanup"]), \
+                patch("subprocess.check_output", side_effect=AssertionError("unexpected command")):
+            backup_s3.main()
+            self.assertFalse(state.exists())
+            state.mkdir(mode=0o700)
+            work = state / "work"
+            work.mkdir()
+            (work / "live").touch()
+            unknown = state / "tmp-old"
+            unknown.mkdir()
+            lock = os.open(state, os.O_DIRECTORY)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                backup_s3.main()
+                self.assertTrue((work / "live").exists())
+            finally:
+                os.close(lock)
+            backup_s3.main()
+            self.assertFalse(work.exists())
+            self.assertTrue(unknown.exists())
+
+    def test_s3_restore_cannot_confirm_after_consuming_reserve(self):
+        source = self.root / "source"
+        source.mkdir()
+        (source / "original").write_bytes(b"test")
+        record_verified(self.original, file_hashes(source), 4, self.marker)
+
+        def remote(command, *args):
+            if command == "snapshots":
+                return json.dumps([{"original": self.original, "id": self.remote_id}])
+            if command == "restore":
+                (Path(args[2]) / "original").write_bytes(b"test")
+                self.usage.free = 8 * 1024**3 - 1
+
+        with patch("deploy.backup_s3.verify", return_value=(1, 2)), self.assertRaisesRegex(OSError, "rezerwy"):
+            copy_snapshot(remote, (), read_verified(self.marker), self.root)
+        self.assertFalse((self.root / "last-restore").exists())
+
     def test_s3_restore_must_leave_eight_gib_free(self):
         remote = Mock(side_effect=["", json.dumps([{"original": self.original, "id": self.remote_id}]), ""])
-        self.usage.free = 8 * 1024**3 + self.record["bytes"] - 1
+        self.usage.free = 8 * 1024**3 + 256 * 1024**2 + self.record["bytes"] - 1
         with self.assertRaisesRegex(OSError, "rezerwy"):
             copy_snapshot(remote, (), self.record, self.root)
         self.assertFalse((self.root / "last-restore").exists())

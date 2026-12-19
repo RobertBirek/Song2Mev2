@@ -137,8 +137,10 @@ class BackupTest(unittest.TestCase):
                                          VERIFIED=self.marker, restic=restic))
 
     def test_separate_filesystems_reserve_space_independently(self):
-        self.sandbox(lambda *args, **kwargs: self.fail("unexpected backup"))
-        size = sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
+        self.sandbox(lambda command, *args: "[]" if command == "snapshots" else self.fail(command))
+        size = 512 * 1024**2
+        with (self.folder / "sparse").open("wb") as stream:
+            stream.truncate(size)
         reserve = 8 * 1024**3
         stat = Path.stat
 
@@ -159,13 +161,67 @@ class BackupTest(unittest.TestCase):
             stage_free, repo_free = reserve + 2 * size, reserve + size - 1
             with self.assertRaisesRegex(OSError, "rezerwy"):
                 backup.main()
-            stage_free = repo_free = reserve + size
+            # One copy and scratch fit on each disk, two copies on one disk do not.
+            stage_free = repo_free = reserve + size + 260 * 1024**2
             stage.side_effect = StopIteration
             with self.assertRaises(StopIteration):
                 backup.main()
         with patch("shutil.disk_usage", return_value=SimpleNamespace(free=reserve + 2 * size - 1)):
             with self.assertRaisesRegex(OSError, "rezerwy"):
                 backup.main()
+
+    def test_pending_is_reclaimed_before_sizing_next_backup(self):
+        stale = "1" * 64
+        active = "2" * 64
+        usage = SimpleNamespace(free=8 * 1024**3 + 1)
+
+        def restic(command, *args):
+            if command == "snapshots":
+                return json.dumps([{"tags": ["song2me-pending"], "id": stale},
+                                   {"tags": ["song2me-pending", "song2me"], "id": active}])
+            if command == "forget":
+                self.assertIn(stale, args)
+                self.assertNotIn(active, args)
+                usage.free = 10 * 1024**3
+            else:
+                self.assertEqual(command, "check")
+
+        self.sandbox(restic)
+        with patch("shutil.disk_usage", return_value=usage), \
+                patch.object(backup, "snapshot", side_effect=StopIteration), self.assertRaises(StopIteration):
+            backup.main()
+
+    def test_block_and_restic_overhead_are_reserved_before_staging(self):
+        self.sandbox(lambda command, *args: "[]" if command == "snapshots" else self.fail(command))
+        for i in range(50):
+            (self.folder / str(i)).mkdir()
+            (self.folder / str(i) / "tiny").write_bytes(b"x")
+        logical = sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
+        free = 8 * 1024**3 + 256 * 1024**2 + 2 * logical
+        with patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)), \
+                patch.object(backup, "snapshot", side_effect=AssertionError("no space to stage")), \
+                self.assertRaisesRegex(OSError, "rezerwy"):
+            backup.main()
+
+    def test_restore_cannot_publish_after_consuming_reserve(self):
+        usage = SimpleNamespace(free=10 * 1024**3)
+
+        def restic(command, *args, cwd=None):
+            if command == "snapshots":
+                return "[]"
+            if command == "backup":
+                shutil.copytree(cwd, self.out, dirs_exist_ok=True)
+                return json.dumps({"snapshot_id": "a" * 64})
+            if command == "restore":
+                shutil.copytree(self.out, args[2])
+                usage.free = 8 * 1024**3 - 1
+                return
+            self.fail(command)
+
+        self.sandbox(restic)
+        with patch("shutil.disk_usage", return_value=usage), self.assertRaisesRegex(OSError, "rezerwy"):
+            backup.main()
+        self.assertFalse(self.marker.exists())
 
     def test_interrupted_stage_removed_before_checking_space(self):
         self.sandbox(lambda *args, **kwargs: self.fail("unexpected backup"))
@@ -223,17 +279,18 @@ class BackupTest(unittest.TestCase):
         def remote(*args):
             return run(remote_repo, *args)
 
-        times = iter(f"2026-01-02 12:00:0{i}" for i in range(5))
+        times = iter(f"2026-01-02 12:00:0{i}" for i in range(9))
         fault = None
+        limits = []
 
         def local(command, *args, cwd=None):
             if command == "backup":
                 args = ("--time", next(times), *args)
             if command == "forget" and "--prune" in args:
-                # Only 2 MiB over the reserve are available for temporary packs.
+                # Only 2 MiB remain beyond the reserve and scratch margin.
                 limit = args[args.index("--max-repack-size") + 1]
                 multiplier = {"K": 1024, "M": 1024**2, "G": 1024**3}.get(limit[-1], 1)
-                self.assertLessEqual(int(limit.rstrip("KMG")) * multiplier, 2 * 1024**2)
+                limits.append(int(limit.rstrip("KMG")) * multiplier)
             result = run(self.repo, command, *args, cwd=cwd)
             if command == "check" and fault == "check":
                 raise subprocess.CalledProcessError(1, "check")
@@ -243,7 +300,7 @@ class BackupTest(unittest.TestCase):
             return result
 
         self.sandbox(local)
-        free = 8 * 1024**3 + 2 * 1024**2
+        free = 8 * 1024**3 + 258 * 1024**2
         self.enterContext(patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)))
         local("init")
         self.copy()
@@ -253,6 +310,12 @@ class BackupTest(unittest.TestCase):
         good = json.loads(output.splitlines()[-1])["snapshot_id"]
         backup.record_verified(good, file_hashes(self.out), 100, self.marker)
         old_marker = self.marker.read_bytes()
+        # Older deployments tagged even unverified backups as song2me.
+        (self.out / self.folder.name / "original").unlink()
+        legacy_bad = set()
+        for _ in range(2):
+            output = local("backup", "--json", "--tag", "song2me", ".", cwd=self.out)
+            legacy_bad.add(json.loads(output.splitlines()[-1])["snapshot_id"])
         fault = "check"
         with self.assertRaises(subprocess.CalledProcessError):
             backup.main()
@@ -266,8 +329,8 @@ class BackupTest(unittest.TestCase):
         backup.main()
         published = json.loads(local("snapshots", "--json", "--tag", "song2me"))
         self.assertIn(good, {s["id"] for s in published})
-        self.assertEqual(sum("song2me" in s["tags"] for s in failed), 2)
-        self.assertLessEqual(len(failed), 3)
+        self.assertEqual(sum("song2me" in s["tags"] for s in failed), 4)
+        self.assertLessEqual(len(failed), 5)
         record = read_verified(self.marker)
         current = next(s for s in published if s["id"] == record["id"])
         self.assertNotEqual(current["id"], current["original"])
@@ -279,3 +342,10 @@ class BackupTest(unittest.TestCase):
         copies = json.loads(remote("snapshots", "--json"))
         self.assertEqual([s["original"] for s in copies], [current["original"]])
         self.assertEqual((s3_state / "last-restore").read_text(), copies[0]["id"])
+        backup.main()
+        self.assertIn(good, {s["id"] for s in json.loads(local("snapshots", "--json"))})
+        backup.main()
+        remaining = json.loads(local("snapshots", "--json"))
+        self.assertTrue(legacy_bad.isdisjoint(s["id"] for s in remaining))
+        self.assertEqual(sum("original" in s for s in remaining), 3)
+        self.assertLessEqual(max(limits), 2 * 1024**2)

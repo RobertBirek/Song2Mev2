@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from song2me.audition import TRACKS, read_audition
@@ -20,6 +21,7 @@ DB = "projects.sqlite3"
 VERIFIED = Path("/var/lib/song2me-backup/verified.json")
 PENDING = "song2me-pending"
 RESERVE = 8 * 1024**3
+RESTIC_MARGIN = 256 * 1024**2
 
 
 @contextmanager
@@ -53,13 +55,21 @@ def require_space(path, size=0):
     return available
 
 
+def estimated_bytes(folder):
+    # Allow for directories, block rounding and sparse files expanded by copying.
+    total = 4096
+    for path in folder.rglob("*"):
+        info = path.lstat()
+        total += max(info.st_blocks * 512, info.st_size + 4096)
+    return total
+
+
 def full_id(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
 
 
-def published_id(restic, original):
+def published_id(snapshots, original):
     # Restic 0.16.4 preserves the pre-tag ID in "original", even after copy.
-    snapshots = json.loads(restic("snapshots", "--json", "--tag", "song2me"))
     matches = [s.get("id") for s in snapshots if s.get("original") == original]
     if len(matches) != 1 or not full_id(matches[0]):
         raise ValueError("Nie można jednoznacznie ustalić identyfikatora kopii")
@@ -182,39 +192,53 @@ def discard_pending():
         restic("forget", "--prune", "--max-repack-size", "0", *stale)
 
 
+def rotate(snapshots):
+    # Older releases assigned the final tag even to failed backups.
+    latest = sorted(snapshots, key=lambda s: datetime.fromisoformat(s["time"]), reverse=True)[:3]
+    if len(latest) < 3 or not all(full_id(s.get("original")) and s["tags"] == ["song2me"] for s in latest):
+        return
+    repack = min(512 * 1024**2, max(0, require_space(REPO) - RESTIC_MARGIN))
+    restic("forget", "--tag", "song2me", "--group-by", "tags", "--keep-last", "3",
+           "--keep-daily", "7", "--keep-weekly", "4", "--prune", "--max-repack-size", str(repack))
+
+
 def main(*, cleanup=False):
     os.umask(0o077)
     with workspace(VERIFIED.parent) as work:
         if cleanup:
             return
-        size = sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file())
+        require_space(work)
+        require_space(REPO)
+        discard_pending()
         require_space(ROOT)
-        require_space(work, size)
-        require_space(REPO, 2 * size if work.stat().st_dev == REPO.stat().st_dev else size)
+        size = estimated_bytes(ROOT)
+        shared = work.stat().st_dev == REPO.stat().st_dev
+        require_space(work, size + RESTIC_MARGIN)
+        require_space(REPO, (2 * size if shared else size) + RESTIC_MARGIN)
         stage = work / "projects"
         stage.mkdir()
         snapshot(ROOT, stage)
         expected = file_hashes(stage)
-        staged_bytes = sum((stage / path).stat().st_size for path in expected)
-        require_space(work)
-        discard_pending()
-        require_space(REPO, staged_bytes)
+        staged_bytes = estimated_bytes(stage)
+        require_space(work, RESTIC_MARGIN)
+        require_space(REPO, staged_bytes + RESTIC_MARGIN)
         result = restic("backup", "--json", "--tag", PENDING, ".", cwd=stage)
         original = json.loads(result.splitlines()[-1])["snapshot_id"]
         if not full_id(original):
             raise ValueError("Nieprawidłowy identyfikator kopii")
         shutil.rmtree(stage)
         require_space(REPO)
-        require_space(work, staged_bytes)
+        require_space(work, staged_bytes + RESTIC_MARGIN)
         restic("restore", original, "--target", stage, "--verify")
+        require_space(work)
+        require_space(REPO)
         projects, tracks = verify_restore(stage, expected)
         shutil.rmtree(stage)
         restic("check")
         restic("tag", "--set", "song2me", original)
-        snapshot_id = published_id(restic, original)
-        repack = min(512 * 1024**2, require_space(REPO))
-        restic("forget", "--tag", "song2me", "--group-by", "tags", "--keep-last", "3",
-               "--keep-daily", "7", "--keep-weekly", "4", "--prune", "--max-repack-size", str(repack))
+        snapshots = json.loads(restic("snapshots", "--json", "--tag", "song2me"))
+        snapshot_id = published_id(snapshots, original)
+        rotate(snapshots)
         record_verified(snapshot_id, expected, staged_bytes, VERIFIED, original=original)
         print(f"{snapshot_id}: odtworzono {projects} projektów, {tracks} WAV, "
               f"zgodne SHA-256 dla {len(expected)} plików", flush=True)
