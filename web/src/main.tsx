@@ -1228,7 +1228,7 @@ function App() {
                editorOpen={harmonyOpen} book={bookOpen ? {
                   tempo: engine.current.tempo, rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
-                  recordingOpen: recordOpen || !!concert,
+                  recordingOpen: recordOpen || !!concert || !!coach || !!session,
                   disabled: !playing && busy === tempoBusy,
                   listen: position => {
                     const player = engine.current!;

@@ -1,5 +1,5 @@
 import type { LyricWord } from "./KaraokePanel";
-import type { Rhythm } from "./beat";
+import { beatTimes, type Rhythm } from "./beat";
 
 // 10 ms RMS frames. Keep opposite-phase channels from cancelling each other.
 export function envelope(audio: AudioBuffer) {
@@ -101,22 +101,29 @@ export type Stroke = { direction: "↓" | "↑"; accent: boolean };
 
 // Detect attacks from the isolated guitar. A down/up motion is a suggested
 // eighth-note picking pattern, not a measurement of the player's hand.
-export function detectStrokes(levels: Float32Array, { bpm, anchor, beats }: Rhythm) {
-  const step = 30 / bpm;
+export function detectStrokes(levels: Float32Array, rhythm: Rhythm, ticks = beatTimes(rhythm, levels.length / 100, 2)) {
+  const { beats } = rhythm;
+  const strokes = new Map<number, Stroke>();
+  if (!ticks.length) return strokes;
   const attacks = new Map<number, number>();
   const peaks = new Map<number, number>();
+  let cursor = 0;
+  let onset = -1;
   for (let i = 0; i < levels.length - 1; i++) {
     const energy = Math.min(levels[i], levels[i + 1]);
     const baseline = ((levels[i - 1] ?? 0) + (levels[i - 2] ?? 0) + (levels[i - 3] ?? 0)) / 3;
-    if (energy < .006 || energy < baseline * 1.65) continue;
-    const index = Math.round((i / 100 - anchor) / step);
-    if (Math.abs(i / 100 - anchor - index * step) > Math.min(.09, step * .45)) continue;
+    if (energy < .006 || energy < baseline * 1.65) { onset = -1; continue; }
+    // Quantize a run of attack frames once, keeping its strongest frame for the accent.
+    if (onset < 0) onset = i;
+    const time = onset / 100;
+    while (cursor + 1 < ticks.length && ticks[cursor + 1].time - time <= time - ticks[cursor].time) cursor++;
+    const { slot: index, bpm, time: at } = ticks[cursor];
+    if (Math.abs(time - at) > Math.min(.09, 30 / bpm * .45)) continue;
     const bar = Math.floor(index / (beats * 2));
     const strength = energy - baseline;
     attacks.set(index, Math.max(attacks.get(index) ?? 0, strength));
     peaks.set(bar, Math.max(peaks.get(bar) ?? 0, strength));
   }
-  const strokes = new Map<number, Stroke>();
   for (const [index, strength] of attacks) {
     const relative = strength / peaks.get(Math.floor(index / (beats * 2)))!;
     if (relative >= .15) strokes.set(index, { direction: index % 2 ? "↑" : "↓", accent: relative >= .8 });

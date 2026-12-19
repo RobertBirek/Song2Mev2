@@ -12,11 +12,15 @@ export type LearningTransport = {
 
 type Props = LearningTransport & {
   projectId: string; position: number; bounds: Bounds; notes: RiffNote[]; instrument: RiffInstrument;
-  current?: RiffNote; next?: RiffNote; seek: (time: number) => void; close: () => void;
+  sounding: RiffNote[]; next?: RiffNote; seek: (time: number) => void; close: () => void;
   request: (path: string, init?: RequestInit) => Promise<Response>; children?: ReactNode;
 };
 
-export function LearningView({ title, projectId, request, notes, instrument, position, bounds, words, current, next,
+function noteLabel(note: RiffNote) {
+  return note.string ? `struna ${note.string} · próg ${note.fret}` : `MIDI ${note.pitch}`;
+}
+
+export function LearningView({ title, projectId, request, notes, instrument, position, bounds, words, sounding, next,
   playing, tempo, semitones, toggle, restart, pause, seek, close, children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const ownsFullscreen = useRef(false);
@@ -79,18 +83,20 @@ export function LearningView({ title, projectId, request, notes, instrument, pos
         {line !== undefined && <span>{words.filter(w => w.line === line).map(w => w.text).join(" ")}</span>}
       </div>
       {notes.length > 0 && <>
-        <Fretboard instrument={instrument} highest={Math.max(...notes.map(n => n.fret ?? 0))} current={current} next={next} />
+        <Fretboard instrument={instrument} highest={Math.max(...notes.map(n => n.fret ?? 0))} sounding={sounding} next={next} />
         <div className="learn-tab" aria-label="Przewijana tabulatura">
           {strings.map((pitch, i) => <div key={pitch}><b>{i + 1}</b></div>)}
           {(children ? [0] : [0, bounds.end - bounds.start]).map(offset => notes.map((n, i) => {
             const x = (n.time + offset - position) / tempo;
             if (x < -1.25 || x > 3.75 || !n.string) return null;
             return <b key={i} style={{ top: `${(n.string - .5) * 100 / strings.length}%`, left: `${25 + x * 20}%` }}
-              aria-current={!offset && current === n}>{n.fret}</b>;
+              aria-current={!offset && sounding.includes(n)}>{n.fret}</b>;
           }))}
         </div>
-        <div className="learn-cues">{[current, next].map((n, i) => <span key={i}>{i ? "Następna" : "Teraz"}: {!n ? "—"
-          : n.string ? `struna ${n.string} · próg ${n.fret}` : `MIDI ${n.pitch}`}</span>)}</div>
+        <div className="learn-cues">
+          <span>Teraz: {sounding.map(noteLabel).join(" / ") || "—"}</span>
+          <span>Następna: {next ? noteLabel(next) : "—"}</span>
+        </div>
       </>}
       {children}
     </div>

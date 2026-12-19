@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import type { Rhythm } from "./beat";
+import { beatTimes, type Rhythm } from "./beat";
 import { detectStrokes, envelope, type Stroke } from "./musicTiming";
+import { currentIndex } from "./songbook";
 
 type Props = { audio: AudioBuffer; rhythm: Rhythm; time: number };
 
@@ -8,23 +9,26 @@ export function Strumming({ audio, rhythm, time }: Props) {
   const [levels, setLevels] = useState<Float32Array | null>(null);
   const { bpm, anchor, beats } = rhythm;
   if (!levels) return <button type="button" onClick={() => setLevels(envelope(audio))}>Rozpoznaj bicie</button>;
-  return <Pattern key={`${bpm}:${anchor}:${beats}`} levels={levels} rhythm={rhythm} time={time}
+  return <Pattern key={`${bpm}:${anchor}:${beats}:${JSON.stringify(rhythm.changes ?? [])}`} levels={levels} rhythm={rhythm} time={time}
     duration={audio.duration} close={() => setLevels(null)} />;
 }
 
 function Pattern({ levels, time, rhythm, duration, close }: {
   levels: Float32Array; time: number; rhythm: Rhythm; duration: number; close: () => void;
 }) {
-  const { bpm, anchor, beats } = rhythm;
-  const strokes = useMemo(() => detectStrokes(levels, rhythm), [levels, rhythm]);
+  const { beats } = rhythm;
+  const ticks = useMemo(() => beatTimes(rhythm, duration, 2), [rhythm, duration]);
+  const strokes = useMemo(() => detectStrokes(levels, rhythm, ticks), [levels, rhythm, ticks]);
   const [edits, setEdits] = useState(new Map<number, Stroke | null>());
-  const count = beats * 2, step = 30 / bpm;
-  const now = Math.floor((Math.min(time, duration - .0001) - anchor) / step + 1e-8);
+  const count = beats * 2;
+  const cursor = currentIndex(ticks, time + 1e-8);
+  const bpm = ticks[cursor]?.bpm ?? rhythm.bpm;
+  const now = ticks[cursor]?.slot ?? (ticks[0]?.slot ?? 0) - 1;
   const bar = Math.floor(now / count);
   const slots = Array.from({ length: count }, (_, n) => {
     const i = bar * count + n;
-    const at = anchor + i * step;
-    return { i, at, stroke: edits.has(i) ? edits.get(i) : strokes.get(i) };
+    const available = ticks[cursor + i - now]?.slot === i;
+    return { i, available, stroke: edits.has(i) ? edits.get(i) : strokes.get(i) };
   });
   return <div className="strum">
     <div>
@@ -32,10 +36,10 @@ function Pattern({ levels, time, rhythm, duration, close }: {
       <button type="button" onClick={close}>Ukryj bicie</button></div>
     <section aria-label="Bicie gitarowe" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
       <strong>{bar >= 0 ? `Takt ${bar + 1}` : `Przedtakt ${-bar}`} · {beats}/4 · {bpm} BPM</strong>
-      {slots.map(({ i, at, stroke }, n) => {
+      {slots.map(({ i, available, stroke }, n) => {
         const beat = Math.floor(n / 2) + 1;
         const label = !stroke ? "pauza" : (stroke.direction === "↓" ? "w dół" : "w górę") + (stroke.accent ? ", akcent" : "");
-        return <button type="button" key={i} aria-current={i === now} disabled={at < 0 || at >= duration}
+        return <button type="button" key={i} aria-current={available && i === now} disabled={!available}
           aria-label={`${beat}${n % 2 ? " i" : ""}: ${label}`} onClick={() => {
             const next: Stroke | null = !stroke ? { direction: "↓", accent: false }
               : stroke.direction === "↓" ? { direction: "↑", accent: stroke.accent }

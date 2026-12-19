@@ -23,19 +23,25 @@ export function tempoAt(rhythm: Rhythm, time: number) {
 
 // The first anchor can lie inside the opening passage. Each subsequent
 // change starts a new bar and ends the preceding grid at that instant.
-export function beatTimes(rhythm: Rhythm, duration: number) {
-  const ticks: { time: number; accent: boolean; change: boolean }[] = [];
+// Slot numbers skip the unused part of a truncated bar, including on the eighth-note grid.
+export function beatTimes(rhythm: Rhythm, duration: number, division: 1 | 2 = 1) {
+  const ticks: { time: number; accent: boolean; change: boolean; slot: number; bpm: number }[] = [];
+  const slotsPerBar = rhythm.beats * division;
   const passages = [{ at: 0, bpm: rhythm.bpm }, ...(rhythm.changes ?? [])];
   passages.forEach(({ at, bpm }, index) => {
     const end = Math.min(duration, passages[index + 1]?.at ?? duration);
+    if (at >= end - 1e-8) return;
     const anchor = index ? at : rhythm.anchor;
-    const step = 60 / bpm;
+    const step = 60 / bpm / division;
+    // Do not double-trigger nearly coincident beats at a tempo boundary.
+    if (index && ticks.length && at - ticks[ticks.length - 1].time < .08) ticks.pop();
+    const previous = ticks.at(-1);
+    const firstBar = previous ? Math.max(0, Math.floor(previous.slot / slotsPerBar) + 1) : 0;
     for (let n = Math.ceil((at - anchor) / step - 1e-8); ; n++) {
       const time = Math.max(at, anchor + n * step);
       if (time >= end - 1e-8) break;
-      // Do not double-trigger nearly coincident beats at a tempo boundary.
-      if (index && !n && ticks.length && time - ticks[ticks.length - 1].time < .08) ticks.pop();
-      ticks.push({ time, accent: n % rhythm.beats === 0, change: index > 0 && n === 0 });
+      ticks.push({ time, bpm, slot: firstBar * slotsPerBar + n,
+        accent: n % slotsPerBar === 0, change: index > 0 && n === 0 });
     }
   });
   return ticks;

@@ -10,6 +10,106 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class RiffsFrontendTest(unittest.TestCase):
+    def test_failed_read_blocks_edits_and_analysis_until_retry(self):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, 8000, 0, "NONE", ""))
+            target.writeframes(bytes(4 * 16000))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/**", lambda r: r.fulfill(json=[]))
+            page.route("**/api/projects", lambda r: r.fulfill(json=[{
+                "id": "test", "name": "Solo.wav", "status": "ready", "stem_count": 6,
+            }]))
+            page.route("**/stems/*", lambda r: r.fulfill(body=audio.getvalue(), content_type="audio/wav"))
+            page.route("**/fragments", lambda r: r.fulfill(json=[
+                {"id": "part", "name": "Zwrotka", "start": 1, "end": 3},
+            ]))
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_text("Zapisane fragmenty", exact=True).click()
+            page.get_by_role("button", name="Zwrotka", exact=True).click()
+            for path, analyze in (("fragments/part/riffs", "Rozpoznaj nuty"), ("tabs", "Rozpoznaj cały utwór")):
+                with self.subTest(path=path):
+                    url = f"**/api/projects/test/{path}/guitar"
+                    pending = []
+                    page.route(url, lambda route: pending.append(route), times=1)
+                    page.route(url, lambda route: route.fulfill(status=503), times=1)
+                    if path == "tabs":
+                        page.get_by_label("Zakres tabulatury").select_option("full")
+                    else:
+                        page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+                    expect(page.get_by_text("Nie udało się odczytać zapisanej tabulatury.")).to_be_visible()
+                    add = page.get_by_role("button", name="Dodaj nutę")
+                    save = page.get_by_role("button", name="Zapisz tabulaturę", exact=True)
+                    self.assertTrue(add.is_disabled())
+                    expect(save).to_be_disabled()
+                    expect(page.get_by_role("button", name=analyze)).to_be_disabled()
+                    if path != "tabs":
+                        page.get_by_text("Siatka rytmiczna", exact=True).click()
+                        expect(page.get_by_label("BPM siatki")).to_be_disabled()
+                    with page.expect_request(url):
+                        page.get_by_role("button", name="Ponów odczyt").click()
+                    expect(add).to_be_disabled()
+                    expect(save).to_be_disabled()
+                    pending[0].fulfill(json={"notes": [
+                        {"time": 1.1, "duration": .3, "pitch": 67, "string": 1, "fret": 3},
+                    ]})
+                    expect(page.get_by_label("MIDI nuty 1")).to_have_value("67")
+                    expect(add).to_be_enabled()
+                    expect(save).to_be_enabled()
+                    expect(page.get_by_role("button", name=analyze)).to_be_enabled()
+                    expect(page.locator(".riff-panel [role=alert]")).to_have_count(0)
+            browser.close()
+
+    def test_late_get_after_reopening_during_put_cannot_revert_saved_pitch(self):
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as target:
+            target.setparams((1, 2, 8000, 0, "NONE", ""))
+            target.writeframes(bytes(4 * 16000))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/**", lambda r: r.fulfill(json=[]))
+            page.route("**/api/projects", lambda r: r.fulfill(json=[{
+                "id": "test", "name": "Solo.wav", "status": "ready", "stem_count": 6,
+            }]))
+            page.route("**/stems/*", lambda r: r.fulfill(body=audio.getvalue(), content_type="audio/wav"))
+            url = "**/tabs/guitar"
+            old = {"notes": [dict(time=1, duration=.3, pitch=64, string=1, fret=0)]}
+            pending = {}
+            page.route(url, lambda r: pending.update({r.request.method: r}))
+            page.route(url, lambda r: r.fulfill(json=old), times=1)
+            page.goto("http://127.0.0.1:5173/")
+            page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            panel = page.get_by_role("button", name="Nuty i tabulatura", exact=True)
+            panel.click()
+            scope = page.get_by_label("Zakres tabulatury")
+            scope.select_option("full")
+            midi = page.get_by_label("MIDI nuty 1", exact=True)
+            expect(midi).to_have_value("64")
+            midi.fill("67")
+            save = page.get_by_role("button", name="Zapisz tabulaturę", exact=True)
+            with page.expect_request(url) as first:
+                save.click()
+            self.assertEqual(first.value.post_data_json["notes"][0]["pitch"], 67)
+            panel.click()
+            panel.click()
+            with page.expect_request(url):
+                scope.select_option("full")
+            expect(save).to_be_disabled()
+            with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/tabs/guitar")):
+                pending["PUT"].fulfill(status=204)
+            pending["GET"].fulfill(json=old)
+            expect(save).to_be_enabled()
+            expect(midi).to_have_value("67")
+            page.route(url, lambda r: r.fulfill(status=204), times=1)
+            with page.expect_request(url) as second:
+                save.click()
+            self.assertEqual(second.value.post_data_json["notes"][0]["pitch"], 67)
+            browser.close()
+
     def test_long_tab_reopen_and_seek(self):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as target:

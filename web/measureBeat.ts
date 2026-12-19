@@ -1,4 +1,5 @@
-import { detectBeat, detectTempoMap } from "./src/beat";
+import { defaultRhythm, detectBeat, detectTempoMap } from "./src/beat";
+import { detectStrokes } from "./src/musicTiming";
 
 const rate = 44100;
 const duration = 15;
@@ -32,6 +33,31 @@ for (const pattern of ["pulse", "offbeat", "accent", "sparse", "intro"]) {
   console.log({ pattern, correct: results.length - wrong.length, wrong });
 }
 if (errors) throw new Error("Tempo or anchor regression");
+
+// Five bars at 100 BPM, then one bar of eight equal guitar attacks at 120 BPM.
+const levels = new Float32Array(1400);
+for (let frame = 1200; frame < 1400; frame += 25) levels.fill(.8, frame, frame + 5);
+const strokes = detectStrokes(levels, { ...defaultRhythm, bpm: 100, changes: [{ at: 12, bpm: 120 }] });
+if (strokes.size !== 8 || Array.from("↓↑↓↑↓↑↓↑").some((direction, i) =>
+  strokes.get(40 + i)?.direction !== direction || !strokes.get(40 + i)?.accent)) {
+  throw new Error(`Strumming after tempo change: ${JSON.stringify([...strokes])}`);
+}
+console.log("Eighth notes after 100 → 120 BPM at 12 s:", strokes.size);
+
+// One onset can span the midpoint between two close slots at a tempo marker.
+const boundary = { ...defaultRhythm, changes: [{ at: .34, bpm: 100 }] };
+const pulse = new Float32Array(60);
+pulse.fill(.8, 29, 34);
+const single = detectStrokes(pulse, boundary);
+if (single.size !== 1 || single.get(1)?.direction !== "↑") {
+  throw new Error(`Single attack near tempo marker: ${JSON.stringify([...single])}`);
+}
+pulse.fill(0);
+pulse.fill(.8, 25, 28);
+pulse.fill(.8, 34, 37);
+const pair = detectStrokes(pulse, boundary);
+if (pair.size !== 2 || !pair.has(1) || !pair.has(8)) throw new Error("Separate attacks near tempo marker merged");
+console.log("Attacks near 120 → 100 BPM at 0.34 s:", single.size, pair.size);
 
 async function verifyChanges() {
   const cases: [number[], number][] = [

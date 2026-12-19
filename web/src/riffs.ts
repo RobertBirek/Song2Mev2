@@ -24,6 +24,20 @@ export function riffDraftKey(projectId: string, bounds: Bounds, instrument: Riff
 
 export const riffTunings = { guitar: [64, 59, 55, 50, 45, 40], bass: [43, 38, 33, 28] };
 
+// On a time-sorted timeline, a new attack stops the previous note on that string.
+// Keep the written durations intact for editing, validation and export.
+export function soundingEnds(notes: RiffNote[]) {
+  const ends = notes.map(note => note.time + note.duration);
+  const last = new Map<number, number>();
+  notes.forEach((note, i) => {
+    if (note.string == null) return;
+    const previous = last.get(note.string);
+    if (previous !== undefined) ends[previous] = Math.min(ends[previous], note.time);
+    last.set(note.string, i);
+  });
+  return ends;
+}
+
 export function positions(instrument: RiffInstrument, pitch: number) {
   return riffTunings[instrument].map((open, index) => ({ string: index + 1, fret: pitch - open }))
     .filter(({ fret }) => Number.isInteger(fret) && fret >= 0 && fret <= 24);
