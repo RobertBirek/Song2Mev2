@@ -13,7 +13,7 @@ class RecordingTest(unittest.TestCase):
         self.addCleanup(pw.stop)
         browser = pw.chromium.launch()
         self.addCleanup(browser.close)
-        p = self.page = browser.new_page()
+        p = self.page = browser.new_context().new_page()
         p.add_init_script("""
           window.mics = [];
           window.AudioContext = class extends AudioContext {
@@ -85,7 +85,8 @@ class RecordingTest(unittest.TestCase):
         p = self.page
         self.panel.get_by_label("Zamknij nagrywanie").click()
         p.evaluate("""() => new Promise((resolve,reject) => {
-          const req=indexedDB.open('song2me-takes',2);
+          const req=indexedDB.open('song2me-takes');
+          req.onerror=()=>reject(req.error);
           req.onsuccess=()=>{
             const db=req.result, tx=db.transaction('takes','readwrite');
             for(const [name,part,start,tempo,semitones,hz,shift] of [
@@ -107,6 +108,169 @@ class RecordingTest(unittest.TestCase):
             add.click()
             expect(d.get_by_label(f"Usuń z miksu: {name}")).to_be_visible()
         return d.get_by_role("region", name="Studio wielościeżkowe")
+
+    def delete_project(self, page):
+        def delete(route):
+            self.assertEqual(route.request.method, "DELETE")
+            self.projects.clear()
+            route.fulfill(status=204)
+
+        page.route("**/api/projects/test", delete)
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Usuń Próba.wav").click()
+
+    def other_tab(self):
+        other = self.page.context.new_page()
+        other.route("**/api/**", lambda r: r.fulfill(json=[]))
+        other.route("**/api/projects", lambda r: r.fulfill(json=self.projects))
+        other.goto(self.page.url, wait_until="domcontentloaded")
+        return other
+
+    def hold_next_open(self, page):
+        # Delay the app's first transaction, without locking the other tab's DB.
+        page.evaluate("""() => {
+          const open = indexedDB.open.bind(indexedDB);
+          indexedDB.open = (...args) => {
+            const req = open(...args);
+            if (args[0] === 'song2me-takes') {
+              indexedDB.open = open;
+              req.addEventListener('success', event => {
+                event.stopImmediatePropagation();
+                window.resumeOpen = () => req.onsuccess(event);
+              });
+            }
+            return req;
+          };
+        }""")
+
+    keys = """() => new Promise((resolve, reject) => {
+      const req = indexedDB.open('song2me-takes');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction(['takes', 'scores']);
+        const takes = tx.objectStore('takes').getAllKeys();
+        const scores = tx.objectStore('scores').getAllKeys();
+        tx.oncomplete = () => resolve([takes.result, scores.result]);
+        tx.onabort = () => reject(tx.error);
+        req.result.close();
+      };
+    })"""
+
+    def test_project_deletion_blocks_late_save_in_another_tab(self):
+        p, d = self.page, self.panel
+        self.studio()
+        d.get_by_role("button", name="Głos", exact=True).click()
+        d.get_by_label("Nazwa podejścia").fill("Spóźnione")
+        self.hold_next_open(p)
+        save = d.get_by_role("button", name="Zapisz podejście")
+        save.click()
+        p.wait_for_function("!!window.resumeOpen")
+
+        p.context.add_init_script("delete window.BroadcastChannel")
+        other = self.other_tab()
+        self.delete_project(other)
+        other.wait_for_function(f"async () => !(await ({self.keys})())[0].length")
+        p.evaluate("resumeOpen()")
+        self.assertEqual(p.evaluate(self.keys), [[], []])
+        self.assertIsNone(p.evaluate("localStorage.getItem('song2me-studio:test')"))
+        expect(d.get_by_role("alert")).to_contain_text("usunię")
+        expect(save).to_have_count(0)
+        with p.expect_download():
+            d.get_by_role("button", name="Pobierz nagranie WAV").click()
+        p.once("dialog", lambda dialog: dialog.accept())
+        d.get_by_label("Zamknij nagrywanie").click()
+        expect(p.get_by_role("button", name="Nagraj partię", exact=True)).to_have_count(0)
+
+    def test_project_deletion_stops_capture_even_when_local_storage_is_full(self):
+        p, d = self.page, self.panel
+        other = self.other_tab()
+        other.evaluate("""() => {
+          Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+        }""")
+        self.start.click()
+        p.wait_for_function("document.querySelector('dialog progress')?.value > 0.2")
+        self.delete_project(other)
+        expect(d.get_by_role("alert")).to_contain_text("usunię")
+        expect(d.get_by_role("button", name="Pobierz nagranie WAV")).to_be_enabled()
+        self.assertEqual(p.evaluate("mics[0].readyState"), "ended")
+        self.assertEqual(p.evaluate(self.keys), [[], []])
+
+    def test_project_deletion_waits_for_local_cleanup(self):
+        p = self.page
+        self.studio()
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Projekty", exact=True).click()
+        self.hold_next_open(p)
+        self.delete_project(p)
+        p.wait_for_function("!!window.resumeOpen")
+        expect(p.get_by_role("button", name="Usuń Próba.wav")).to_have_count(0)
+        expect(p.get_by_role("status").filter(has_text="Usuwanie")).to_be_visible()
+        p.evaluate("resumeOpen()")
+        expect(p.get_by_role("status").filter(has_text="Usuwanie")).to_have_count(0)
+        self.assertEqual(p.evaluate(self.keys), [[], []])
+
+    def test_project_deletion_during_refresh_keeps_updates_to_other_projects(self):
+        p = self.page
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Projekty", exact=True).click()
+        # A restricted tab must still get the deletion through a storage event.
+        p.context.add_init_script("""
+          window.BroadcastChannel = class { constructor() { throw new DOMException('Denied', 'SecurityError'); } };
+        """)
+        other = self.other_tab()
+        removed = other.get_by_role("button", name="Usuń Próba.wav")
+        expect(removed).to_be_visible()
+        response = self.projects + [dict(self.projects[0], id="second", name="Zostaje.wav")]
+        held = []
+        other.route("**/api/projects", lambda route: held.append(route))
+        with other.expect_request("**/api/projects"):
+            other.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        self.delete_project(p)
+        expect(removed).to_have_count(0)
+        held[0].fulfill(json=response)
+        expect(other.get_by_role("button", name="Usuń Zostaje.wav")).to_be_visible()
+        expect(removed).to_have_count(0)
+
+    def test_failed_cleanup_retries_on_reload_and_keeps_other_takes_and_offline_mix(self):
+        p = self.page
+        self.studio()
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Zapisz do ćwiczeń offline").click()
+        expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
+        p.get_by_role("button", name="Projekty", exact=True).click()
+        p.evaluate("""() => new Promise((resolve, reject) => {
+          const req = indexedDB.open('song2me-takes');
+          req.onsuccess = () => {
+            const tx = req.result.transaction(['takes', 'scores'], 'readwrite');
+            const key = ['test', 'Głos', 'Głos'], other = ['test2', 'Głos', 'Głos'];
+            const takes = tx.objectStore('takes'), scores = tx.objectStore('scores');
+            const get = takes.get(key);
+            get.onsuccess = () => takes.add(get.result, other);
+            scores.add({pitch: 92}, key);
+            scores.add({pitch: 88}, other);
+            tx.oncomplete = resolve;
+            tx.onabort = () => reject(tx.error);
+            req.result.close();
+          };
+        })""")
+        before = p.evaluate(self.keys)
+        p.evaluate("""() => {
+          const remove = IDBObjectStore.prototype.delete;
+          IDBObjectStore.prototype.delete = function(key) {
+            const result = remove.call(this, key);
+            if (this.name === 'takes') this.transaction.abort();
+            return result;
+          };
+        }""")
+        self.delete_project(p)
+        expect(p.get_by_role("alert")).to_contain_text("nagrań")
+        self.assertEqual(p.evaluate(self.keys), before)
+        p.reload(wait_until="domcontentloaded")
+        p.wait_for_function(f"async () => (await ({self.keys})())[0].length === 1")
+        expected = [["test2", "Głos", "Głos"]]
+        self.assertEqual(p.evaluate(self.keys), [expected, expected])
+        p.get_by_role("button", name="Offline", exact=True).click()
+        expect(p.get_by_label("Zapisane miksy")).to_have_text("Próba.wav")
 
     def export_studio(self, studio):
         with self.page.expect_download(timeout=30000) as downloaded:

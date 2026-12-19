@@ -10,7 +10,7 @@ import { listTakes, readTake, saveTake, deleteTake, type TakeKey } from "./takeS
 import "./recording.css";
 
 type Props = {
-  project: string; context: AudioContext; buffers: Buffers; mix: Mix;
+  project: string; deleted: boolean; context: AudioContext; buffers: Buffers; mix: Mix;
   tempo: number; semitones: number; duration: number; loop: boolean;
   close: () => void; download: (blob: Blob, name: string) => void;
   practice: (passage: Passage, take: Settings) => Promise<void>;
@@ -18,8 +18,9 @@ type Props = {
 const labels = { vocals: "Wokal", guitar: "Gitara" };
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-export function RecordingPanel({ project, context, buffers, mix, tempo, semitones, duration, loop, close, download, practice }: Props) {
+export function RecordingPanel({ project, deleted, context, buffers, mix, tempo, semitones, duration, loop, close, download, practice }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const removed = useRef(false);
   const session = useRef<AbortController | null>(null);
   const stop = useRef<() => void>(() => {});
   const switchTrack = useRef<(original: boolean, gain: number) => void>(() => {});
@@ -86,6 +87,15 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   }, [project, duration]);
 
   useEffect(() => {
+    if (!deleted) return;
+    removed.current = true;
+    if (phase === "recording") stop.current();
+    else if (phase === "idle") {
+      if (!unsaved) close();
+    } else if (phase !== "saving") reset();
+  }, [deleted, phase, unsaved, close]);
+
+  useEffect(() => {
     if (!unsaved && phase !== "recording") return;
     function warn(e: BeforeUnloadEvent) { e.preventDefault(); e.returnValue = true; }
     window.addEventListener("beforeunload", warn);
@@ -100,6 +110,7 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   }
 
   function updateStudio(next: Session) {
+    if (removed.current) return;
     if (!next.lanes.length) next = emptySession;
     else if (!next.timeline) next = { ...next, timeline: { start: settings.start, end: settings.end, tempo, semitones } };
     setStudio(next);
@@ -199,7 +210,9 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
   async function fileAction(action: () => Promise<void>) {
     setPhase("saving"); setMessage(""); setError("");
     try { await action(); }
-    catch { setError("Operacja nie powiodła się. Sprawdź wolne miejsce i dostęp do pamięci przeglądarki."); }
+    catch {
+      if (!removed.current || deleted) setError("Operacja nie powiodła się. Sprawdź wolne miejsce i dostęp do pamięci przeglądarki.");
+    }
     finally { setPhase("idle"); }
   }
 
@@ -210,10 +223,19 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
     if (patch.gain !== undefined) switchTrack.current(original, patch.gain);
   }
 
+  const downloadTake = take && <button disabled={busy} onClick={() => void fileAction(async () => {
+    download(await takeWav(context, take), `${take.name.trim() || "nagranie"}.wav`);
+  })}>Pobierz nagranie WAV</button>;
+
   return <dialog ref={dialog} className="recording" aria-labelledby="record-heading"
     onCancel={e => { e.preventDefault(); dismiss(); }}>
     <header><h2 id="record-heading">Nagraj partię</h2>
       <button disabled={phase === "saving"} aria-label="Zamknij nagrywanie" onClick={dismiss}>×</button></header>
+    {deleted ? <>
+      <p role="alert">Projekt usunięto w innej karcie. Możesz jeszcze pobrać niezapisane podejście jako WAV.</p>
+      {unsaved && downloadTake}
+      {error && <p>{error}</p>}
+    </> : <>
     <p>Załóż słuchawki do nagrania. Mikrofon działa podczas podejścia lub pomiaru opóźnienia. Dźwięk pozostaje na urządzeniu.</p>
     <details className="take-calibration">
       <summary>Opóźnienie mikrofonu · {measured === undefined ? "szacowane" : Math.round(measured * 1000) + " ms"}</summary>
@@ -281,13 +303,13 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       <div className="take-row">
         <label>Nazwa podejścia <input disabled={busy} maxLength={80} value={take.name} onChange={e => edit({ name: e.target.value })} /></label>
         <button disabled={busy || !unsaved || !take.name.trim()} onClick={() => void fileAction(async () => {
-          setSelected(await saveTake(project, { ...take, name: take.name.trim() }));
-          setSaved(await listTakes(project));
+          const key = await saveTake(project, { ...take, name: take.name.trim() });
+          const keys = await listTakes(project);
+          if (removed.current) return;
+          setSelected(key); setSaved(keys);
           setUnsaved(false); setMessage("Zapisano na tym urządzeniu.");
         })}>Zapisz podejście</button>
-        <button disabled={busy} onClick={() => void fileAction(async () => {
-          download(await takeWav(context, take), `${take.name.trim() || "nagranie"}.wav`);
-        })}>Pobierz nagranie WAV</button>
+        {downloadTake}
       </div>
       {coach && (take.part === "guitar"
         ? <GuitarCoach key={`${takeVersion}:${take.shift}`} {...coach} project={project} rate={context.sampleRate} />
@@ -329,5 +351,6 @@ export function RecordingPanel({ project, context, buffers, mix, tempo, semitone
       busy={busy} playing={phase === "mixing"} hasGuitar={hasGuitar} update={updateStudio}
       preview={() => playMix(false)} stop={reset} exportMix={() => playMix(true)} record={() => record(true)} />}
     <ScoreHistory project={project} revision={revision} />
+    </>}
   </dialog>;
 }
