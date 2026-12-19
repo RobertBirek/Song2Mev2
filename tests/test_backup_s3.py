@@ -1,6 +1,8 @@
+import configparser
 import fcntl
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -129,6 +131,20 @@ class BackupS3Test(unittest.TestCase):
             backup_s3.main()
             self.assertFalse(work.exists())
             self.assertTrue(unknown.exists())
+
+    def test_local_unit_tolerates_only_the_s3_cleanup_failure(self):
+        unit = configparser.ConfigParser(interpolation=None, strict=False)
+        unit.read(Path(backup_s3.__file__).with_name("song2me-backup.service"))
+        pre = shlex.split(unit["Service"]["ExecStartPre"])
+        self.addCleanup(os.umask, os.umask(0o077))
+        (self.root / "work").symlink_to(self.root)
+        with patch.multiple(backup_s3, STATE=self.root, PROFILE=self.root / "unused",
+                            PASSWORD=self.root / "unused", LOCAL_PASSWORD=self.root / "unused"), \
+                patch("sys.argv", pre[pre.index("-m") + 1:]), self.assertRaisesRegex(ValueError, "katalog roboczy"):
+            backup_s3.main()
+        self.assertEqual(read_verified(self.marker), self.record)
+        self.assertTrue(pre[0].startswith("-"), "systemd would abort the local backup")
+        self.assertFalse(unit["Service"]["ExecStart"].startswith("-"))
 
     def test_s3_restore_cannot_confirm_after_consuming_reserve(self):
         source = self.root / "source"

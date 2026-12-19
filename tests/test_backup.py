@@ -262,7 +262,7 @@ class BackupTest(unittest.TestCase):
         self.assertTrue((self.folder / "original").exists())
 
     @unittest.skipUnless(shutil.which("restic"), "requires Restic")
-    def test_failed_restores_cannot_rotate_out_a_good_snapshot_or_reach_s3(self):
+    def test_only_new_verified_snapshots_rotate_and_failed_attempts_cannot_reach_s3(self):
         temp = self.root.parent
         password = temp / "password"
         password.write_text("test-only")
@@ -279,7 +279,9 @@ class BackupTest(unittest.TestCase):
         def remote(*args):
             return run(remote_repo, *args)
 
-        times = iter(f"2026-01-02 12:00:0{i}" for i in range(9))
+        # Day 2 ends with bad legacy snapshots. Day 3 has two failures and five successes.
+        times = (f"2026-01-0{day} 12:00:0{i}" for day, count in ((1, 1), (2, 3), (3, 7))
+                 for i in range(count))
         fault = None
         limits = []
 
@@ -304,18 +306,18 @@ class BackupTest(unittest.TestCase):
         self.enterContext(patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)))
         local("init")
         self.copy()
-        # An older snapshot also covers Restic's fallback for daily/weekly retention.
+        legacy = set()
         for _ in range(2):
             output = local("backup", "--json", "--tag", "song2me", ".", cwd=self.out)
-        good = json.loads(output.splitlines()[-1])["snapshot_id"]
+            good = json.loads(output.splitlines()[-1])["snapshot_id"]
+            legacy.add(good)
         backup.record_verified(good, file_hashes(self.out), 100, self.marker)
         old_marker = self.marker.read_bytes()
         # Older deployments tagged even unverified backups as song2me.
         (self.out / self.folder.name / "original").unlink()
-        legacy_bad = set()
         for _ in range(2):
             output = local("backup", "--json", "--tag", "song2me", ".", cwd=self.out)
-            legacy_bad.add(json.loads(output.splitlines()[-1])["snapshot_id"])
+            legacy.add(json.loads(output.splitlines()[-1])["snapshot_id"])
         fault = "check"
         with self.assertRaises(subprocess.CalledProcessError):
             backup.main()
@@ -335,17 +337,23 @@ class BackupTest(unittest.TestCase):
         current = next(s for s in published if s["id"] == record["id"])
         self.assertNotEqual(current["id"], current["original"])
         self.assertEqual(current["original"], record["original"])
-        self.assertEqual(current["tags"], ["song2me"])
         source = ("--from-repo", self.repo, "--from-password-file", password)
         remote("init", *source, "--copy-chunker-params")
         copy_snapshot(remote, source, record, s3_state, restore=True)
         copies = json.loads(remote("snapshots", "--json"))
         self.assertEqual([s["original"] for s in copies], [current["original"]])
         self.assertEqual((s3_state / "last-restore").read_text(), copies[0]["id"])
-        backup.main()
-        self.assertIn(good, {s["id"] for s in json.loads(local("snapshots", "--json"))})
-        backup.main()
+        new = [record["id"]]
+        for _ in range(4):
+            backup.main()
+            new.append(read_verified(self.marker)["id"])
         remaining = json.loads(local("snapshots", "--json"))
-        self.assertTrue(legacy_bad.isdisjoint(s["id"] for s in remaining))
-        self.assertEqual(sum("original" in s for s in remaining), 3)
+        self.assertEqual({s["id"] for s in remaining if s["tags"] == ["song2me"]}, legacy)
+        tags = {"song2me", "song2me-verified"}
+        self.assertEqual(set(current["tags"]), tags)
+        self.assertEqual(set(copies[0]["tags"]), tags)
+        verified = {s["id"] for s in remaining if set(s["tags"]) == tags}
+        self.assertTrue(set(new[-3:]) <= verified)
+        # Restic can retain the oldest as a daily/weekly fallback, but not the second.
+        self.assertNotIn(new[1], {s["id"] for s in remaining})
         self.assertLessEqual(max(limits), 2 * 1024**2)

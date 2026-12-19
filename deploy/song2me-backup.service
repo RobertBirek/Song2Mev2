@@ -6,7 +6,7 @@ StartLimitBurst=4
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/song2me
-ExecStartPre=/usr/bin/python3 -B -m deploy.backup_s3 --cleanup
+ExecStartPre=-/usr/bin/python3 -B -m deploy.backup_s3 --cleanup
 ExecStart=/usr/bin/python3 -B -m deploy.backup
 # Only consecutive failures should consume the retry budget.
 ExecStartPost=/usr/bin/systemctl reset-failed %n

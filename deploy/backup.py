@@ -9,7 +9,6 @@ import shutil
 import sqlite3
 import subprocess
 from contextlib import closing, contextmanager
-from datetime import datetime
 from pathlib import Path
 
 from song2me.audition import TRACKS, read_audition
@@ -20,6 +19,7 @@ REPO = Path("/opt/backups/song2me-restic")
 DB = "projects.sqlite3"
 VERIFIED = Path("/var/lib/song2me-backup/verified.json")
 PENDING = "song2me-pending"
+VERIFIED_TAGS = "song2me,song2me-verified"
 RESERVE = 8 * 1024**3
 RESTIC_MARGIN = 256 * 1024**2
 
@@ -192,13 +192,10 @@ def discard_pending():
         restic("forget", "--prune", "--max-repack-size", "0", *stale)
 
 
-def rotate(snapshots):
-    # Older releases assigned the final tag even to failed backups.
-    latest = sorted(snapshots, key=lambda s: datetime.fromisoformat(s["time"]), reverse=True)[:3]
-    if len(latest) < 3 or not all(full_id(s.get("original")) and s["tags"] == ["song2me"] for s in latest):
-        return
+def rotate():
+    # Legacy snapshots with only "song2me" may include failed restore checks.
     repack = min(512 * 1024**2, max(0, require_space(REPO) - RESTIC_MARGIN))
-    restic("forget", "--tag", "song2me", "--group-by", "tags", "--keep-last", "3",
+    restic("forget", "--tag", VERIFIED_TAGS, "--group-by", "tags", "--keep-last", "3",
            "--keep-daily", "7", "--keep-weekly", "4", "--prune", "--max-repack-size", str(repack))
 
 
@@ -235,10 +232,10 @@ def main(*, cleanup=False):
         projects, tracks = verify_restore(stage, expected)
         shutil.rmtree(stage)
         restic("check")
-        restic("tag", "--set", "song2me", original)
-        snapshots = json.loads(restic("snapshots", "--json", "--tag", "song2me"))
+        restic("tag", "--set", VERIFIED_TAGS, original)
+        snapshots = json.loads(restic("snapshots", "--json", "--tag", VERIFIED_TAGS))
         snapshot_id = published_id(snapshots, original)
-        rotate(snapshots)
+        rotate()
         record_verified(snapshot_id, expected, staged_bytes, VERIFIED, original=original)
         print(f"{snapshot_id}: odtworzono {projects} projektów, {tracks} WAV, "
               f"zgodne SHA-256 dla {len(expected)} plików", flush=True)
