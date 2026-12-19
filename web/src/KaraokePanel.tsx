@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { VocalTiming } from "./audio";
 import { LineTiming } from "./LineTiming";
 import { alignVocals } from "./musicTiming";
@@ -20,6 +20,7 @@ type Props = {
 };
 
 const mutation = { "X-Song2Me-Request": "1" };
+const pageSize = 50;
 const normalize = (text: string) => text.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 function compareWords(words: LyricWord[], reference: string[]) {
@@ -45,6 +46,23 @@ function compareWords(words: LyricWord[], reference: string[]) {
   return { different, missing };
 }
 
+const WordRows = memo(function WordRows({ words, offset, different, edit, listen }: {
+  words: LyricWord[]; offset: number; different?: boolean[];
+  edit: (index: number, patch: Partial<LyricWord>) => void;
+  listen: (index: number) => void;
+}) {
+  return <div key={offset} className="karaoke-editor">{words.slice(offset, offset + pageSize).map((word, i) => {
+    const index = offset + i;
+    return <div className="karaoke-word-row" key={index}>
+      <label>Słowo {index + 1}<input aria-label={`Słowo ${index + 1}`} aria-invalid={different?.[index]} maxLength={200} value={word.text} onChange={(event) => edit(index, { text: event.target.value })} /></label>
+      <label>Początek<input aria-label={`Początek ${index + 1}`} type="number" step="0.01" min="0" value={word.start} onChange={(event) => edit(index, { start: Number(event.target.value) })} /></label>
+      <label>Koniec<input aria-label={`Koniec ${index + 1}`} type="number" step="0.01" min="0" value={word.end} onChange={(event) => edit(index, { end: Number(event.target.value) })} /></label>
+      <label>Wers<input aria-label={`Wers ${index + 1}`} type="number" step="1" min="0" value={word.line} onChange={(event) => edit(index, { line: Number(event.target.value) })} /></label>
+      <button type="button" aria-label={`Odsłuchaj słowo ${index + 1}`} onClick={() => listen(index)}>Odsłuchaj</button>
+    </div>;
+  })}</div>;
+});
+
 export function KaraokePanel({ projectId, words, edits, onSaved, duration, previewVocal, startVocalTiming, openDisplay, request, vocals }: Props) {
   const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[]; offset: number } | null>(null);
   const adjusted = proposal?.source === words ? proposal.adjusted : null;
@@ -58,6 +76,10 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
   const setWords = edits.edit;
   const [reference, setReference] = useState("");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
+  const pages = Math.ceil(words.length / pageSize);
+  const currentPage = Math.max(0, Math.min(page, pages - 1));
+  const [confirmed, setConfirmed] = useState<LyricWord[] | null>(null);
   const selectedWord = selectedIndex === null ? undefined : words[selectedIndex];
   const referenceWords = useMemo(() => reference.trim().split(/\s+/u).filter(Boolean), [reference]);
   const comparison = useMemo(() => compareWords(words, referenceWords), [words, referenceWords]);
@@ -78,23 +100,28 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
   }, [projectId, request]);
 
   async function run(task: () => Promise<void>) {
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true); setError(""); setMessage(""); setConfirmed(null);
     try { await task(); }
     catch (problem) { setError(problem instanceof Error ? problem.message : "Operacja nie powiodła się."); }
     finally { setBusy(false); }
   }
 
-  function edit(index: number, patch: Partial<LyricWord>) {
+  const edit = useCallback((index: number, patch: Partial<LyricWord>) => {
     setMessage("");
     setWords(words.map((word, i) => i === index ? { ...word, ...patch } : word));
-  }
+  }, [words, setWords]);
 
-  function listen(index: number) {
+  const listen = useCallback((index: number) => {
     setSelectedIndex(index);
     setError("");
     const { start, end } = words[index];
     try { previewVocal(start, end); }
     catch (problem) { setError(problem instanceof Error ? problem.message : "Nie udało się odtworzyć wokalu."); }
+  }, [words, previewVocal]);
+
+  function showPage(index: number) {
+    setPage(index);
+    setSelectedIndex(null);
   }
 
   function timingButtons(index: number, word: LyricWord, edge: "start" | "end") {
@@ -126,21 +153,22 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
         setMessage("Transkrypcja jest w kolejce.");
       })}>Przygotuj tekst</button>
       {job?.status === "ready" && job.result && <button type="button" onClick={() => {
-        setWords(job.result!.words); setSelectedIndex(null); setMessage("Wczytano propozycję. Sprawdź ją przed zapisaniem.");
+        setWords(job.result!.words); showPage(0); setMessage("Wczytano propozycję. Sprawdź ją przed zapisaniem.");
       }}>Wczytaj propozycję</button>}
       <button type="button" disabled={busy || !words.length} onClick={() => void run(async () => {
         await edits.save(words, async () => {
           await request(`/api/projects/${projectId}/lyrics`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ words }) });
           onSaved(projectId, words);
         });
-        setMessage("Zapisano tekst karaoke.");
+        setConfirmed(words);
       })}>Zapisz tekst</button>
       {words.length > 0 && <a href={`/api/projects/${projectId}/lyrics.lrc`} download>Pobierz zapisany Enhanced LRC</a>}
     </div>
     {(job?.status === "queued" || job?.status === "running") && <p role="status">{job.status === "queued" ? "Tekst czeka w kolejce." : "Trwa transkrypcja wokalu."}</p>}
     {job?.status === "failed" && <p role="alert">{job.error || "Transkrypcja nie powiodła się."}</p>}
     {edits.value && <p role="status">Niezapisane zmiany tekstu.</p>}
-    {message && !(edits.value && message === "Zapisano tekst karaoke.") && <p role="status">{message}</p>}
+    {confirmed === words && !edits.value && <p role="status">Zapisano tekst karaoke.</p>}
+    {message && <p role="status">{message}</p>}
     {error && <p role="alert" className="error">{error}</p>}
     {!!words.length && vocals && <div className="karaoke-word-timing">
       <button disabled={busy} onClick={() => {
@@ -183,19 +211,22 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
     </details>
     {words.length > 0 && <details open>
       <summary>Popraw słowa i czasy ({words.length})</summary>
+      {pages > 1 && <div className="karaoke-actions">
+        <button disabled={!currentPage} onClick={() => showPage(currentPage - 1)}>Poprzednie słowa</button>
+        <label>Zakres słów <select value={currentPage} onChange={event => showPage(Number(event.target.value))}>
+          {Array.from({ length: pages }, (_, i) => <option key={i} value={i}>
+            {i * pageSize + 1}–{Math.min((i + 1) * pageSize, words.length)}
+          </option>)}
+        </select></label>
+        <button disabled={currentPage + 1 >= pages} onClick={() => showPage(currentPage + 1)}>Następne słowa</button>
+      </div>}
       {selectedIndex !== null && selectedWord && <div className="karaoke-word-timing" aria-label="Korekta czasu słowa">
         <strong>Słowo {selectedIndex + 1}: {selectedWord.text}</strong>
         {timingButtons(selectedIndex, selectedWord, "start")}
         {timingButtons(selectedIndex, selectedWord, "end")}
         <button type="button" onClick={() => listen(selectedIndex)}>Odsłuchaj ponownie</button>
       </div>}
-      <div className="karaoke-editor">{words.map((word, index) => <div className="karaoke-word-row" key={index}>
-        <label>Słowo {index + 1}<input aria-label={`Słowo ${index + 1}`} aria-invalid={comparison ? comparison.different[index] : undefined} maxLength={200} value={word.text} onChange={(event) => edit(index, { text: event.target.value })} /></label>
-        <label>Początek<input aria-label={`Początek ${index + 1}`} type="number" step="0.01" min="0" value={word.start} onChange={(event) => edit(index, { start: Number(event.target.value) })} /></label>
-        <label>Koniec<input aria-label={`Koniec ${index + 1}`} type="number" step="0.01" min="0" value={word.end} onChange={(event) => edit(index, { end: Number(event.target.value) })} /></label>
-        <label>Wers<input aria-label={`Wers ${index + 1}`} type="number" step="1" min="0" value={word.line} onChange={(event) => edit(index, { line: Number(event.target.value) })} /></label>
-        <button type="button" aria-label={`Odsłuchaj słowo ${index + 1}`} onClick={() => listen(index)}>Odsłuchaj</button>
-      </div>)}</div>
+      <WordRows words={words} offset={currentPage * pageSize} different={comparison?.different} edit={edit} listen={listen} />
     </details>}
   </section>;
 }

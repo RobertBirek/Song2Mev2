@@ -34,10 +34,19 @@ export function projectTracks(project: ProjectAudio, ids: TrackId[], backingOnly
   return tracks;
 }
 
+// Never omit an audible track or one that could silence A through solo.
+export function canLoadGroupA(project: ProjectAudio) {
+  if (project.stem_count !== 16) return false;
+  const ids = projectTrackIds(project);
+  const tracks = projectTracks(project, ids);
+  return ids.every(id => id.startsWith("a_") || (tracks[id]?.mute && !tracks[id]?.solo));
+}
+
 // The worker writes canonical 44-byte PCM16 WAV headers. Some browsers
 // divide positive samples by 32767 but negative ones by 32768 on decode.
 // Preserve the same unit on both sides of zero so summing stems is exact.
-async function decodeStem(audio: BaseAudioContext, data: ArrayBuffer) {
+async function decodeStem(audio: BaseAudioContext, data: ArrayBuffer, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const view = new DataView(data);
   if (data.byteLength < 44 || view.getUint32(0) !== 0x52494646 || // RIFF
       view.getUint32(8) !== 0x57415645 || view.getUint32(12) !== 0x666d7420 || // WAVE fmt
@@ -60,6 +69,7 @@ async function decodeStem(audio: BaseAudioContext, data: ArrayBuffer) {
     }
     if (performance.now() >= nextYield) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      signal?.throwIfAborted();
       nextYield = performance.now() + 16;
     }
   }
@@ -71,17 +81,23 @@ export async function loadProjectStems(
   ids: TrackId[],
   audio: BaseAudioContext,
   request: (path: string) => Promise<Response>,
-  progress?: (done: number, stem: TrackId) => void,
-  unchanged?: Pick<Buffers, "vocals" | "bass" | "drums">,
+  { progress, unchanged, signal }: {
+    progress?: (done: number, stem: TrackId) => void;
+    unchanged?: Buffers;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<Buffers> {
   const buffers: Buffers = {};
   for (const [index, stem] of ids.entries()) {
+    signal?.throwIfAborted();
     progress?.(index, stem);
-    const cached = stem === "vocals" || stem === "bass" || stem === "drums" ? unchanged?.[stem] : undefined;
+    const cached = stem === "vocals" || stem === "bass" || stem === "drums" || stem.startsWith("a_")
+      ? unchanged?.[stem] : undefined;
     if (cached) buffers[stem] = cached;
     else {
       const response = await request(`/api/projects/${encodeURIComponent(projectId)}/stems/${stem}`);
-      buffers[stem] = await decodeStem(audio, await response.arrayBuffer());
+      buffers[stem] = await decodeStem(audio, await response.arrayBuffer(), signal);
+      signal?.throwIfAborted();
     }
     const first = buffers[ids[0]]!, current = buffers[stem]!;
     if (current.length !== first.length || current.sampleRate !== first.sampleRate) {

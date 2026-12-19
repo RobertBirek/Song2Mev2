@@ -68,7 +68,11 @@ class FrontendTest(unittest.TestCase):
                 page.get_by_text("Zapisano tekst karaoke.", exact=True).wait_for()
                 if waiting:
                     with page.expect_response("**/api/projects"):
-                        waiting.pop().fulfill(json=original)
+                        waiting.pop().fulfill(json=original + [
+                            {"id": "second", "name": "Drugi.wav", "status": "uploaded", "mix": None}])
+                    page.get_by_role("button", name="Projekty", exact=True).click()
+                    expect(page.get_by_text("Drugi.wav", exact=True)).to_be_visible(timeout=2500)
+                    page.get_by_role("button", name="Studio", exact=True).click()
                 field.fill("Szkic")
                 page.get_by_role("button", name="Setlista", exact=True).click()
                 expect(page.locator(".setlist-checks")).to_contain_text("Tekst karaoke zapisany", timeout=2500)

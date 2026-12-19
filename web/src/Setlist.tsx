@@ -116,6 +116,7 @@ export function Setlist({ lists, current, onSelect, onSaveList, available, entri
            <label><input type="checkbox" checked={matchLevel} disabled={busy || !firstReady}
              onChange={(event) => setMatchLevel(event.target.checked)} /> Wyrównaj głośność podkładów</label>
          </div>
+         <small>Duża paczka ZIP wymaga dodatkowej pamięci. Przed eksportem możesz zamknąć projekt w studiu.</small>
          <p>Rozpakuj ZIP i otwórz <code>index.html</code>, aby uruchomić karaoke bez internetu. W paczce są też WAV, zapisane teksty LRC i playlista. Bez zapisanego miksu eksport wycisza wokal.</p>
       </>}
     </div>

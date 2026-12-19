@@ -38,7 +38,9 @@ export async function exportSetlist(
   request: (path: string, init?: RequestInit) => Promise<Response>,
   progress: (message: string) => void,
   matchLevel: boolean,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const zip = new ZipWriter(new BlobWriter("application/zip"), { level: 0, useWebWorkers: false });
   const playlist = ["#EXTM3U"];
   const offlineSongs: { audio: string; label: string; words: LyricWord[] }[] = [];
@@ -46,6 +48,7 @@ export async function exportSetlist(
   const decoder = new OfflineAudioContext(2, 1, 44100);
   try {
     for (const [index, song] of songs.entries()) {
+      signal?.throwIfAborted();
       progress(`Przygotowywanie paczki ZIP: ${index + 1}/${songs.length} · ${song.name}`);
       const base = entryName(song.name, index);
       try {
@@ -55,22 +58,24 @@ export async function exportSetlist(
         const audible = ids.filter((id) => volume(mix, id) > 0);
         // A fully muted mix still needs one stem to retain its original duration.
         const buffers = await loadProjectStems(song.id, audible.length ? audible : ids.slice(0, 1), decoder,
-          (path) => request(path, { headers: { "X-Song2Me-Layout": String(ids.length) } }));
-        await zip.add(`${base}.wav`, new BlobReader(await exportWav(buffers, mix, false, matchLevel)));
+          (path) => request(path, { signal, headers: { "X-Song2Me-Layout": String(ids.length) } }), { signal });
+        const wav = await exportWav(buffers, mix, false, matchLevel, signal);
+        await zip.add(`${base}.wav`, new BlobReader(wav), { signal });
         playlist.push(`${base}.wav`);
         const words = song.lyrics?.words ?? [];
         offlineSongs.push({ audio: `${base}.wav`, label: base, words });
-        if (words.length) await zip.add(`${base}.lrc`, new TextReader(enhancedLrc(words)));
+        if (words.length) await zip.add(`${base}.lrc`, new TextReader(enhancedLrc(words)), { signal });
       } catch (problem) {
+        signal?.throwIfAborted();
         const detail = problem instanceof Error ? ` ${problem.message}` : "";
         throw new Error(`Nie udało się wyeksportować utworu „${song.name}”.${detail}`);
       }
     }
-    await zip.add("setlista.m3u8", new TextReader(`${playlist.join("\n")}\n`));
+    await zip.add("setlista.m3u8", new TextReader(`${playlist.join("\n")}\n`), { signal });
     // Keep lyrics and filenames from closing the inline JSON script element.
     const data = JSON.stringify(offlineSongs).replace(/</g, "\\u003c");
     const player = offlineKaraoke.replace("<!-- SETLIST_DATA -->", () => data);
-    await zip.add("index.html", new TextReader(player));
+    await zip.add("index.html", new TextReader(player), { signal });
   } catch (problem) {
     await zip.close().catch(() => undefined);
     throw problem;

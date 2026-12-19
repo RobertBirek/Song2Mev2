@@ -35,7 +35,7 @@ import { SavedFragments } from "./SavedFragments";
 import type { Fragment } from "./SavedFragments";
 import { Setlist } from "./Setlist";
 import type { SetlistTarget } from "./Setlist";
-import { loadProjectStems, projectTrackIds, projectTracks } from "./projectAudio";
+import { canLoadGroupA, loadProjectStems, projectTrackIds, projectTracks } from "./projectAudio";
 import { MixPresets } from "./MixPresets";
 import { MixEffectsPanel } from "./MixEffectsPanel";
 import { StereoMeter } from "./StereoMeter";
@@ -121,6 +121,7 @@ function App() {
   const [matchWavLevel, setMatchWavLevel] = useState(false);
   const [loop, setLoop] = useState(false);
   const [busy, setBusy] = useState("");
+  const [pendingExport, setPendingExport] = useState<AbortController | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [view, setView] = useState<keyof typeof views>("studio");
@@ -156,7 +157,7 @@ function App() {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
-  const projectRequest = useRef(0);
+  const projectRequest = useRef<Map<string, LyricWord[]> | null>(null);
   const latestProjects = useRef(projects);
   useLayoutEffect(() => { latestProjects.current = projects; }, [projects]);
   const pendingLoad = useRef<AbortController | null>(null);
@@ -206,14 +207,20 @@ function App() {
   }, [channelId]);
 
   async function refresh() {
-    const number = ++projectRequest.current;
+    const savedDuringRead = new Map<string, LyricWord[]>();
+    projectRequest.current = savedDuringRead;
     try {
-      const data = await (await request("/api/projects")).json();
-      if (number !== projectRequest.current) return;
-      setProjects(data);
+      const data: Project[] = await (await request("/api/projects")).json();
+      if (projectRequest.current !== savedDuringRead) return;
+      setProjects(data.map(project => {
+        const words = savedDuringRead.get(project.id);
+        return words ? { ...project, lyrics: { words } } : project;
+      }));
       setProjectsLoaded(true);
     } catch (problem) {
-      if (number === projectRequest.current) throw problem;
+      if (projectRequest.current === savedDuringRead) throw problem;
+    } finally {
+      if (projectRequest.current === savedDuringRead) projectRequest.current = null;
     }
   }
 
@@ -422,10 +429,11 @@ function App() {
     setRiffOpen(true);
   }
 
-  async function open(project: Project, target?: SetlistTarget | PracticeBlock, nextConcert?: Concert) {
+  async function open(project: Project, target?: SetlistTarget | PracticeBlock | "groupA" | "all", nextConcert?: Concert) {
     const sameProject = active?.id === project.id;
+    const expand = sameProject && groupAOnly && (target === "all" || typeof target === "object");
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
-    if (sameProject && project.refinement?.status === active?.refinement?.status) {
+    if (sameProject && !expand && project.refinement?.status === active?.refinement?.status) {
       if (target === "lyrics") setKaraokeOpen(true);
       if (typeof target === "object" && mix) openBlock(target, mix);
       setView("studio");
@@ -435,16 +443,30 @@ function App() {
     setPlaying(false);
     const controller = new AbortController();
     pendingLoad.current = controller;
-    const projectStems = projectTrackIds(project);
+    const layout = projectTrackIds(project);
+    const projectStems = target === "groupA" && canLoadGroupA(project) ? layout.filter(id => id.startsWith("a_")) : layout;
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
     try {
       const audio = context.current ??= new AudioContext({ sampleRate: 44100 });
       await audio.resume();
       const buffers = await loadProjectStems(project.id, projectStems, audio,
-        (path) => request(path, { signal: controller.signal, headers: { "X-Song2Me-Layout": String(projectStems.length) } }), (done, stem) => {
-        controller.signal.throwIfAborted();
-        setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) });
-      }, sameProject && project.refinement?.status === "ready" ? engine.current?.buffers : undefined);
+        path => request(path, { signal: controller.signal, headers: { "X-Song2Me-Layout": String(layout.length) } }), {
+          signal: controller.signal,
+          unchanged: expand || (sameProject && project.refinement?.status === "ready") ? engine.current?.buffers : undefined,
+          progress: (done, stem) => setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) }),
+        });
+      controller.signal.throwIfAborted();
+      if (expand) {
+        if (!engine.current || !mix) return;
+        // Change buffers only after all additional tracks have been validated.
+        engine.current.pause();
+        engine.current.buffers = buffers;
+        setTime(engine.current.time);
+        setPlaying(false);
+        if (typeof target === "object") openBlock(target, mix);
+        setView("studio");
+        return;
+      }
       const player = new Player(audio, buffers);
       const saved = sameProject ? latestKaraoke.current.mix : project.mix;
       let limiter = saved?.limiter;
@@ -484,7 +506,7 @@ function App() {
         rhythm: saved?.rhythm,
         master: saved?.master,
         limiter,
-        tracks: projectTracks({ ...project, mix: saved }, projectStems),
+        tracks: projectTracks({ ...project, mix: saved }, layout),
         start: Math.min(saved?.start ?? 0, player.duration),
         end: Math.min(saved?.end ?? player.duration, player.duration),
       };
@@ -518,7 +540,7 @@ function App() {
 
   const lyricsSaved = useCallback((id: string, saved: LyricWord[]) => {
     // A GET started before the PUT completed may still contain the old text.
-    projectRequest.current++;
+    projectRequest.current?.set(id, saved);
     const update = (item: Project) => item.id === id ? { ...item, lyrics: { words: saved } } : item;
     setProjects(previous => previous.map(update));
     setActive(current => current && update(current));
@@ -592,11 +614,19 @@ function App() {
   }, [mix, loop]);
 
   const setRiffGuide = useCallback((guide: RiffGuide | null) => engine.current?.setRiffGuide(guide), []);
+  const previewVocal = useCallback((start: number, end: number, exact?: boolean) => {
+    const player = engine.current;
+    if (!player) return;
+    player.previewVocal(start, end, exact);
+    setPlaying(false);
+    setTime(player.time);
+  }, []);
   const rememberExercise = useCallback((project: string, fragment: string, settings: ExerciseResume) => {
     if (storeExercise(project, fragment, settings)) setExerciseVersion((version) => version + 1);
   }, []);
 
   async function resumeExercise(fragment: Fragment, settings: ExerciseResume) {
+    if (groupAOnly) throw new Error("Wczytaj grupy B i C, aby przywrócić ustawienia ćwiczenia.");
     const player = engine.current;
     if (!player) return;
     pendingPractice.current?.abort();
@@ -706,13 +736,27 @@ function App() {
     setPlaying(player.playing);
   }
 
-  async function download(fragment: boolean, offline = false) {
+  function runExport(label: string, render: (signal: AbortSignal) => Promise<void>) {
+    void action(label, async () => {
+      const controller = new AbortController();
+      setPendingExport(controller);
+      try { await render(controller.signal); }
+      catch (problem) {
+        if (!controller.signal.aborted) throw problem;
+        setMessage("Anulowano eksport.");
+      } finally { setPendingExport(null); }
+    });
+  }
+
+  async function download(signal: AbortSignal, fragment: boolean, offline = false) {
     if (!engine.current || !mix || !active) return;
     const { buffers, tempo, semitones } = engine.current;
     const blob = practiceExport || offline
-      ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones, matchWavLevel && !offline)
-      : await exportWav(buffers, mix, fragment, matchWavLevel);
+      ? await exportPracticeWav(buffers, mix, fragment, tempo, semitones, matchWavLevel && !offline, signal)
+      : await exportWav(buffers, mix, fragment, matchWavLevel, signal);
+    signal.throwIfAborted();
     if (offline) {
+      setPendingExport(null);
       await savePractice(active.id, active.name, blob, words, mix.start, mix.end, tempo, semitones);
       setMessage("Miks zapisany na tym urządzeniu. Otwórz Ćwiczenia offline.");
       return;
@@ -762,6 +806,8 @@ function App() {
     setYoutubeLink("");
   }, [preview?.id]);
   const projectStems = Object.keys(engine.current?.buffers ?? {}) as TrackId[];
+  const groupAOnly = active?.stem_count === 16 && projectStems.length === 4;
+  const downloadStems = groupAOnly ? projectTrackIds(active) : projectStems;
   const uploadControl = <label className={`upload ${dragging ? "dragging" : ""}`}
     onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
     onDragLeave={() => setDragging(false)}
@@ -777,6 +823,11 @@ function App() {
       <strong title={project.name}>{project.name}</strong>
       {project.metadata?.title && <small>{[project.metadata.artist, project.metadata.title].filter(Boolean).join(" — ")}</small>}
       <small className={project.status === "failed" ? "error" : ""}><span className={`status-dot ${project.status}`} />{project.error || (project.status === "running" && project.progress ? `Separacja — przebieg ${project.progress}/3` : status[project.status as keyof typeof status] || project.status)}</small>
+      {project.status === "ready" && project.stem_count === 16 && <>
+        <small>16 ścieżek może zająć ponad 3 GiB pamięci przy 10 minutach nagrania.</small>
+        {active?.id !== project.id && canLoadGroupA(project) && <button className="project-open" disabled={!!busy}
+          onClick={() => void action("Wczytywanie grupy A…", () => open(project, "groupA"))}>Otwórz tylko A</button>}
+      </>}
       {project.status === "running" && project.stem_count !== 16 &&
         <SeparationStatus progress={project.separation_progress} label="Postęp separacji" />}
       {project.refinement?.status === "queued" && <small>Dodatkowa separacja jest w kolejce.</small>}
@@ -854,10 +905,12 @@ function App() {
       return project?.status === "ready" ? [project] : [];
     });
     if (busy || !songs.length) return;
-    void action("Przygotowywanie paczki ZIP…", async () => {
+    runExport("Przygotowywanie paczki ZIP…", async signal => {
       const { exportSetlist } = await import("./setlistExport");
       const name = currentSetlist.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "");
-      downloadBlob(await exportSetlist(songs, request, setBusy, matchLevel), `song2me-${name || "setlista"}.zip`);
+      const archive = await exportSetlist(songs, request, setBusy, matchLevel, signal);
+      signal.throwIfAborted();
+      downloadBlob(archive, `song2me-${name || "setlista"}.zip`);
       const skipped = setlist.length - songs.length;
       setMessage(`Paczka ZIP gotowa. Utwory: ${songs.length}.${skipped ? ` Pominięte pozycje bez gotowych ścieżek: ${skipped}.` : ""}`);
     });
@@ -878,6 +931,10 @@ function App() {
   }
 
   return <div className="app-shell">
+    {pendingExport && <div className="export-progress">
+      <span>{busy}</span>
+      <button onClick={() => pendingExport.abort()}>Anuluj eksport</button>
+    </div>}
     {loadingProject && <div className="loading-backdrop">
       <section className="loading-card" role="status" aria-live="polite">
         <span className="loading-spinner" aria-hidden="true" />
@@ -921,7 +978,12 @@ function App() {
             }
           }} onLostPointerCapture={history.endDrag} onPointerCancel={history.endDrag} onPointerUpCapture={history.endDrag}>
             <div className="mixer-top"><div><span className="section-label">AKTYWNY PROJEKT</span><strong>{active.name}</strong></div><div className="mixer-meta"><span>{projectStems.length} ŚCIEŻKI</span>{active.model === "demucs_6s" && <span>HTDemucs 6s</span>}<span>WAV · 44.1 kHz</span><button onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects"); }}>Oryginał</button></div></div>
-            {active.stem_count === 16 && <div aria-label="Grupy porównania">
+            {groupAOnly ? <div className="comparison-load">
+              <span>Grupa A · 4 z 16 ścieżek. Do nagrywania i ćwiczeń z gitarą wczytaj pozostałe grupy
+                (około {Math.ceil(duration * 44100 * 8 * 12 / 1024 ** 2)} MiB).</span>
+              <button disabled={!!busy || !!engine.current.practiceProgress}
+                onClick={() => void action("Wczytywanie grup B i C…", () => open(active, "all"))}>Wczytaj grupy B i C</button>
+            </div> : active.stem_count === 16 && <div aria-label="Grupy porównania">
               {(["a", "b", "c"] as Group[]).map((g) => <div key={g}>{groupNames[g]}</div>)}
               <p>Łącz ścieżki z różnych grup przyciskami M i S.</p>
             </div>}
@@ -961,7 +1023,7 @@ function App() {
               <button type="button" aria-label="Przywróć głośność miksu" disabled={(mix.master ?? 1) === 1}
                 onClick={() => updateLevels({ ...mix, master: 1 })}>↺ 100%</button>
             </div>
-            <MixEffectsPanel key={active.id} mix={mix} stems={projectStems} label={trackLabel} busy={!!busy}
+            <MixEffectsPanel key={`effects-${active.id}`} mix={mix} stems={projectStems} label={trackLabel} busy={!!busy}
               onEq={(id, eq) => trackChange(id, { eq })}
               onLimit={enabled => void action("Ustawianie limitera…", () => changeLimiter(enabled))} />
             <div className="transport"><button className="play-button" disabled={!playing && busy === tempoBusy} onClick={toggle} aria-label={playing ? "Pauza" : "Odtwórz"}>{playing ? "Ⅱ" : "▶"}</button><div className="time-display"><strong>{formatTime(time)}</strong><span> / {formatTime(duration)}</span></div>
@@ -1009,22 +1071,22 @@ function App() {
               start={(settings) => void action(tempoBusy, () => startPractice(settings))} />
            <div className="under-mixer"><div className="tip"><span>✦</span><p><strong>Skup się na swojej partii</strong><br />Wycisz ścieżkę przyciskiem M lub odsłuchaj ją osobno przez S.</p></div>
             <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</button>
-              <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => void action("Eksport fragmentu…", () => download(true))}>Pobierz A–B</button>
-              <button className="primary" disabled={!!busy} onClick={() => void action("Eksport WAV…", () => download(false))}>↓ Pobierz cały miks</button></div></div>
+              <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => runExport("Eksport fragmentu…", signal => download(signal, true))}>Pobierz A–B</button>
+              <button className="primary" disabled={!!busy} onClick={() => runExport("Eksport WAV…", signal => download(signal, false))}>↓ Pobierz cały miks</button></div></div>
             <details className="stem-downloads">
-              <summary>Pobierz osobne ścieżki · {projectStems.length} WAV</summary>
+              <summary>Pobierz osobne ścieżki · {downloadStems.length} WAV</summary>
               <p>Pełne ścieżki stereo 44,1 kHz po separacji. Zachowują oryginalne tempo, tonację i poziomy sprzed miksowania.</p>
               <div>
-                <a className="stem-archive" href={`/api/projects/${active.id}/stems.zip?layout=${projectStems.length}`}
+                <a className="stem-archive" href={`/api/projects/${active.id}/stems.zip?layout=${downloadStems.length}`}
                   download={`${active.name.replace(/\.[^.]+$/, "")}-sciezki.zip`}>↓ Wszystkie w ZIP</a>
-                {projectStems.map((stem) => <a key={stem} href={`/api/projects/${active.id}/stems/${stem}?layout=${projectStems.length}`}
+                {downloadStems.map((stem) => <a key={stem} href={`/api/projects/${active.id}/stems/${stem}?layout=${downloadStems.length}`}
                   download={`${active.name.replace(/\.[^.]+$/, "")}-${stem}.wav`} aria-label={`Pobierz WAV · ${trackLabel(stem)}`}>
                   <span style={{ background: colors[baseStem(stem)] }} />{trackLabel(stem)}
                 </a>)}
               </div>
             </details>
             <div className="offline-save">
-              <button disabled={!!busy} onClick={() => void action("Zapisywanie na urządzeniu…", () => download(false, true))}>Zapisz do ćwiczeń offline</button>
+              <button disabled={!!busy} onClick={() => runExport("Zapisywanie na urządzeniu…", signal => download(signal, false, true))}>Zapisz do ćwiczeń offline</button>
               <small>Zapisuje cały miks, tempo, tonację, tekst i A–B w tej przeglądarce. Zastępuje poprzednią kopię utworu. Dostęp bez logowania na tym urządzeniu.</small>
             </div>
           {active.stem_count === 4 && (() => {
@@ -1054,11 +1116,21 @@ function App() {
             <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
              <button type="button" onClick={() => setBookOpen(!bookOpen)} aria-expanded={bookOpen}>Śpiewnik</button>
              <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={enterStage}>Tryb sceniczny</button>
-             <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={() => {
+             <button type="button" disabled={!!busy || groupAOnly || !!engine.current.practiceProgress} onClick={() => {
                engine.current?.pause();
                setPlaying(false);
                setRecordOpen(true);
              }}>Nagraj partię</button>
+             <button disabled={!!busy} onClick={() => {
+               if (dirty && !window.confirm("Miks ma niezapisane zmiany. Zamknąć projekt bez zapisu miksu?")) return;
+               pendingPractice.current?.abort();
+               engine.current?.dispose();
+               engine.current = null;
+               history.reset(null);
+               setActive(null);
+               setPlaying(false);
+               setMessage("");
+             }}>Zamknij projekt</button>
              {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} context={context.current}
                 buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
                 practice={async ({ start, end }, take) => {
@@ -1120,13 +1192,7 @@ function App() {
                setPlaying(false);
                setTime(player.time);
                return timing;
-             }} previewVocal={(start, end, exact) => {
-               const player = engine.current;
-               if (!player) return;
-               player.previewVocal(start, end, exact);
-               setPlaying(false);
-               setTime(player.time);
-             }} openDisplay={() => {
+             }} previewVocal={previewVocal} openDisplay={() => {
              if (audienceWindow.current && !audienceWindow.current.closed) {
                audienceWindow.current.focus();
                return;
@@ -1140,7 +1206,7 @@ function App() {
             <MixPresets key={`mix-${active.id}`} projectId={active.id} mix={mix} busy={!!busy} request={request}
               onSelect={(saved) => {
                 if (Object.keys(saved.tracks).some((track) => !projectStems.includes(track as TrackId))) {
-                  setError("Wariant wymaga dodatkowych ścieżek. Wczytaj ponownie projekt.");
+                  setError(groupAOnly ? "Wczytaj grupy B i C, aby użyć tego wariantu." : "Wariant wymaga dodatkowych ścieżek. Wczytaj ponownie projekt.");
                   return;
                 }
                 if (dirty && !window.confirm("Miks ma niezapisane zmiany. Wczytać zapisany wariant?")) return;
@@ -1162,7 +1228,7 @@ function App() {
                title={active.name} context={context.current} buffers={engine.current.buffers} mix={mix} words={words}
                bpm={rhythm.bpm} tempo={engine.current.tempo} semitones={engine.current.semitones}
                close={closeSession} request={request} />}
-             <SavedFragments key={active.id} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
+             <SavedFragments key={`fragments-${active.id}`} projectId={active.id} bounds={{ start: mix.start, end: mix.end }}
               startSession={busy || engine.current.practiceProgress ? undefined : (parts, instrument) => {
                 engine.current!.pause();
                 setTime(engine.current!.time);

@@ -10,7 +10,13 @@ Możesz też wybrać **Porównaj modele wokalu**. Po przygotowaniu próbek klikn
 
 Na telefonie przyciski odtwarzania i pętli pozostają widoczne podczas przewijania ścieżek w mikserze. Przy wysokości okna poniżej 520 px znajdziesz je pod mikserem.
 
+W projekcie porównawczym **Otwórz tylko A** wczytuje 4 z 16 ścieżek. Opcja jest dostępna, gdy wszystkie ścieżki B i C są wyciszone i żadna z nich nie ma włączonego solo. Dla 10 minut stereo same bufory zajmą wtedy około 808 MiB zamiast 3,15 GiB. Przed nagrywaniem, ćwiczeniem z gitarą lub zmianą wariantu wybierz **Wczytaj grupy B i C**. Mikser zachowa ustawienia grupy A. **Zamknij projekt** pozwala zwolnić pamięć przed otwarciem kolejnego utworu.
+
+Podczas przygotowywania miksu WAV lub paczki ZIP z setlistą możesz wybrać **Anuluj eksport**. Przy zmianie tempa lub tonacji przeglądarka może potrzebować czasu na zakończenie przetwarzania dźwięku. Po anulowaniu nie pobierze pliku.
+
 ### Synchronizacja karaoke
+
+Edytor pokazuje po 50 słów. Lista **Zakres słów** przenosi do wybranej części, a **Zapisz tekst** zapisuje wszystkie strony. Po zamknięciu panelu lub zmianie utworu szkice tekstu i akordów pozostają w tej karcie osobno dla każdego projektu. Przed odświeżeniem strony lub zamknięciem karty wybierz **Zapisz tekst** i **Zapisz akordy**. Odtwarzacz HTML i plik LRC w paczce setlisty korzystają z tej samej zapisanej wersji tekstu.
 
 W panelu **Karaoke** wybierz **Dopasuj do wokalu**. Jeśli co najmniej trzy wejścia po pauzach wskazują zgodne przesunięcie, edytor zaproponuje przesunięcie całego tekstu do 1,5 s w obie strony. Osobno sprawdzi granice słów w zakresie 0,25 s. Przy ciągłym śpiewie i powtarzalnych frazach wskazanie właściwej granicy może wymagać ręcznej korekty.
 
@@ -83,6 +89,8 @@ Kliknij **Odsłuchaj podejście** i przełączaj **Moja partia** / **Partia oryg
 
 **Zapisz podejście** tworzy lokalną kopię w pamięci tej przeglądarki (IndexedDB). Nagrania nie trafiają na serwer ani do kopii zapasowej projektów. Usunięcie projektu w tej przeglądarce lub wyczyszczenie jej danych usuwa lokalne podejścia. **Pobierz nagranie WAV** zapisuje samą partię z korektą i ustawioną głośnością, bez podkładu.
 
+Usunięcie projektu blokuje zapis nowych podejść także w innych kartach tej przeglądarki. Jeśli w jednej z nich masz niezapisane podejście, pobierz WAV przed zamknięciem nagrywania. Gdy pojawi się błąd czyszczenia, zamknij pozostałe karty Song2Me i wybierz **Ponów usuwanie nagrań**. Osobno zapisane miksy offline pozostają na urządzeniu.
+
 Po nagraniu wokalu wybierz **Oceń śpiew**. Wykres porównuje Twój głos z wyseparowanym wokalem (w projekcie 16-ścieżkowym z grupą A), uwzględniając tempo, transpozycję i korektę nagrania. Intonacja oznacza trafienia w granicach ±50 centów podczas wspólnego śpiewu, pokrycie — część melodii, w której wykryto Twój głos, a rytm — zgodność wejść po pauzach z tolerancją ±120 ms. Chórki lub gitara słyszalna w mikrofonie mogą zaburzyć pomiar. Najlepiej nagrać sam wokal w słuchawkach.
 
 **Ćwicz w pętli** ustawia A–B, tempo i transpozycję zapisanego podejścia. Naciśnij **Odtwórz** albo nagraj kolejną próbę w zakresie A–B. Historia przechowuje lokalnie ostatni wynik każdego zapisanego podejścia. Usunięcie podejścia usuwa też jego wynik.
@@ -107,13 +115,13 @@ Zaznacz **Eksportuj z tempem i tonacją odsłuchu**, aby przetworzyć cały miks
 
 W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach. **Nuty i tabulatura** analizują lokalnie pojedynczą linię gitary lub basu z fragmentu do 30 sekund. Możesz poprawić wynik, zapisać go przy nazwanym fragmencie i pobrać MIDI. W **Ćwiczeniach** utworzysz też osobny podkład MIDI z własnego BPM, metrum i akordów. Utwór z Suno możesz wyeksportować do WAV/MP3 i wgrać przez **Projekty**.
 
-W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować gitarę lub bas w kolejnych odcinkach. Edytor wyświetla 40 nut na stronie. Zapis dotyczy wyłącznie bieżącego instrumentu i pozostawia osobne szkice A–B. Po błędzie odczytu otwórz panel ponownie przed zapisem.
+W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować gitarę lub bas w kolejnych odcinkach. Edytor wyświetla 40 nut na stronie. Zapis dotyczy wyłącznie bieżącego instrumentu i pozostawia osobne szkice A–B. Po błędzie wybierz **Ponów odczyt**. Edycja i analiza będą dostępne po udanym odczycie. Podczas ćwiczenia utworu zapisany riff z nutami zastępuje pełną tabulaturę w granicach swojego fragmentu. Pusty riff pozostawia nuty z pełnej tabulatury.
 
 ## VPS
 
 - Adres: `https://song2me.birek.online`. Reguła dla istniejącego Caddy jest w `deploy/Caddyfile`; API ma alias `song2me-api` w istniejącej sieci `proxy`.
 - Nazwa użytkownika to `song2me`; hasło jest w `/opt/song2me/.secrets/access`. Plik musi być czytelny dla UID `10001` w kontenerze. Nie umieszczaj go w Git ani w obrazie.
-- Opcjonalne rozpoznawanie wymaga pliku `.secrets/acr/config.json`, czytelnego dla UID `10001`, z polami `host`, `access_key` i `access_secret` z ACRCloud. Po kliknięciu „Rozpoznaj utwór” wysyłane są maksymalnie trzy fragmenty po 10 sekund; każdy może zużywać limit usługi. Jeśli wyniki różnią się tytułem lub wykonawcą, wybierz właściwe wykonanie przed zapisem. Krótkie nagrania wymagają mniej prób. Bez konfiguracji odczyt tagów, edycja i separacja pozostają dostępne. Nie umieszczaj kluczy w Git.
+- Opcjonalne rozpoznawanie wymaga pliku `.secrets/acr/config.json`, czytelnego dla UID `10001`, z polami `host`, `access_key` i `access_secret` z ACRCloud. Po kliknięciu „Rozpoznaj utwór” aplikacja wysyła maksymalnie trzy fragmenty po 10 sekund z pierwszego strumienia audio, bez tagów i rozdziałów oryginału. Każdy fragment może zużywać limit usługi. Jeśli wyniki różnią się tytułem lub wykonawcą, wybierz właściwe wykonanie przed zapisem. Krótkie nagrania wymagają mniej prób. Bez konfiguracji odczyt tagów, edycja i separacja pozostają dostępne. Nie umieszczaj kluczy w Git.
 - Opcjonalne uzupełnianie danych z ACRCloud Metadata API wymaga tokenu Bearer zapisanego jako sam tekst w `.secrets/acr/metadata-token`, czytelnego dla UID `10001`. To oddzielne API, którego dostępność, limity, koszty oraz warunki korzystania z okładek należy sprawdzić w konsoli ACRCloud. Żądanie zawiera identyfikator utworu, a okładka jest wyświetlana z zewnętrznego serwisu; awaria metadanych nie blokuje rozpoznawania.
 - W widoku oryginału przycisk „Uzupełnij z linku Spotify” wysyła do Metadata API wyłącznie link do utworu, nie plik audio. Wynik należy sprawdzić i osobno zapisać w projekcie.
 - Opcjonalna rezerwowa okładka Spotify wymaga pliku `.secrets/acr/spotify.json` z polami `client_id` i `client_secret`. Spotify używane jest tylko, gdy ACRCloud nie zwróciło okładki, a wynik rozpoznania zawiera identyfikator Spotify.

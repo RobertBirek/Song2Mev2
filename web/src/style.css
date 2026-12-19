@@ -83,6 +83,30 @@
 .setlist-entries li > button[aria-current="true"] { border-color: #aab8f8; }
 .setlist-entries .setlist-controls { display: inline-flex; margin-top: 4px; }
 .studio-view > .setlist-controls { margin: 12px 0; }
+.comparison-load, .export-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 18px;
+  background: #171d2a;
+  border-top: 1px solid var(--line);
+  color: #a9dfca;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+.comparison-load span, .export-progress span { flex: 1 1 14rem; overflow-wrap: anywhere; }
+.export-progress {
+  position: fixed;
+  z-index: 20;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  max-width: min(32rem, calc(100vw - 24px));
+  border: 1px solid #394459;
+  border-radius: 12px;
+  box-shadow: 0 5px 16px #0005;
+}
+.project-copy .project-open { width: fit-content; max-width: 100%; white-space: normal; }
 .practice-tempo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .practice-tempo select, .practice-tempo input:not([type="checkbox"]),
 .riff-panel select, .riff-panel input[type="number"] {

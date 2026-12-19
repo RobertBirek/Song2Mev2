@@ -79,7 +79,7 @@ export class Player {
   private clickSource: AudioBufferSourceNode | null = null;
   playing = false;
 
-  constructor(private context: AudioContext, readonly buffers: Buffers) {}
+  constructor(private context: AudioContext, public buffers: Buffers) {}
 
   async prepareLimiter() {
     if (!this.context.audioWorklet) throw new Error("Ta przeglądarka nie obsługuje limitera.");
@@ -608,8 +608,9 @@ export function riffBuffer(buffers: Buffers, instrument: RiffInstrument) {
     : buffers.bass ?? buffers.a_bass;
 }
 
-export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: boolean, tempo: number, semitones: number, matchLevel = false) {
-  if (tempo === 1 && semitones === 0) return exportWav(buffers, mix, fragment, matchLevel);
+export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: boolean, tempo: number, semitones: number, matchLevel = false, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (tempo === 1 && semitones === 0) return exportWav(buffers, mix, fragment, matchLevel, signal);
   const { sampleRate, duration } = Object.values(buffers)[0]!;
   const start = fragment ? mix.start : 0;
   const length = (fragment ? mix.end : duration) - start;
@@ -617,10 +618,12 @@ export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: bo
   const context = new OfflineAudioContext(2, frames + sampleRate, sampleRate);
   if (!context.audioWorklet) throw new Error("Przeglądarka nie obsługuje eksportu ze zmianą tempa.");
   const { default: createStretch } = await import("signalsmith-stretch");
+  signal?.throwIfAborted();
   const node = await createStretch(context);
   try {
     await node.schedule({ active: true, semitones: semitones - 12 * Math.log2(tempo), tonalityHz: 8000 });
     const latency = Math.round(await node.latency() * sampleRate);
+    signal?.throwIfAborted();
     if (latency > sampleRate) throw new Error("Zbyt duże opóźnienie procesora audio.");
     node.connect(context.destination);
     for (const stem of Object.keys(buffers) as TrackId[]) {
@@ -632,19 +635,25 @@ export async function exportPracticeWav(buffers: Buffers, mix: Mix, fragment: bo
       source.start(0, start);
       source.stop(length / tempo);
     }
-    const rendered = await context.startRendering();
+    // OfflineAudioContext has no stop method. Disconnect the expensive
+    // processor immediately and discard the result once rendering settles.
+    const disconnect = () => node.disconnect();
+    signal?.addEventListener("abort", disconnect, { once: true });
+    const rendered = await context.startRendering().finally(() => signal?.removeEventListener("abort", disconnect));
+    signal?.throwIfAborted();
     return exportWav({ other: rendered }, {
       limiter: mix.limiter,
       tracks: { other: { gain: 1, mute: false, solo: false } },
       start: latency / sampleRate, end: (latency + frames) / sampleRate,
-    }, true, matchLevel);
+    }, true, matchLevel, signal);
   } finally {
     node.disconnect();
     node.port.close();
   }
 }
 
-export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, matchLevel = false) {
+export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, matchLevel = false, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const { sampleRate, length } = Object.values(buffers)[0]!;
   const offset = loopOnly ? Math.round(mix.start * sampleRate) : 0;
   const last = loopOnly ? Math.min(length, Math.round(mix.end * sampleRate)) : length;
@@ -702,6 +711,7 @@ export async function exportWav(buffers: Buffers, mix: Mix, loopOnly: boolean, m
   let nextYield = performance.now() + 16;
   async function yieldToBrowser() {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    signal?.throwIfAborted();
     nextYield = performance.now() + 16;
   }
   for (let start = 0; start < frames; start += blockFrames) {
