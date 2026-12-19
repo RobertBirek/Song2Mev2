@@ -1,5 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { appendWindow, exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples, stringConflict, suggestPositions, validRiffNote } from "./riffs";
+import {
+  appendWindow, exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples,
+  soundingEnds, stringConflict, suggestPositions, validRiffNote,
+} from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
 import type { Buffers, Mix, RiffGuide } from "./audio";
@@ -113,12 +116,13 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   // Seek directly to the notes that can still be sounding, even after
   // a backwards jump. Include long notes while the user is editing them.
   const longest = useMemo(() => timeline.reduce((max, note) => Math.max(max, note.duration), 0), [timeline]);
+  const ends = useMemo(() => soundingEnds(timeline), [timeline]);
   const last = currentIndex(timeline, position);
   let next: RiffNote | undefined = timeline[last + 1];
   const sounding: RiffNote[] = [];
   for (let i = Math.max(0, currentIndex(timeline, position - longest)); i <= last; i++) {
     const note = timeline[i];
-    if (position < end && position < note.time + note.duration) {
+    if (position < end && position < ends[i]) {
       sounding.push(note);
       if (!current || current.time < note.time) current = note;
     }

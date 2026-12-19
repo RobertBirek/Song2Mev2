@@ -182,6 +182,75 @@ class PracticeTabsTest(unittest.TestCase):
             expect(self.view.locator(".learn-tab > b[aria-current=true]")).to_have_text(["0", str(fret)])
             expect(self.view).to_contain_text(f"Teraz: struna 1 · próg 0 / struna {string} · próg {fret}")
 
+    def test_latest_fret_per_string_in_loop_and_song_practice(self):
+        page = self.page
+        page.route("**/tabs/guitar", lambda r: r.fulfill(body="null", content_type="application/json"))
+        page.route("**/fragments", lambda r: r.fulfill(json=[
+            dict(id="riff", name="Solo", start=1, end=3),
+        ]))
+        page.route("**/riff/riffs/guitar", lambda r: r.fulfill(json={"notes": [
+            dict(time=1, duration=1.5, pitch=62, string=2, fret=3),
+            dict(time=1.1, duration=1, pitch=64, string=1, fret=0),
+            dict(time=1.5, duration=.3, pitch=69, string=1, fret=5),
+        ]}))
+        page.get_by_text("Zapisane fragmenty", exact=True).click()
+        page.get_by_role("button", name="Solo", exact=True).click()
+        page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+        for mode in ("A–B", "song"):
+            if mode == "A–B":
+                page.get_by_role("button", name="Tryb nauki", exact=True).click()
+            else:
+                self.start_paused("guitar")
+            with self.subTest(mode=mode):
+                slider = self.view.get_by_label("Pozycja w ćwiczeniu")
+                now = self.view.locator(".learn-tab > b[aria-current=true]")
+                slider.fill("1.6")
+                expect(now).to_have_text(["3", "5"])
+                expect(self.view.locator('[data-now="1:5"]')).to_be_visible()
+                expect(self.view.locator('[data-now="2:3"]')).to_be_visible()
+                expect(self.view.get_by_text("Teraz:", exact=False)).to_have_text(
+                    "Teraz: struna 2 · próg 3 / struna 1 · próg 5")
+                slider.fill("1.9")
+                expect(now).to_have_text(["3"])
+                slider.fill("1.2")
+                expect(now).to_have_text(["3", "0"])
+            page.keyboard.press("Escape")
+            expect(self.view).to_have_count(0)
+
+    def test_held_note_crosses_section_without_seeking_outside_it(self):
+        self.page.route("**/tabs/guitar", lambda r: r.fulfill(json={"notes": [
+            dict(time=7.5, duration=.5, pitch=59, string=2, fret=0),
+            dict(time=7.6, duration=.8, pitch=67, string=1, fret=3),
+            dict(time=9, duration=.2, pitch=69, string=1, fret=5),
+        ]}))
+        self.start_paused("guitar")
+        slider = self.view.get_by_label("Pozycja w ćwiczeniu")
+        slider.fill("8")
+        expect(self.view).to_contain_text("Etap 2 z 4")
+        slider.fill("8.1")
+        expect(self.view.locator(".learn-tab > b[aria-current=true]")).to_have_text(["3"])
+        expect(self.view.locator('[data-now="1:3"]')).to_be_visible()
+        expect(self.view).to_contain_text("Teraz: struna 1 · próg 3")
+        expect(self.view).to_contain_text("Następna: struna 1 · próg 5")
+        self.page.keyboard.press("PageUp")
+        expect(slider).to_have_value("8")
+        expect(self.view).to_contain_text("Etap 2 z 4")
+        self.view.get_by_role("button", name="Następna nuta").click()
+        expect(slider).to_have_value("9")
+        self.page.keyboard.press("PageDown")
+        expect(slider).to_have_value("8")
+        expect(self.view).to_contain_text("Etap 2 z 4")
+        slider.fill("8.4")
+        expect(self.view).to_contain_text("Teraz: —")
+        skip = self.view.get_by_role("button", name="Pomiń część")
+        skip.click()
+        skip.click()
+        self.view.get_by_role("button", name="Pauza").click()
+        slider.fill("8.1")
+        expect(self.view).to_contain_text("Teraz: struna 1 · próg 3")
+        self.page.keyboard.press("PageUp")
+        expect(slider).to_have_value("7.6")
+
     def test_legacy_fragment_survives_missing_tab_and_unavailable_neighbour(self):
         page = self.page
         page.route("**/tabs/guitar", lambda r: r.fulfill(body="null", content_type="application/json"))

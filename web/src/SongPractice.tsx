@@ -4,7 +4,7 @@ import { Player, type Buffers, type Mix } from "./audio";
 import { LearningView } from "./LearningView";
 import type { LyricWord } from "./KaraokePanel";
 import type { Fragment } from "./SavedFragments";
-import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
+import { soundingEnds, type RiffDraft, type RiffInstrument, type RiffNote } from "./riffs";
 import type { Section } from "./sections";
 import { songSequence } from "./songPractice";
 import { backing } from "./takes";
@@ -130,8 +130,19 @@ export function SongPractice({ projectId, title, context, buffers, mix, parts, i
     return () => cancelAnimationFrame(frame);
   }, [playing, context, tempo, duration, close]);
 
-  const active = useMemo(() => notes.filter(n => n.time + tolerance >= part.start && n.time + tolerance < part.end),
-    [notes, part]);
+  const ends = useMemo(() => soundingEnds(notes), [notes]);
+  const active = useMemo(() => {
+    const visible: RiffNote[] = [];
+    for (const [i, note] of notes.entries()) {
+      if (note.time + tolerance >= part.end) break;
+      // A sustained note is reachable from this section without seeking back into the previous one.
+      const time = Math.max(note.time, part.start);
+      if (ends[i] <= time + tolerance) continue;
+      visible.push(time === note.time && ends[i] === note.time + note.duration
+        ? note : { ...note, time, duration: ends[i] - time });
+    }
+    return visible;
+  }, [notes, ends, part]);
   const sounding = active.filter(n => n.time <= at && n.time + n.duration > at);
   const next = active.find(n => n.time > at);
   const offset = final ? duration : 0;
