@@ -6,11 +6,12 @@ import { exportWav, type Buffers, type Mix } from "./audio";
 import { emptySession, renderSession, restore, storageKey, type Session } from "./multitrack";
 import { MultitrackPanel } from "./MultitrackPanel";
 import { calibrate, calibration, forgetCalibration, capture, compareTake, takeWav, type Settings, type Take } from "./takes";
-import { listTakes, readTake, saveTake, deleteTake, type TakeKey } from "./takeStorage";
+import { listTakes, readTake, saveTake, deleteTake, projectWasDeleted, ProjectDeletedError, type TakeKey } from "./takeStorage";
 import "./recording.css";
 
 type Props = {
   project: string; deleted: boolean; context: AudioContext; buffers: Buffers; mix: Mix;
+  onDeleted: (project: string) => void;
   tempo: number; semitones: number; duration: number; loop: boolean;
   close: () => void; download: (blob: Blob, name: string) => void;
   practice: (passage: Passage, take: Settings) => Promise<void>;
@@ -18,7 +19,7 @@ type Props = {
 const labels = { vocals: "Wokal", guitar: "Gitara" };
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-export function RecordingPanel({ project, deleted, context, buffers, mix, tempo, semitones, duration, loop, close, download, practice }: Props) {
+export function RecordingPanel({ project, deleted, onDeleted, context, buffers, mix, tempo, semitones, duration, loop, close, download, practice }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const removed = useRef(false);
   const session = useRef<AbortController | null>(null);
@@ -162,6 +163,8 @@ export function RecordingPanel({ project, deleted, context, buffers, mix, tempo,
     const controller = session.current = new AbortController();
     setError(""); setMessage(""); setSeconds(0); setPeak(0); setPhase("preparing");
     try {
+      if (await projectWasDeleted(project)) return onDeleted(project);
+      controller.signal.throwIfAborted();
       const guide = overdub ? await renderSession(buffers, mix, performance, studio, controller.signal, true) : null;
       controller.signal.throwIfAborted();
       // The guide is already in performance time and pitch. Keep song
@@ -210,7 +213,8 @@ export function RecordingPanel({ project, deleted, context, buffers, mix, tempo,
   async function fileAction(action: () => Promise<void>) {
     setPhase("saving"); setMessage(""); setError("");
     try { await action(); }
-    catch {
+    catch (problem) {
+      if (problem instanceof ProjectDeletedError) return onDeleted(project);
       if (!removed.current || deleted) setError("Operacja nie powiodła się. Sprawdź wolne miejsce i dostęp do pamięci przeglądarki.");
     }
     finally { setPhase("idle"); }

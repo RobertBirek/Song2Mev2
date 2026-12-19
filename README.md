@@ -87,7 +87,9 @@ Przed pierwszym podejściem możesz wybrać **Opóźnienie mikrofonu → Zmierz 
 
 Kliknij **Odsłuchaj podejście** i przełączaj **Moja partia** / **Partia oryginalna** bez zatrzymywania podkładu. Odsłuch używa tempa i tonacji z chwili nagrywania. Przy podejściu zobaczysz zastosowaną kompensację opóźnienia. Domyślnie aplikacja korzysta z danych przeglądarki. Jeśli partia brzmi za późno, wpisz ujemną korektę w milisekundach, a jeśli za wcześnie — dodatnią. Przesunięcie zachowuje długość nagrania i przycina dźwięk wychodzący poza jego granice.
 
-**Zapisz podejście** tworzy lokalną kopię w pamięci tej przeglądarki (IndexedDB). Nagrania nie trafiają na serwer ani do kopii zapasowej projektów. Usunięcie projektu w tej przeglądarce lub wyczyszczenie jej danych usuwa lokalne podejścia. **Pobierz nagranie WAV** zapisuje samą partię z korektą i ustawioną głośnością, bez podkładu.
+**Zapisz podejście** tworzy lokalną kopię w pamięci tej przeglądarki (IndexedDB). Nagrania nie trafiają na serwer ani do kopii zapasowej projektów. **Pobierz nagranie WAV** zapisuje samą partię z korektą i ustawioną głośnością, bez podkładu.
+
+Usunięcie projektu w tym profilu przeglądarki usuwa jego podejścia i wyniki ćwiczeń. Jeśli podczas usuwania zerwie się połączenie, aplikacja sprawdzi bibliotekę po odzyskaniu dostępu do serwera. Gdy przeglądarka zablokuje usunięcie nagrań, zamknij pozostałe karty Song2Me i wybierz **Ponów usuwanie nagrań**. Jeśli nagrywasz w innej karcie, przed zamknięciem panelu możesz jeszcze pobrać niezapisane podejście. Przy zmienionej głośności lub korekcie czasu wybierz **Pobierz surowy WAV**, żeby zachować całą partię. Miksy offline pozostają na urządzeniu.
 
 Usunięcie projektu blokuje zapis nowych podejść także w innych kartach tej przeglądarki. Jeśli w jednej z nich masz niezapisane podejście, pobierz WAV przed zamknięciem nagrywania. Gdy pojawi się błąd czyszczenia, zamknij pozostałe karty Song2Me i wybierz **Ponów usuwanie nagrań**. Osobno zapisane miksy offline pozostają na urządzeniu.
 

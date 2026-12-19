@@ -87,6 +87,8 @@ async function request(path: string, init?: RequestInit) {
 
 const mutation = { "X-Song2Me-Request": "1" };
 const emptyLyrics: LyricWord[] = [];
+// A lost response needs a library check, never an unconditional cleanup.
+const checkDeletePrefix = "song2me:check-delete:";
 
 function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -162,6 +164,13 @@ function App() {
   const previousProjects = useRef<Project[]>([]);
   const projectRequest = useRef<Map<string, LyricWord[]> | null>(null);
   const uncertainDeletes = useRef(new Set<string>());
+  useEffect(() => {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(checkDeletePrefix)) uncertainDeletes.current.add(key.slice(checkDeletePrefix.length));
+      }
+    } catch { /* Without storage we can still retry while this tab is open. */ }
+  }, []);
   const latestProjects = useRef(projects);
   useLayoutEffect(() => { latestProjects.current = projects; }, [projects]);
   const pendingLoad = useRef<{ id: string; controller: AbortController } | null>(null);
@@ -215,7 +224,7 @@ function App() {
     const checkDeletions = [...uncertainDeletes.current];
     projectRequest.current = savedDuringRead;
     try {
-      const data: Project[] = await (await request("/api/projects")).json();
+      const data: Project[] = await (await request("/api/projects", { cache: "no-store" })).json();
       if (projectRequest.current !== savedDuringRead) return;
       const refreshed = data.map(project => {
         const words = savedDuringRead.get(project.id);
@@ -239,7 +248,11 @@ function App() {
       // Only a successful library read started after a failed DELETE can
       // confirm that the server removed the project despite a lost response.
       for (const id of checkDeletions) {
-        if (!uncertainDeletes.current.delete(id) || data.some(project => project.id === id)) continue;
+        if (!uncertainDeletes.current.has(id)) continue;
+        if (data.some(project => project.id === id)) {
+          finishDeleteCheck(id);
+          continue;
+        }
         projectDeleted(id);
         await cleanupRecordings(id);
       }
@@ -804,9 +817,14 @@ function App() {
   const [failedCleanups, setFailedCleanups] = useState<string[]>([]);
   const activeDeleted = !!active && deletedProjects.has(active.id);
 
+  function finishDeleteCheck(id: string) {
+    uncertainDeletes.current.delete(id);
+    try { localStorage.removeItem(checkDeletePrefix + id); } catch { /* Rechecking is safe. */ }
+  }
+
   function projectDeleted(id: string) {
     if (pendingLoad.current?.id === id) pendingLoad.current.controller.abort();
-    uncertainDeletes.current.delete(id);
+    finishDeleteCheck(id);
     setDeletedProjects(previous => new Set(previous).add(id));
     setPreviewId(current => current === id ? null : current);
     lyrics.discard(id);
@@ -860,6 +878,7 @@ function App() {
       await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
     } catch (problem) {
       uncertainDeletes.current.add(project.id);
+      try { localStorage.setItem(checkDeletePrefix + project.id, "1"); } catch { /* Keep the in-memory check. */ }
       const current = await refresh().catch(() => undefined);
       if (!current || current.some(item => item.id === project.id)) throw problem;
       return;
@@ -1210,7 +1229,7 @@ function App() {
                setMessage("");
              }}>Zamknij projekt</button>
              {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} deleted={activeDeleted} context={context.current}
-                buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
+                onDeleted={projectDeleted} buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
                 practice={async ({ start, end }, take) => {
                   const player = engine.current!;
                   const correction = await player.prepareTempo(take.tempo, take.semitones);

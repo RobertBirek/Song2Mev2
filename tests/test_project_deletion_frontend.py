@@ -72,6 +72,30 @@ class ProjectDeletionTest(unittest.TestCase):
             other.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         other.wait_for_function("!localStorage.getItem('song2me-studio:test')", timeout=3500)
 
+    def test_reload_rechecks_an_unconfirmed_delete_before_cleaning_up(self):
+        other = self.second
+        other.evaluate("localStorage.setItem('song2me-studio:test', 'settings')")
+        other.route("**/api/projects/test", lambda r: r.abort("connectionreset"))
+        other.route("**/api/projects", lambda r: r.abort("connectionreset"), times=2)
+        other.get_by_role("button", name="Usuń Projekt.wav").click()
+        expect(other.get_by_role("alert")).to_be_visible()
+        self.library.clear()
+        other.reload(wait_until="domcontentloaded")
+        expect(other.get_by_role("alert")).to_be_visible()
+        self.assertEqual(other.evaluate("localStorage.getItem('song2me-studio:test')"), "settings")
+        with other.expect_response("**/api/projects"):
+            other.reload(wait_until="domcontentloaded")
+        other.wait_for_function("!localStorage.getItem('song2me-studio:test')", timeout=4000)
+        self.assertTrue(other.evaluate("""() => new Promise(resolve => {
+          const req = indexedDB.open('song2me-takes');
+          req.onsuccess = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('deleted')) { db.close(); return resolve(false); }
+            const check = db.transaction('deleted').objectStore('deleted').get('test');
+            check.onsuccess = () => { db.close(); resolve(check.result); };
+          };
+        })"""))
+
     def test_delete_stops_loading_the_same_project_in_another_tab(self):
         p, other = self.page, self.second
         pending = []

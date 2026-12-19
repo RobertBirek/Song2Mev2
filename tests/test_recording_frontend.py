@@ -345,7 +345,24 @@ class RecordingTest(unittest.TestCase):
         p.evaluate("resumeOpen()")
         expect(d.get_by_role("button", name="Pobierz nagranie WAV")).to_be_enabled()
         self.assertEqual(p.evaluate(self.keys), before)
-        expect(save).to_be_enabled()
+        expect(d.get_by_role("alert")).to_contain_text("usunię")
+        expect(save).to_have_count(0)
+        expect(self.start).to_have_count(0)
+        expect(d.get_by_role("button", name="Pobierz surowy WAV")).to_be_enabled()
+
+    def test_missed_broadcast_does_not_start_a_new_microphone_capture(self):
+        p = self.page
+        p.add_init_script("delete window.BroadcastChannel")
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        other = self.other_tab()
+        self.fill_storage(other)
+        self.abort_cleanup(other)
+        self.delete_project(other)
+        expect(other.get_by_role("button", name="Ponów usuwanie nagrań")).to_be_enabled()
+        self.start.click()
+        expect(p.locator(".empty-studio")).to_be_visible(timeout=3500)
+        self.assertEqual(p.evaluate("mics.length"), 0)
 
     def test_failed_cleanup_retries_on_reload_and_keeps_other_takes_and_offline_mix(self):
         p = self.page

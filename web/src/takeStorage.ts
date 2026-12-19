@@ -93,17 +93,33 @@ export const listTakes = (project: string) =>
   transact("readonly", store => store.getAllKeys(range(project))) as Promise<TakeKey[]>;
 export const readTake = (key: TakeKey) =>
   transact<Take | undefined>("readonly", store => store.get(key));
+
+export class ProjectDeletedError extends Error {}
+
+export async function projectWasDeleted(project: string) {
+  if (writeBlocked(project)) return true;
+  try {
+    const key = await transact("readonly", (_, __, deleted) => deleted.getKey(project));
+    return key !== undefined;
+  } catch {
+    // Recording to memory and downloading a WAV still work without IndexedDB.
+    return false;
+  }
+}
+
 export const saveTake = async (project: string, take: Take) => {
   const key: TakeKey = [project, crypto.randomUUID(), take.name];
+  let blocked = false;
   // The check and the write serialize with clearTakes, even across tabs.
   await transact("readwrite", (store, _, deleted) => {
     const removed = deleted.getKey(project);
     removed.onsuccess = () => {
-      if (removed.result !== undefined || writeBlocked(project)) store.transaction.abort();
-      else store.add(take, key);
+      blocked = removed.result !== undefined || writeBlocked(project);
+      if (!blocked) store.add(take, key);
     };
     return removed;
   });
+  if (blocked) throw new ProjectDeletedError();
   return key;
 };
 export const deleteTake = (key: TakeKey) => transact("readwrite", (store, scores) => {
