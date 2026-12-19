@@ -3,14 +3,13 @@ import argparse
 import configparser
 import json
 import os
-import re
-import shutil
 import subprocess
-import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 
-from .backup import REPO, VERIFIED, file_hashes, fingerprint, verify
+from .backup import (REPO, RESTIC_MARGIN, VERIFIED, file_hashes, fingerprint, full_id, published_id,
+                     require_space, verify, workspace, write_marker)
 
 REMOTE = "s3:https://eu2.contabostorage.com/song2me/song2me-restic"
 PROFILE = Path(os.environ.get("CREDENTIALS_DIRECTORY", "/root/.aws")) / "credentials"
@@ -42,32 +41,34 @@ def read_verified(path):
     if not 0 <= time.time() - path.stat().st_mtime < 24 * 3600:
         raise ValueError("Brak aktualnej zweryfikowanej kopii lokalnej")
     record = json.loads(path.read_text())
-    if not all(re.fullmatch("[0-9a-f]{64}", record[key]) for key in ("id", "sha256")):
+    if not isinstance(record, dict) or not all(full_id(record.get(key)) for key in ("id", "sha256")):
         raise ValueError("Nieprawidłowe potwierdzenie kopii lokalnej")
-    if not isinstance(record.get("bytes"), int) or record["bytes"] <= 0:
+    if "original" in record and not full_id(record["original"]):
+        raise ValueError("Nieprawidłowy identyfikator oryginału")
+    if type(record.get("bytes")) is not int or record["bytes"] <= 0:
         raise ValueError("Brak rozmiaru kopii")
     return record
 
 
 def copy_snapshot(remote, source, record, state, *, restore=False):
-    remote("copy", *source, record["id"])
-    snapshots = json.loads(remote("snapshots", "--json", "--tag", "song2me"))
-    matches = [s["id"] for s in snapshots if s.get("original") == record["id"]]
-    if len(matches) != 1 or not re.fullmatch("[0-9a-f]{64}", matches[0]):
-        raise ValueError("Nie można jednoznacznie ustalić kopii S3")
-    snapshot_id = matches[0]
-    remote("check")
-    last = state / "last-restore"
-    if restore or not last.exists() or time.time() - last.stat().st_mtime >= 7 * 86400:
-        if shutil.disk_usage(state).free < record["bytes"] + 8 * 1024**3:
-            raise OSError("Brak rezerwy miejsca na odtworzenie z S3")
-        with tempfile.TemporaryDirectory(dir=state) as target:
+    with workspace(state) as work:
+        require_space(work, RESTIC_MARGIN)
+        remote("copy", *source, record["id"])
+        snapshots = json.loads(remote("snapshots", "--json", "--tag", "song2me"))
+        snapshot_id = published_id(snapshots, record.get("original", record["id"]))
+        remote("check")
+        last = state / "last-restore"
+        if restore or not last.exists() or time.time() - last.stat().st_mtime >= 7 * 86400:
+            require_space(work, record["bytes"] + RESTIC_MARGIN)
+            target = work / "projects"
+            target.mkdir()
             remote("restore", snapshot_id, "--target", target, "--verify")
-            if fingerprint(file_hashes(Path(target))) != record["sha256"]:
+            require_space(work)
+            if fingerprint(file_hashes(target)) != record["sha256"]:
                 raise ValueError("Pliki z S3 różnią się od zweryfikowanej kopii")
-            projects, tracks = verify(Path(target))
+            projects, tracks = verify(target)
             print(f"S3 odtworzono {projects} projektów i {tracks} WAV, SHA-256 zgodne")
-        last.write_text(snapshot_id)
+            write_marker(last, snapshot_id)
     print(f"S3 zweryfikowano repozytorium i kopię {snapshot_id}")
 
 
@@ -76,8 +77,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--init", action="store_true")
     mode.add_argument("--restore", action="store_true")
+    mode.add_argument("--cleanup", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.cleanup:
+        # Also called before a local backup. S3 may be absent or still running.
+        if (STATE / "work").exists():
+            with suppress(BlockingIOError), workspace(STATE):
+                pass
+        return
     for path in (PROFILE, PASSWORD, LOCAL_PASSWORD):
         if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
             raise ValueError(f"Wymagany prywatny plik {path} (0600)")
@@ -87,6 +95,9 @@ def main():
     source = ("--from-repo", REPO, "--from-password-file", LOCAL_PASSWORD)
 
     def remote(*command):
+        if command[0] == "copy":
+            # A previous restore may have occupied the same disk until workspace() ran.
+            require_space(REPO)
         return subprocess.check_output(["restic", "-r", REMOTE, "-p", PASSWORD, "--no-cache",
                                         "-o", "s3.region=eu2", "-o", "s3.bucket-lookup=path",
                                         "--retry-lock", "2m", *command], env=env, text=True, timeout=3600)
@@ -95,7 +106,7 @@ def main():
         remote("init", *source, "--copy-chunker-params")
         return
     record = read_verified(VERIFIED)
-    STATE.mkdir(mode=0o700, exist_ok=True)
+    env["TMPDIR"] = str(STATE / "work")
     copy_snapshot(remote, source, record, STATE, restore=args.restore)
 
 
