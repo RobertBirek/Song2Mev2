@@ -96,6 +96,27 @@ class MusicTimingTest(unittest.TestCase):
         expect(p.get_by_text("Zapisano tekst karaoke.")).to_be_visible()
         self.assertAlmostEqual(self.puts[0]["words"][1]["start"], 1.86)
 
+    def test_preview_choices_are_not_rebuilt_when_the_playhead_moves(self):
+        p = self.page
+        self.words = [{"line": i, "text": f"pomiar-{i}", "start": start, "end": start + .32}
+                      for i, start in enumerate([.25, 1.26, 2.73])]
+        self.events["vocals"] = [(w["start"] + .6, w["end"] + .6, 8500) for w in self.words]
+        self.open()
+        p.get_by_role("button", name="Karaoke", exact=True).click()
+        p.get_by_role("button", name="Dopasuj do wokalu").click()
+        expect(p.get_by_label("Propozycje czasów").locator("option")).to_have_count(3)
+        p.evaluate("""() => {
+          window.formats = 0;
+          const slice = String.prototype.slice;
+          String.prototype.slice = function(...args) {
+            if (args[1] === 20 && this.startsWith("pomiar-")) window.formats++;
+            return slice.apply(this, args);
+          };
+        }""")
+        p.get_by_label("Pozycja odtwarzania").fill("1")
+        expect(p.get_by_label("Pozycja odtwarzania")).to_have_value("1")
+        self.assertEqual(p.evaluate("window.formats"), 0)
+
     def test_soft_onset(self):
         self.events["vocals"] = [(1, 1.5, lambda t: 6000 * min(1, t / .1))]
         self.open()

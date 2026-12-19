@@ -51,6 +51,65 @@ class LargeProjectTest(unittest.TestCase):
         words = put.value.post_data_json["words"]
         self.assertEqual((len(words), words[0]["text"], words[-1]["text"]), (5000, "Początek", "Koniec"))
 
+    def test_fresh_lyrics_update_the_open_editor_but_leave_local_edits_intact(self):
+        p = self.page
+        self.song["lyrics"] = {"words": [{"line": 0, "text": "Dawne", "start": 0, "end": 1}]}
+        p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        p.get_by_role("button", name="Otwórz", exact=True).first.click()
+        p.get_by_role("button", name="Karaoke", exact=True).click()
+        field = p.get_by_label("Słowo 1", exact=True)
+        expect(field).to_have_value("Dawne")
+        for value, expected in [("Pierwsza zmiana", "Pierwsza zmiana"), ("Druga zmiana", "Szkic")]:
+            self.song["lyrics"]["words"][0]["text"] = value
+            with p.expect_response("**/api/projects"):
+                p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(field).to_have_value(expected, timeout=3000)
+            field.fill("Szkic")
+
+    def test_closed_project_releases_decoded_buffers_before_opening_the_next_one(self):
+        p = self.page
+        self.song["stem_count"] = 16
+        p.add_init_script("""
+          window.decoded = [];
+          const create = AudioContext.prototype.createBuffer;
+          AudioContext.prototype.createBuffer = function(...args) {
+            const buffer = create.apply(this, args);
+            if (buffer.length === 44100 && buffer.numberOfChannels === 2) decoded.push(new WeakRef(buffer));
+            return buffer;
+          };
+        """)
+        p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        p.get_by_role("button", name="Otwórz", exact=True).first.click()
+        p.locator("#gain-c_other").wait_for()
+        self.assertEqual(p.evaluate("decoded.length"), 16)
+        p.get_by_role("button", name="Zamknij projekt", exact=True).click()
+        p.locator(".empty-studio").wait_for()
+        p.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))")
+        client = p.context.new_cdp_session(p)
+        client.send("HeapProfiler.collectGarbage")
+        self.assertEqual(p.evaluate("decoded.filter(ref => ref.deref()).length"), 0)
+
+    def test_memory_notices_fit_a_narrow_project_list_and_cover_tempo_exports(self):
+        p = self.page
+        self.song["stem_count"] = 16
+        self.song["name"] = "Długie nagranie z próby na koncercie.wav"
+        p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        load = p.get_by_role("button", name="Otwórz", exact=True).first
+        warning = p.get_by_text("16 ścieżek może zająć", exact=False)
+        warning.wait_for()
+        for width in (320, 375):
+            with self.subTest(width=width):
+                p.set_viewport_size({"width": width, "height": 800})
+                self.assertTrue(warning.evaluate("""el => {
+                    const copy = el.parentElement;
+                    const other = el.closest('li').querySelector(':scope > button').getBoundingClientRect();
+                    const rect = copy.getBoundingClientRect();
+                    return copy.scrollWidth <= copy.clientWidth && (rect.right <= other.left || rect.bottom <= other.top);
+                }"""))
+        load.click()
+        p.get_by_label("Eksportuj z tempem i tonacją odsłuchu").check()
+        expect(p.get_by_text("dodatkowej pamięci", exact=False)).to_be_visible(timeout=2000)
+
     def test_light_comparison_loads_the_remaining_tracks_on_demand(self):
         p = self.page
         self.song["stem_count"] = 16

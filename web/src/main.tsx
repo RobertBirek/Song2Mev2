@@ -217,10 +217,24 @@ function App() {
     try {
       const data: Project[] = await (await request("/api/projects")).json();
       if (projectRequest.current !== savedDuringRead) return;
-      setProjects(data.map(project => {
+      const refreshed = data.map(project => {
         const words = savedDuringRead.get(project.id);
         return words ? { ...project, lyrics: { words } } : project;
-      }));
+      });
+      setProjects(refreshed);
+      setActive(current => {
+        if (!current) return current;
+        const latest = refreshed.find(project => project.id === current.id);
+        if (!latest) return current;
+        // Keep timing proposals and save confirmations tied to an unchanged
+        // array. Local edits still take precedence over this saved version.
+        const before = current.lyrics?.words ?? emptyLyrics;
+        const after = latest.lyrics?.words ?? emptyLyrics;
+        if (before === after || (before.length === after.length && before.every((word, i) =>
+          word.text === after[i].text && word.line === after[i].line &&
+          word.start === after[i].start && word.end === after[i].end))) return current;
+        return { ...current, lyrics: latest.lyrics };
+      });
       setProjectsLoaded(true);
       // Only a successful library read started after a failed DELETE can
       // confirm that the server removed the project despite a lost response.
@@ -827,8 +841,13 @@ function App() {
     setSession(null);
     setPlaying(false);
     setActive(null);
-    history.reset(null);
   }
+
+  // Reset after unmounting the mixer so React's previous render also
+  // releases its references to the decoded audio before another project opens.
+  useLayoutEffect(() => {
+    if (!active && mix) history.reset(null);
+  }, [active, mix]);
 
   useEffect(() => {
     // Let the recording panel offer an unsaved WAV before releasing the project.
@@ -1122,6 +1141,7 @@ function App() {
               </select> półtonów</label>
               <label><input type="checkbox" checked={practiceExport} disabled={!!busy}
                 onChange={(event) => setPracticeExport(event.target.checked)} /> Eksportuj z tempem i tonacją odsłuchu</label>
+              {practiceExport && <small>Zmiana tempa lub tonacji przy eksporcie WAV wymaga dodatkowej pamięci. Przy długim utworze możesz pobrać fragment A–B.</small>}
               <label><input type="checkbox" checked={matchWavLevel} disabled={!!busy}
                 onChange={(event) => setMatchWavLevel(event.target.checked)} /> Wyrównaj głośność pobieranego miksu WAV</label>
               {matchWavLevel && <small>Cel −18 dBFS RMS, szczyty do −1 dBFS. Dotyczy całego miksu i fragmentu A–B.</small>}

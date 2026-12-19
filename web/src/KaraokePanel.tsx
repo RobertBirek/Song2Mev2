@@ -67,6 +67,8 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
   const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[]; offset: number } | null>(null);
   const adjusted = proposal?.source === words ? proposal.adjusted : null;
   const corrections = useMemo(() => adjusted?.flatMap((word, i) => word === words[i] ? [] : [i]) ?? [], [adjusted, words]);
+  const choices = useMemo(() => corrections.map((index, i) =>
+    <option key={index} value={i}>{index + 1}. {words[index].text.slice(0, 20)}</option>), [corrections, words]);
   const [choice, setChoice] = useState(0);
   const [job, setJob] = useState<Job | null>(null);
   const [message, setMessage] = useState("");
@@ -180,7 +182,7 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
         {proposal && proposal.offset !== 0 && <strong role="status">Przesunięcie tekstu o {Math.round(Math.abs(proposal.offset) * 1000)} ms {proposal.offset > 0 ? "później" : "wcześniej"}.</strong>}
         <label>Zmiany ({corrections.length}) <select aria-label="Propozycje czasów" value={choice}
           onChange={e => setChoice(Number(e.target.value))}>
-          {corrections.map((index, i) => <option key={index} value={i}>{index + 1}. {words[index].text.slice(0, 20)}</option>)}
+          {choices}
         </select></label>
         <span>{[words, adjusted].map(list => {
           const w = list[corrections[choice]];

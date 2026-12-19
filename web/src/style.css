@@ -106,7 +106,14 @@
   border-radius: 12px;
   box-shadow: 0 5px 16px #0005;
 }
+.projects { container-type: inline-size; }
+.project-copy { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .project-copy .project-open { width: fit-content; max-width: 100%; white-space: normal; }
+@container (max-width: 420px) {
+  .projects li { flex-wrap: wrap; align-items: flex-start; }
+  .project-copy { flex-basis: calc(100% - 50px); }
+  .projects li > .quiet { margin-left: auto; }
+}
 .practice-tempo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .practice-tempo select, .practice-tempo input:not([type="checkbox"]),
 .riff-panel select, .riff-panel input[type="number"] {
