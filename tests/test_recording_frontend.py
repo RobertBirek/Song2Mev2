@@ -34,10 +34,11 @@ class RecordingTest(unittest.TestCase):
             target.writeframes(b"".join(struct.pack("<h", round(5000 * math.sin(math.tau * 220 * i / 8000)))
                                         for i in range(8000)) * 5)
         p.route("**/api/**", lambda r: r.fulfill(json=[]))
-        p.route("**/api/projects", lambda r: r.fulfill(json=[{
+        self.projects = [{
             "id": "test", "name": "Próba.wav", "status": "ready", "stem_count": 2,
             "mix": {"start": 1, "end": 3, "tracks": {}},
-        }]))
+        }]
+        p.route("**/api/projects", lambda r: r.fulfill(json=self.projects))
         p.route("**/api/projects/test/stems/*", lambda r: r.fulfill(body=data.getvalue(), content_type="audio/wav"))
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         self.open()
@@ -181,6 +182,54 @@ class RecordingTest(unittest.TestCase):
         left, _ = self.export_studio(s)
         self.assertLess(max(map(abs, left[:44000])), 5)
 
+    def guitar_solo(self):
+        p = self.page
+        self.projects[0].update(stem_count=16, mix={"start": 1, "end": 3, "tracks": {
+            "other": {"gain": 1, "solo": False, "mute": True},
+            "a_other": {"gain": 1, "solo": False, "mute": False},
+            "b_guitar": {"gain": 1, "solo": True, "mute": False},
+        }})
+
+        def stem(route):
+            name = route.request.url.rsplit("/", 1)[1]
+            audio = io.BytesIO()
+            with wave.open(audio, "wb") as target:
+                target.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
+                value = {"a_other": 4096, "c_guitar": 4096, "b_guitar": 2048}.get(name, 0)
+                target.writeframes(struct.pack("<h", value) * 44100)
+                target.writeframes(struct.pack("<h", 1024 if name == "c_piano" else 0) * (9 * 44100))
+            route.fulfill(body=audio.getvalue(), content_type="audio/wav")
+
+        p.route("**/stems/*", stem)
+        p.reload(wait_until="domcontentloaded")
+        p.get_by_role("button", name="Otwórz", exact=True).first.click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+
+    def test_guitar_solo_studio_preview_and_export_replace_a_other(self):
+        p = self.page
+        studio = self.studio()
+        self.guitar_solo()
+        p.evaluate("""() => {
+          const start = AudioBufferSourceNode.prototype.start;
+          AudioBufferSourceNode.prototype.start = function(at, offset, ...args) {
+            if (this.context === audio) {
+              const samples = this.buffer.getChannelData(0), first = offset * audio.sampleRate;
+              window.preview = [samples[first+11025], samples[first+33075]].map(x => Math.round(32768*x));
+            }
+            return start.call(this, at, offset, ...args);
+          };
+        }""")
+        studio.get_by_role("button", name="Odsłuchaj miks").click()
+        studio.get_by_role("button", name="Zatrzymaj miks").click()
+        left, right = self.export_studio(studio)
+        # No microphone until 1s: first half guitar only, second half C piano.
+        self.assertEqual([p.evaluate("preview"), [left[11025], left[33075]],
+                          [right[11025], right[33075]]], [[0, 1024]] * 3)
+
+    def test_guitar_solo_capture_replaces_a_other(self):
+        self.guitar_solo()
+        self.check_guitar_capture()
+
     def test_studio_recall_transposed_slow_session(self):
         p, d = self.page, self.panel
         d.get_by_label("Zamknij nagrywanie").click()
@@ -251,11 +300,10 @@ class RecordingTest(unittest.TestCase):
         expect(original).to_have_attribute("aria-pressed", "false")
         self.assertEqual(p.evaluate("mics.length"), 0)
 
-    def test_measured_delay_is_applied_to_capture_and_can_be_reset(self):
-        p, d = self.page, self.panel
+    def acoustic_path(self):
         # Simulate the acoustic path with a known delay, keeping the real
         # worklet and its timestamps. The next take gets a pulse at +300 ms.
-        p.evaluate("""() => {
+        self.page.evaluate("""() => {
           const start = AudioBufferSourceNode.prototype.start;
           const path = new DelayNode(audio, {delayTime:.137});
           // getUserMedia in this fixture allocates a fresh synthetic stream
@@ -280,6 +328,26 @@ class RecordingTest(unittest.TestCase):
             return start.call(this, at, ...args);
           };
         }""")
+
+    def test_device_change_during_calibration_invalidates_measurement(self):
+        p, d = self.page, self.panel
+        self.acoustic_path()
+        summary = d.locator(".take-calibration summary")
+        summary.click()
+        measure = d.get_by_role("button", name="Zmierz opóźnienie")
+        measure.click()
+        p.wait_for_function("mics[0]?.readyState === 'live'")
+        p.evaluate("navigator.mediaDevices.dispatchEvent(new Event('devicechange'))")
+        expect(measure).to_be_enabled(timeout=12000)
+        self.assertEqual(p.evaluate("mics[0].readyState"), "ended")
+        expect(summary).to_contain_text("szacowane")
+        d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        expect(summary).to_contain_text("szacowane")
+
+    def test_measured_delay_is_applied_to_capture_and_can_be_reset(self):
+        p, d = self.page, self.panel
+        self.acoustic_path()
         summary = d.locator(".take-calibration summary")
         summary.click()
         d.get_by_role("button", name="Zmierz opóźnienie").click()
@@ -415,6 +483,10 @@ class RecordingTest(unittest.TestCase):
         p.reload(wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        self.check_guitar_capture()
+
+    def check_guitar_capture(self):
+        p = self.page
         self.panel.get_by_role("combobox", name="Partia", exact=True).select_option("guitar")
         p.evaluate("""() => {
           window.levels = [];

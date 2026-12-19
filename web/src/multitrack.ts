@@ -76,14 +76,9 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
   }
   try {
     if (session.includeBacking) {
-      let base = mix;
-      const parts = new Set(active.map(l => l.part));
-      if (overdub) parts.add(settings.part);
-      // Remove vocal solo before checking whether A Other needs replacing.
-      // Substituting C can re-enable C vocals, so mute them again afterwards.
-      if (parts.has("vocals")) base = backing(base, "vocals");
-      if (parts.has("guitar")) base = backing(base, "guitar");
-      if (parts.has("vocals") && parts.has("guitar")) base = backing(base, "vocals");
+      const parts = active.map(l => l.part);
+      if (overdub) parts.push(settings.part);
+      const base = backing(mix, parts);
       const { input, delay } = await correct(context.destination, tempo, semitones);
       for (const id of Object.keys(buffers) as TrackId[]) {
         if (!volume(base, id)) continue;

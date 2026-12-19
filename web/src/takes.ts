@@ -11,27 +11,33 @@ export type Take = Settings & {
 type CaptureSettings = Omit<Settings, "part"> & { part: Settings["part"] | "bass" };
 const modules = new WeakMap<AudioContext, Promise<void>>();
 
-export function backing(mix: Mix, part: CaptureSettings["part"], original = false) {
+export function backing(mix: Mix, part: CaptureSettings["part"] | Settings["part"][], original = false) {
+  const parts = typeof part === "string" ? [part] : part;
   const tracks = { ...mix.tracks };
+  const output = { ...mix, tracks };
+  const all = Object.keys(tracks) as TrackId[];
+  const ids = all.filter(id => parts.some(name => id === name || id.endsWith(`_${name}`)));
+  // A replaced solo can hide A Other and the user's existing C levels.
+  for (const id of ids) tracks[id] = { ...tracks[id]!, solo: false };
   // C is the six-way decomposition of A Other. Substitute its stems in
   // the recording mix only, so the guitar can actually be removed.
   const other = tracks.a_other;
-  if (part === "guitar" && other && tracks.c_guitar && volume(mix, "a_other") > 0) {
-    tracks.a_other = { ...other, mute: true, solo: false };
-    for (const id of Object.keys(tracks) as TrackId[]) {
-      if (id.startsWith("c_") && volume(mix, id) === 0) tracks[id] = { ...other };
+  if (parts.includes("guitar") && other && tracks.c_guitar && volume(output, "a_other") > 0) {
+    for (const id of all) {
+      if (id.startsWith("c_") && volume(output, id) === 0) tracks[id] = { ...other };
     }
+    tracks.a_other = { ...other, mute: true, solo: false };
   }
-  const ids = (Object.keys(tracks) as TrackId[]).filter(id => id === part || id.endsWith(`_${part}`));
-  // In comparison projects restore just one version if all versions were muted.
-  const audible = ids.filter(id => !tracks[id]!.mute && tracks[id]!.gain > 0);
-  const soloBacking = (Object.keys(tracks) as TrackId[]).some(id => !ids.includes(id) && tracks[id]!.solo);
+  // Prefer the versions heard in the mixer over any added by substitution.
+  const heard = ids.filter(id => volume(mix, id) > 0);
+  const audible = heard.length ? heard : ids.filter(id => !tracks[id]!.mute && tracks[id]!.gain > 0);
+  const soloBacking = all.some(id => !ids.includes(id) && tracks[id]!.solo);
   for (const id of ids) {
     const track = tracks[id]!;
     const restore = original && (audible.length ? audible.includes(id) : id === ids[0]);
     tracks[id] = { ...track, mute: !restore, gain: track.gain || 1, solo: restore && soloBacking };
   }
-  return { ...mix, tracks };
+  return output;
 }
 
 async function prepare(context: AudioContext, buffers: Buffers, mix: Mix, settings: CaptureSettings, signal: AbortSignal) {
@@ -63,10 +69,13 @@ type Capture = {
 
 type Calibration = { device: string; seconds: number };
 let calibrations = new WeakMap<AudioContext, Calibration>();
+let audioRoute = new AbortController();
 // A route change can invalidate the round trip even for the same microphone.
 // Keep no device identifiers or calibration audio in persistent storage.
 navigator.mediaDevices?.addEventListener?.("devicechange", () => {
   calibrations = new WeakMap();
+  audioRoute.abort(new Error("Zmieniono urządzenie audio. Powtórz pomiar opóźnienia."));
+  audioRoute = new AbortController();
 });
 
 export function calibration(context: AudioContext) {
@@ -77,7 +86,8 @@ export function forgetCalibration(context: AudioContext) {
   calibrations.delete(context);
 }
 
-export async function calibrate(context: AudioContext, signal: AbortSignal) {
+export async function calibrate(context: AudioContext, cancel: AbortSignal) {
+  const signal = AbortSignal.any([cancel, audioRoute.signal]);
   const { buffer, tone } = calibrationTone(context);
   const source = context.createBufferSource();
   source.buffer = buffer;
