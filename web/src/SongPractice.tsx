@@ -16,6 +16,9 @@ type Props = {
   request: (path: string, init?: RequestInit) => Promise<Response>;
 };
 
+// Beat-derived boundaries and decimal note times can differ by a rounding error.
+const tolerance = .000001;
+
 async function practiceNotes(projectId: string, instrument: RiffInstrument, request: Props["request"], signal: AbortSignal) {
   const project = `/api/projects/${projectId}`;
   let failed = false;
@@ -40,16 +43,16 @@ async function practiceNotes(projectId: string, instrument: RiffInstrument, requ
     if (!draft?.notes?.length) continue;
     overrides.push(fragment);
     // Overlapping fragments may contain the same attack. Keep distinct pitches of a chord.
-    for (const note of draft.notes) riffs.set(`${note.time}:${note.pitch}`, note);
+    for (const note of draft.notes) riffs.set(`${Math.round(note.time / tolerance)}:${note.pitch}`, note);
   }
   const notes = [...riffs.values()];
   overrides.sort((a, b) => a.start - b.start);
   let cursor = 0;
   for (const note of (full?.notes ?? []).sort((a, b) => a.time - b.time)) {
-    while (overrides[cursor]?.end <= note.time) cursor++;
+    while (overrides[cursor]?.end <= note.time + tolerance) cursor++;
     const start = overrides[cursor]?.start ?? Infinity;
     // A held note from the full tab must also give way to the fragment's rests.
-    if (note.time >= start) continue;
+    if (note.time + tolerance >= start) continue;
     notes.push(note.time + note.duration <= start ? note : { ...note, duration: start - note.time });
   }
   return { notes: notes.sort((a, b) => a.time - b.time), failed };
@@ -71,7 +74,8 @@ export function SongPractice({ projectId, title, context, buffers, mix, parts, i
   const origin = useRef(0);
   const final = elapsed >= duration;
   const position = final ? elapsed - duration : elapsed;
-  const index = final ? parts.length : Math.max(0, parts.findIndex(p => position < p.end));
+  const at = position + tolerance;
+  const index = final ? parts.length : parts.findIndex(p => at < p.end || p.end === duration);
   const part = sequence[index];
 
   // Two continuous passes on one audio clock. Section boundaries only change the display.
@@ -126,11 +130,12 @@ export function SongPractice({ projectId, title, context, buffers, mix, parts, i
     return () => cancelAnimationFrame(frame);
   }, [playing, context, tempo, duration, close]);
 
-  const active = useMemo(() => notes.filter(n => n.time >= part.start && n.time < part.end), [notes, part]);
-  const current = active.find(n => n.time <= position && n.time + n.duration > position);
-  const next = active.find(n => n.time > position);
+  const active = useMemo(() => notes.filter(n => n.time + tolerance >= part.start && n.time + tolerance < part.end),
+    [notes, part]);
+  const sounding = active.filter(n => n.time <= at && n.time + n.duration > at);
+  const next = active.find(n => n.time > at);
   const offset = final ? duration : 0;
-  return <LearningView {...{ projectId, request, title, words, tempo, semitones, position, current, next, playing, pause, close }}
+  return <LearningView {...{ projectId, request, title, words, tempo, semitones, position, sounding, next, playing, pause, close }}
     instrument={instrument ?? "guitar"} notes={active} bounds={part}
     seek={time => playing ? play(offset + time) : setElapsed(Math.min(2 * duration - .001, offset + time))}
     toggle={() => playing ? pause() : play(elapsed)} restart={count => play(offset + part.start, count)}>

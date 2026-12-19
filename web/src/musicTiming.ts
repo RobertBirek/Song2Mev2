@@ -108,11 +108,14 @@ export function detectStrokes(levels: Float32Array, rhythm: Rhythm, ticks = beat
   const attacks = new Map<number, number>();
   const peaks = new Map<number, number>();
   let cursor = 0;
+  let onset = -1;
   for (let i = 0; i < levels.length - 1; i++) {
     const energy = Math.min(levels[i], levels[i + 1]);
     const baseline = ((levels[i - 1] ?? 0) + (levels[i - 2] ?? 0) + (levels[i - 3] ?? 0)) / 3;
-    if (energy < .006 || energy < baseline * 1.65) continue;
-    const time = i / 100;
+    if (energy < .006 || energy < baseline * 1.65) { onset = -1; continue; }
+    // Quantize a run of attack frames once, keeping its strongest frame for the accent.
+    if (onset < 0) onset = i;
+    const time = onset / 100;
     while (cursor + 1 < ticks.length && ticks[cursor + 1].time - time <= time - ticks[cursor].time) cursor++;
     const { slot: index, bpm, time: at } = ticks[cursor];
     if (Math.abs(time - at) > Math.min(.09, 30 / bpm * .45)) continue;

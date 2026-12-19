@@ -142,6 +142,46 @@ class PracticeTabsTest(unittest.TestCase):
         expect(self.view.get_by_role("img", name="Gryf basu")).to_have_count(0)
         expect(self.view.get_by_role("status")).to_have_count(0)
 
+    def test_fragment_boundaries_and_duplicates_at_150_bpm(self):
+        page = self.page
+        step = 60 / 150
+
+        def note(time, fret):
+            return dict(time=time, duration=.1, pitch=64 + fret, string=1, fret=fret)
+
+        page.route("**/tabs/guitar", lambda r: r.fulfill(json={"notes": [note(4.8, 0), note(5.6, 5)]}))
+        page.route("**/fragments", lambda r: r.fulfill(json=[
+            dict(id="riff", name="Riff", start=12 * step, end=14 * step),
+            dict(id="copy", name="Kopia", start=5, end=5.5),
+        ]))
+        page.route("**/riff/riffs/guitar", lambda r: r.fulfill(json={"notes": [
+            note(12 * step, 3), note(5.2, 7),
+        ]}))
+        page.route("**/copy/riffs/guitar", lambda r: r.fulfill(json={"notes": [note(5.200000000000001, 7)]}))
+        self.start_paused("guitar")
+        slider = self.view.get_by_label("Pozycja w ćwiczeniu")
+        slider.fill("4.8")
+        expect(self.view.locator(".learn-tab > b")).to_have_text(["3", "7", "5"])
+        expect(self.view).to_contain_text("Teraz: struna 1 · próg 3")
+        slider.fill("5.6")
+        expect(self.view).to_contain_text("Teraz: struna 1 · próg 5")
+
+    def test_chord_and_later_attack_while_another_string_rings(self):
+        self.page.route("**/tabs/guitar", lambda r: r.fulfill(json={"notes": [
+            dict(time=.5, duration=1, pitch=64, string=1, fret=0),
+            dict(time=.5, duration=.3, pitch=62, string=2, fret=3),
+            dict(time=1, duration=.4, pitch=57, string=3, fret=2),
+        ]}))
+        self.start_paused("guitar")
+        slider = self.view.get_by_label("Pozycja w ćwiczeniu")
+        for at, string, fret in (("0.6", 2, 3), ("1.1", 3, 2)):
+            slider.fill(at)
+            expect(self.view.locator(".fretboard [data-now]")).to_have_count(2)
+            expect(self.view.locator('[data-now="1:0"]')).to_be_visible()
+            expect(self.view.locator(f'[data-now="{string}:{fret}"]')).to_be_visible()
+            expect(self.view.locator(".learn-tab > b[aria-current=true]")).to_have_text(["0", str(fret)])
+            expect(self.view).to_contain_text(f"Teraz: struna 1 · próg 0 / struna {string} · próg {fret}")
+
     def test_legacy_fragment_survives_missing_tab_and_unavailable_neighbour(self):
         page = self.page
         page.route("**/tabs/guitar", lambda r: r.fulfill(body="null", content_type="application/json"))

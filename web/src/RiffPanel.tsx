@@ -150,11 +150,13 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   useEffect(() => {
     if (!path || readState !== "loading") return;
     const controller = new AbortController();
+    // A previous editor's PUT can clear the draft map while this GET is in flight.
+    const hadDraft = drafts.has(draftKey);
     void request(path, { signal: controller.signal }).then(response => response.json())
       .then((saved: RiffDraft | null) => {
         if (controller.signal.aborted) return;
         if (saved !== null && !Array.isArray(saved.notes)) throw new Error("Nieprawidłowa tabulatura.");
-        if (saved && !drafts.has(draftKey)) setDraft(saved);
+        if (saved && !hadDraft && !drafts.has(draftKey)) setDraft(saved);
         setReadState("ready");
       }).catch(() => {
         if (!controller.signal.aborted) setReadState("failed");
@@ -308,7 +310,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       {!full && timeline.length > 0 && <button type="button" disabled={!learning} onClick={() => setLearn(true)}>Tryb nauki</button>}
       {!full && timeline.length > 0 && !looping && <small>Włącz pętlę A–B, aby otworzyć tryb nauki.</small>}
       {learn && learning && <LearningView {...learning} projectId={projectId} request={request}
-        position={position} bounds={bounds} notes={timeline} instrument={instrument} current={current} next={next}
+        position={position} bounds={bounds} notes={timeline} instrument={instrument} sounding={sounding} next={next}
         close={() => setLearn(false)} seek={seek} />}
       {!full && timeline.length > 0 && <button type="button" disabled={!openCoach || !valid || simultaneous}
         onClick={() => openCoach?.(instrument, timeline)}>Trener riffu</button>}

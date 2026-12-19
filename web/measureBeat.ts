@@ -44,6 +44,21 @@ if (strokes.size !== 8 || Array.from("↓↑↓↑↓↑↓↑").some((direction
 }
 console.log("Eighth notes after 100 → 120 BPM at 12 s:", strokes.size);
 
+// One onset can span the midpoint between two close slots at a tempo marker.
+const boundary = { ...defaultRhythm, changes: [{ at: .34, bpm: 100 }] };
+const pulse = new Float32Array(60);
+pulse.fill(.8, 29, 34);
+const single = detectStrokes(pulse, boundary);
+if (single.size !== 1 || single.get(1)?.direction !== "↑") {
+  throw new Error(`Single attack near tempo marker: ${JSON.stringify([...single])}`);
+}
+pulse.fill(0);
+pulse.fill(.8, 25, 28);
+pulse.fill(.8, 34, 37);
+const pair = detectStrokes(pulse, boundary);
+if (pair.size !== 2 || !pair.has(1) || !pair.has(8)) throw new Error("Separate attacks near tempo marker merged");
+console.log("Attacks near 120 → 100 BPM at 0.34 s:", single.size, pair.size);
+
 async function verifyChanges() {
   const cases: [number[], number][] = [
     [[100, 120], 12], [[120, 90, 120], 16], [[120, 120], 12], [[100, 120, 100], 12],
