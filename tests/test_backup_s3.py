@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from deploy import backup_s3
 from deploy.backup import file_hashes, record_verified
 from deploy.backup_s3 import copy_snapshot, credentials, read_verified
 
@@ -19,9 +20,15 @@ class BackupS3Test(unittest.TestCase):
         self.remote_id = "b" * 64
         record_verified(self.original, {Path("original"): bytes(32)}, 100, self.marker)
         self.record = read_verified(self.marker)
+        usage = self.enterContext(patch("shutil.disk_usage"))
+        usage.return_value.free = 10 * 1024**3
+        self.usage = usage.return_value
 
     def test_expired_or_invalid_marker_cannot_select_another_snapshot(self):
         os.utime(self.marker, (1, 1))
+        with self.assertRaises(ValueError):
+            read_verified(self.marker)
+        self.marker.write_text(json.dumps({**self.record, "original": "latest"}))
         with self.assertRaises(ValueError):
             read_verified(self.marker)
         self.marker.write_text(json.dumps({**self.record, "id": "latest"}))
@@ -47,6 +54,62 @@ class BackupS3Test(unittest.TestCase):
         remote.assert_any_call("copy", self.original)
         self.assertFalse((self.root / "last-restore").exists())
 
+    def test_published_id_cannot_replace_the_original_id_in_s3(self):
+        record = {**self.record, "original": "c" * 64}
+        remote = Mock(side_effect=["", json.dumps([{"original": record["id"], "id": self.remote_id}]), ""])
+        last = self.root / "last-restore"
+        last.write_text("previous")
+        with self.assertRaisesRegex(ValueError, "jednoznacznie"):
+            copy_snapshot(remote, (), record, self.root)
+        self.assertEqual(last.read_text(), "previous")
+
+    def test_abandoned_restore_removed_even_when_next_run_skips_restore(self):
+        work = self.root / "work"
+        work.mkdir()
+        (work / "partial").write_bytes(b"unfinished")
+        (work / "link").symlink_to(self.marker)
+        last = self.root / "last-restore"
+        last.write_text("previous")
+        remote = Mock(side_effect=["", json.dumps([{"original": self.original, "id": self.remote_id}]), ""])
+        copy_snapshot(remote, (), self.record, self.root)
+        self.assertFalse(work.exists())
+        self.assertEqual(last.read_text(), "previous")
+        self.assertEqual(read_verified(self.marker), self.record)
+
+    def test_s3_reclaims_abandoned_space_before_checking_a_shared_disk(self):
+        work = self.root / "work"
+        work.mkdir()
+        partial = work / "abandoned"
+        partial.touch()
+        profile, password, local = (self.root / name for name in ("profile", "password", "local"))
+        for path in (profile, password, local):
+            path.write_text(path.name)
+            path.chmod(0o600)
+        profile.write_text("[contabo]\naws_access_key_id=test\naws_secret_access_key=test\n")
+        (self.root / "last-restore").write_text("previous")
+        self.addCleanup(os.umask, os.umask(0o077))
+        snapshots = json.dumps([{"original": self.original, "id": self.remote_id}])
+        with patch.multiple(backup_s3, STATE=self.root, REPO=self.root, REMOTE=self.root / "remote",
+                            VERIFIED=self.marker, PROFILE=profile, PASSWORD=password, LOCAL_PASSWORD=local), \
+                patch("sys.argv", ["backup_s3"]), \
+                patch("subprocess.check_output", side_effect=["", snapshots, ""]), \
+                patch("shutil.disk_usage", side_effect=lambda path: Mock(free=0) if partial.exists() else self.usage):
+            backup_s3.main()
+        self.assertFalse(work.exists())
+
+    def test_s3_scratch_must_keep_reserve_even_without_restore(self):
+        (self.root / "last-restore").write_text("previous")
+        self.usage.free = 8 * 1024**3 - 1
+        with self.assertRaisesRegex(OSError, "rezerwy"):
+            copy_snapshot(lambda *args: self.fail("no space for Restic"), (), self.record, self.root)
+
+    def test_s3_restore_must_leave_eight_gib_free(self):
+        remote = Mock(side_effect=["", json.dumps([{"original": self.original, "id": self.remote_id}]), ""])
+        self.usage.free = 8 * 1024**3 + self.record["bytes"] - 1
+        with self.assertRaisesRegex(OSError, "rezerwy"):
+            copy_snapshot(remote, (), self.record, self.root)
+        self.assertFalse((self.root / "last-restore").exists())
+
     def test_only_successful_restore_updates_verification_date(self):
         def remote(command, *args):
             if command == "snapshots":
@@ -57,8 +120,7 @@ class BackupS3Test(unittest.TestCase):
                 (Path(args[2]) / "original").write_bytes(b"synthetic")
 
         marker = self.root / "last-restore"
-        with patch("deploy.backup_s3.shutil.disk_usage") as usage, patch("deploy.backup_s3.verify") as verify:
-            usage.return_value.free = 10 * 1024**3
+        with patch("deploy.backup_s3.verify") as verify:
             with self.assertRaisesRegex(ValueError, "różnią"):
                 copy_snapshot(remote, (), self.record, self.root)
             self.assertFalse(marker.exists())

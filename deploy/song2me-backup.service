@@ -9,6 +9,7 @@ WorkingDirectory=/opt/song2me
 ExecStart=/usr/bin/python3 -B -m deploy.backup
 # Only consecutive failures should consume the retry budget.
 ExecStartPost=/usr/bin/systemctl reset-failed %n
+ExecStopPost=/usr/bin/python3 -B -m deploy.backup --cleanup
 StateDirectory=song2me-backup
 StateDirectoryMode=0700
 UMask=0077
@@ -23,6 +24,7 @@ PrivateTmp=yes
 PrivateNetwork=yes
 ProtectHome=yes
 ProtectSystem=strict
+InaccessiblePaths=/opt/song2me/.secrets -/opt/song2me/.env
 ReadWritePaths=/opt/backups/song2me-restic
 # SQLite in WAL mode may need to create -shm even with mode=ro.
 ReadWritePaths=/var/lib/docker/volumes/song2me_projects/_data

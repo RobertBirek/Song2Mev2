@@ -11,6 +11,7 @@ WorkingDirectory=/opt/song2me
 ExecStart=/usr/bin/python3 -B -m deploy.backup_s3
 # Only consecutive failures should consume the retry budget.
 ExecStartPost=/usr/bin/systemctl reset-failed %n
+ExecStopPost=/usr/bin/python3 -B -m deploy.backup_s3 --cleanup
 StateDirectory=song2me-s3
 StateDirectoryMode=0700
 LoadCredential=credentials:/root/.aws/credentials
@@ -24,6 +25,6 @@ MemoryMax=2G
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-InaccessiblePaths=/var/lib/docker /opt/song2me/.secrets /opt/song2me/.env
+InaccessiblePaths=/var/lib/docker /opt/song2me/.secrets -/opt/song2me/.env
 ReadWritePaths=/opt/backups/song2me-restic/locks
 NoNewPrivileges=yes
