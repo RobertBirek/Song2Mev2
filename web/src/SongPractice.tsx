@@ -4,7 +4,7 @@ import { Player, type Buffers, type Mix } from "./audio";
 import { LearningView } from "./LearningView";
 import type { LyricWord } from "./KaraokePanel";
 import type { Fragment } from "./SavedFragments";
-import type { RiffInstrument, RiffNote } from "./riffs";
+import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
 import type { Section } from "./sections";
 import { songSequence } from "./songPractice";
 import { backing } from "./takes";
@@ -15,6 +15,45 @@ type Props = {
   tempo: number; semitones: number; close: () => void;
   request: (path: string, init?: RequestInit) => Promise<Response>;
 };
+
+async function practiceNotes(projectId: string, instrument: RiffInstrument, request: Props["request"], signal: AbortSignal) {
+  const project = `/api/projects/${projectId}`;
+  let failed = false;
+  async function read<T>(path: string): Promise<T | null> {
+    try {
+      return await (await request(path, { signal })).json();
+    } catch {
+      signal.throwIfAborted();
+      failed = true;
+      return null;
+    }
+  }
+  const [full, fragments] = await Promise.all([
+    read<RiffDraft>(`${project}/tabs/${instrument}`),
+    read<Fragment[]>(`${project}/fragments`),
+  ]);
+  const overrides: Fragment[] = [];
+  const riffs = new Map<string, RiffNote>();
+  for (const fragment of fragments ?? []) {
+    signal.throwIfAborted();
+    const draft = await read<RiffDraft>(`${project}/fragments/${fragment.id}/riffs/${instrument}`);
+    if (!draft?.notes?.length) continue;
+    overrides.push(fragment);
+    // Overlapping fragments may contain the same attack. Keep distinct pitches of a chord.
+    for (const note of draft.notes) riffs.set(`${note.time}:${note.pitch}`, note);
+  }
+  const notes = [...riffs.values()];
+  overrides.sort((a, b) => a.start - b.start);
+  let cursor = 0;
+  for (const note of (full?.notes ?? []).sort((a, b) => a.time - b.time)) {
+    while (overrides[cursor]?.end <= note.time) cursor++;
+    const start = overrides[cursor]?.start ?? Infinity;
+    // A held note from the full tab must also give way to the fragment's rests.
+    if (note.time >= start) continue;
+    notes.push(note.time + note.duration <= start ? note : { ...note, duration: start - note.time });
+  }
+  return { notes: notes.sort((a, b) => a.time - b.time), failed };
+}
 
 export function SongPractice({ projectId, title, context, buffers, mix, parts, instrument, words, bpm,
   tempo, semitones, close, request }: Props) {
@@ -59,23 +98,11 @@ export function SongPractice({ projectId, title, context, buffers, mix, parts, i
       if (signal.aborted) { correction?.node.port.close(); return; }
       session.semitones = semitones;
       session.setTempo(tempo, correction, track, true);
-      let failed = false;
-      if (instrument) {
-        const path = `/api/projects/${projectId}/fragments`;
-        const saved: RiffNote[] = [];
-        try {
-          const fragments: Fragment[] = await (await request(path, { signal })).json();
-          for (const fragment of fragments) {
-            signal.throwIfAborted();
-            const draft = await (await request(`${path}/${fragment.id}/riffs/${instrument}`, { signal })).json();
-            if (draft?.notes) saved.push(...draft.notes);
-          }
-        } catch { failed = true; }
-        if (signal.aborted) return;
-        setNotes(saved.sort((a, b) => a.time - b.time));
-      }
+      const saved = instrument ? await practiceNotes(projectId, instrument, request, signal) : null;
+      if (signal.aborted) return;
+      setNotes(saved?.notes ?? []);
       player.current = session;
-      setMessage(failed ? "Nie udało się wczytać wszystkich tabulatur." : "");
+      setMessage(saved?.failed ? "Nie udało się wczytać wszystkich tabulatur." : "");
       play(0);
     }
     void prepare().catch(() => { if (!signal.aborted) setMessage("Nie udało się rozpocząć sesji."); });
