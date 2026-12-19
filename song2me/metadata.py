@@ -160,24 +160,27 @@ def spotify_cover(track_id, client_id, client_secret):
     return ""
 
 
-def audio_duration(path, *, formats="wav,mp3,flac,mov"):
+def audio_duration(path, *, formats="wav,mp3,flac,mov", first_stream=False):
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
          "-format_whitelist", formats, "-select_streams", "a:0",
-         "-show_entries", "stream=index:format=duration",
+         "-show_entries", "stream=index,duration:format=duration",
          "-of", "json", str(path)], check=True, capture_output=True, timeout=15,
     )
     info = json.loads(probe.stdout)
     if not info.get("streams"):
         raise ValueError("Brak ścieżki audio.")
     duration = float(info.get("format", {}).get("duration", 0))
+    # Upload limits apply to the entire container. Recognition seeks on a:0.
+    if first_stream and "duration" in info["streams"][0]:
+        duration = float(info["streams"][0]["duration"])
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Niepoprawna długość nagrania.")
     return duration
 
 
 def recognize_candidates(path, credentials):
-    duration = audio_duration(path)
+    duration = audio_duration(path, first_stream=True)
     last = max(0, duration - 10)
     starts = [0] if last == 0 else [0, last] if last < 10 else [0, last / 2, last]
     unique = {}
@@ -195,9 +198,12 @@ def recognize(path, credentials, *, start=0):
          "-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,flac,mov",
          "-ss", str(start), "-i", str(path), "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
          "-t", "10", "-ac", "1", "-ar", "16000",
-         "-codec:a", "libmp3lame", "-f", "mp3", "pipe:1"],
+         "-codec:a", "libmp3lame", "-f", "mp3", "-id3v2_version", "0", "-write_xing", "0", "pipe:1"],
         check=True, capture_output=True, timeout=30,
     ).stdout
+    # With both MP3 headers disabled a seek past the last frame produces no bytes.
+    if not sample:
+        return None
     result = send_acr_request(credentials["host"], credentials["access_key"], credentials["access_secret"], sample)
     code = result.get("status", {}).get("code")
     if code not in (0, 1001):

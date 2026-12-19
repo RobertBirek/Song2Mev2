@@ -9,6 +9,25 @@ from song2me.store import Store
 
 
 class MetadataStoreTest(unittest.TestCase):
+    def test_acr_skips_empty_samples_and_uses_the_duration_of_the_first_stream(self):
+        from song2me.metadata import audio_duration, recognize, recognize_candidates
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "short-long.m4a"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                            "-f", "lavfi", "-i", "anullsrc=d=30", "-map", "0:a", "-map", "1:a", str(path)], check=True)
+            self.assertAlmostEqual(audio_duration(path), 30, delta=.1)  # Upload limits apply to the container.
+            credentials = {"host": "unused.invalid", "access_key": "", "access_secret": ""}
+            with patch("song2me.metadata.send_acr_request", return_value={"status": {"code": 1001}}) as send:
+                self.assertEqual(recognize_candidates(path, credentials), [])
+                with self.subTest("first audio stream"):
+                    self.assertEqual(send.call_count, 1)
+                    self.assertGreater(len(send.call_args.args[3]), 1000)
+                send.reset_mock()
+                with self.subTest("empty sample"):
+                    self.assertIsNone(recognize(path, credentials, start=25))
+                    send.assert_not_called()
+
     def test_acr_sample_uses_first_audio_and_omits_private_tags_and_chapters(self):
         from song2me.metadata import recognize
 
