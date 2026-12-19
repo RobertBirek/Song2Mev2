@@ -1,4 +1,5 @@
-import { detectBeat, detectTempoMap } from "./src/beat";
+import { defaultRhythm, detectBeat, detectTempoMap } from "./src/beat";
+import { detectStrokes } from "./src/musicTiming";
 
 const rate = 44100;
 const duration = 15;
@@ -32,6 +33,16 @@ for (const pattern of ["pulse", "offbeat", "accent", "sparse", "intro"]) {
   console.log({ pattern, correct: results.length - wrong.length, wrong });
 }
 if (errors) throw new Error("Tempo or anchor regression");
+
+// Five bars at 100 BPM, then one bar of eight equal guitar attacks at 120 BPM.
+const levels = new Float32Array(1400);
+for (let frame = 1200; frame < 1400; frame += 25) levels.fill(.8, frame, frame + 5);
+const strokes = detectStrokes(levels, { ...defaultRhythm, bpm: 100, changes: [{ at: 12, bpm: 120 }] });
+if (strokes.size !== 8 || Array.from("↓↑↓↑↓↑↓↑").some((direction, i) =>
+  strokes.get(40 + i)?.direction !== direction || !strokes.get(40 + i)?.accent)) {
+  throw new Error(`Strumming after tempo change: ${JSON.stringify([...strokes])}`);
+}
+console.log("Eighth notes after 100 → 120 BPM at 12 s:", strokes.size);
 
 async function verifyChanges() {
   const cases: [number[], number][] = [
