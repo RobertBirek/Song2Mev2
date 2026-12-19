@@ -127,7 +127,7 @@ export function RecordingPanel({ project, deleted, context, buffers, mix, tempo,
       const output = await renderSession(buffers, mix, performance, studio, signal);
       signal.throwIfAborted();
       if (downloadFile) {
-        const wav = await exportWav(output.buffers, output.mix, true);
+        const wav = await exportWav(output.buffers, output.mix, true, false, signal);
         if (!signal.aborted) { download(wav, "Song2Me-wykonanie.wav"); reset(); }
         return;
       }

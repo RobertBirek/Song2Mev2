@@ -272,6 +272,29 @@ class RecordingTest(unittest.TestCase):
         p.get_by_role("button", name="Offline", exact=True).click()
         expect(p.get_by_label("Zapisane miksy")).to_have_text("Próba.wav")
 
+    def test_cancel_studio_export_stops_the_wav_encoder(self):
+        studio = self.studio()
+        self.page.evaluate("""() => {
+          let now = 0;
+          performance.now = () => now += 20;
+          window.reads = 0;
+          const copy = AudioBuffer.prototype.copyFromChannel;
+          AudioBuffer.prototype.copyFromChannel = function(...args) {
+            if (!window.reads++) {
+              const cancel = [...document.querySelectorAll("dialog button")].find(b => b.textContent === "Anuluj");
+              cancel.click();
+              // Let two more encoding blocks run if cancellation was ignored.
+              setTimeout(() => setTimeout(() => setTimeout(() => window.checked = true)), 0);
+            }
+            return copy.apply(this, args);
+          };
+        }""")
+        export = studio.get_by_role("button", name="Pobierz wykonanie WAV")
+        export.click()
+        self.page.wait_for_function("window.checked")
+        expect(export).to_be_enabled()
+        self.assertEqual(self.page.evaluate("window.reads"), 2)
+
     def export_studio(self, studio):
         with self.page.expect_download(timeout=30000) as downloaded:
             studio.get_by_role("button", name="Pobierz wykonanie WAV").click()
