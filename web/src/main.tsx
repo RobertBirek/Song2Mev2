@@ -161,9 +161,10 @@ function App() {
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
   const projectRequest = useRef<Map<string, LyricWord[]> | null>(null);
+  const uncertainDeletes = useRef(new Set<string>());
   const latestProjects = useRef(projects);
   useLayoutEffect(() => { latestProjects.current = projects; }, [projects]);
-  const pendingLoad = useRef<AbortController | null>(null);
+  const pendingLoad = useRef<{ id: string; controller: AbortController } | null>(null);
   const engine = useRef<Player | null>(null);
   const riffDrafts = useRef(new Map<string, RiffDraft>());
   const pendingPractice = useRef<AbortController | null>(null);
@@ -211,6 +212,7 @@ function App() {
 
   async function refresh() {
     const savedDuringRead = new Map<string, LyricWord[]>();
+    const checkDeletions = [...uncertainDeletes.current];
     projectRequest.current = savedDuringRead;
     try {
       const data: Project[] = await (await request("/api/projects")).json();
@@ -220,6 +222,14 @@ function App() {
         return words ? { ...project, lyrics: { words } } : project;
       }));
       setProjectsLoaded(true);
+      // Only a successful library read started after a failed DELETE can
+      // confirm that the server removed the project despite a lost response.
+      for (const id of checkDeletions) {
+        if (!uncertainDeletes.current.delete(id) || data.some(project => project.id === id)) continue;
+        projectDeleted(id);
+        await cleanupRecordings(id);
+      }
+      return data;
     } catch (problem) {
       if (projectRequest.current === savedDuringRead) throw problem;
     } finally {
@@ -445,7 +455,7 @@ function App() {
     engine.current?.pause();
     setPlaying(false);
     const controller = new AbortController();
-    pendingLoad.current = controller;
+    pendingLoad.current = { id: project.id, controller };
     const layout = projectTrackIds(project);
     const projectStems = target === "groupA" && canLoadGroupA(project) ? layout.filter(id => id.startsWith("a_")) : layout;
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
@@ -781,6 +791,8 @@ function App() {
   const activeDeleted = !!active && deletedProjects.has(active.id);
 
   function projectDeleted(id: string) {
+    if (pendingLoad.current?.id === id) pendingLoad.current.controller.abort();
+    uncertainDeletes.current.delete(id);
     setDeletedProjects(previous => new Set(previous).add(id));
     setPreviewId(current => current === id ? null : current);
     lyrics.discard(id);
@@ -825,7 +837,14 @@ function App() {
 
   async function remove(project: Project) {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
-    await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
+    try {
+      await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
+    } catch (problem) {
+      uncertainDeletes.current.add(project.id);
+      const current = await refresh().catch(() => undefined);
+      if (!current || current.some(item => item.id === project.id)) throw problem;
+      return;
+    }
     projectDeleted(project.id);
     await cleanupRecordings(project.id);
     await refresh();
@@ -982,7 +1001,7 @@ function App() {
         <progress aria-label="Wczytywanie ścieżek" max={loadingProject.total} value={loadingProject.done} />
         <div className="loading-detail"><span>{loadingProject.current}</span><strong>{loadingProject.done} z {loadingProject.total} ścieżek · {Math.round(loadingProject.done / loadingProject.total * 100)}%</strong></div>
         <small>Większe pliki mogą wczytywać się dłużej. Nie zamykaj karty.</small>
-        <button type="button" onClick={() => pendingLoad.current?.abort()}>Anuluj wczytywanie</button>
+        <button type="button" onClick={() => pendingLoad.current?.controller.abort()}>Anuluj wczytywanie</button>
       </section>
     </div>}
     <aside className="sidebar">
@@ -1190,7 +1209,7 @@ function App() {
                  position: setlistPosition < 0 ? "" : `${setlistPosition + 1}/${setlistProjects.length}`,
                  previous: setlistProjects[setlistPosition - 1]?.name, next: nextProject?.name,
                  move: moveStage, toggle: stageToggle,
-                 cancel: loadingProject ? () => pendingLoad.current?.abort() : undefined,
+                 cancel: loadingProject ? () => pendingLoad.current?.controller.abort() : undefined,
                  update: settings => {
                    if (settings.tempo === concert.tempo && settings.semitones === concert.semitones) setConcert(settings);
                    else void action(tempoBusy, async () => {
