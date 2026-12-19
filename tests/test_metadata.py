@@ -9,6 +9,33 @@ from song2me.store import Store
 
 
 class MetadataStoreTest(unittest.TestCase):
+    def test_acr_sample_uses_first_audio_and_omits_private_tags_and_chapters(self):
+        from song2me.metadata import recognize
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "original.m4a"
+            tags = Path(temp) / "chapters.txt"
+            tags.write_text(";FFMETADATA1\ntitle=Private song\nartist=Private artist\ncomment=Private note\n"
+                            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Private chapter\n")
+            # Only the first track has a signal. Automatic stream selection prefers the silent one.
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                            "-f", "lavfi", "-i", "anullsrc=d=1", "-i", str(tags),
+                            "-map", "0:a", "-map", "1:a", "-map_metadata", "2", "-map_chapters", "2",
+                            "-disposition:a:0", "0", "-disposition:a:1", "default", str(path)], check=True)
+            with patch("song2me.metadata.send_acr_request", return_value={"status": {"code": 1001}}) as send:
+                recognize(path, {"host": "unused.invalid", "access_key": "", "access_secret": ""})
+            sample = send.call_args.args[3]
+        info = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-show_format", "-show_streams",
+                               "-of", "json", "pipe:0"], input=sample, capture_output=True, check=True).stdout
+        stream, = json.loads(info)["streams"]
+        self.assertEqual((stream["channels"], stream["sample_rate"]), (1, "16000"))
+        with self.subTest("privacy"):
+            self.assertNotIn(b"Private", info)
+            self.assertFalse(json.loads(info)["chapters"])
+        pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "pipe:1"],
+                             input=sample, capture_output=True, check=True).stdout
+        self.assertGreater(max(memoryview(pcm).cast("h")), 1000)
+
     def test_spotify_link_lookup_returns_fresh_metadata_without_using_audio(self):
         from song2me.metadata import lookup_spotify_link
         response = {"data": [{"name": "Somewhere Only We Know", "artists": [{"name": "Keane"}],

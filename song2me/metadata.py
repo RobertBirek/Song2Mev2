@@ -193,7 +193,8 @@ def recognize(path, credentials, *, start=0):
     sample = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-threads", "1",
          "-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,flac,mov",
-         "-ss", str(start), "-i", str(path), "-t", "10", "-vn", "-ac", "1", "-ar", "16000",
+         "-ss", str(start), "-i", str(path), "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
+         "-t", "10", "-ac", "1", "-ar", "16000",
          "-codec:a", "libmp3lame", "-f", "mp3", "pipe:1"],
         check=True, capture_output=True, timeout=30,
     ).stdout
