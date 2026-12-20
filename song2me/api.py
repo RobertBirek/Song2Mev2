@@ -319,9 +319,9 @@ def create_app(root: Path, password: str, static: Path | None = None):
                     await run_in_threadpool(target.write, chunk)
             if not size:
                 raise HTTPException(400, "Plik jest pusty.")
-            from .metadata import audio_duration, read_cover, read_tags
+            from .metadata import probe_upload, read_cover, read_tags
             try:
-                duration = await run_in_threadpool(audio_duration, folder / "original")
+                duration, probe = await run_in_threadpool(probe_upload, folder / "original")
             except (ValueError, subprocess.CalledProcessError) as error:
                 raise HTTPException(422, "Nie udało się odczytać ścieżki audio.") from error
             except (OSError, subprocess.TimeoutExpired) as error:
@@ -330,9 +330,9 @@ def create_app(root: Path, password: str, static: Path | None = None):
                 raise HTTPException(422, "Nagranie przekracza limit 10 minut.")
             metadata = None
             try:
-                tags = await run_in_threadpool(read_tags, folder / "original")
+                tags = read_tags(folder / "original", probe=probe)
                 metadata = SongMetadata(**tags).model_dump_json()
-                cover = await run_in_threadpool(read_cover, folder / "original")
+                cover = await run_in_threadpool(read_cover, folder / "original", probe=probe)
                 if cover:
                     (folder / "cover.jpg").write_bytes(cover)
             except Exception:

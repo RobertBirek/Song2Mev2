@@ -46,7 +46,7 @@ class ImportTest(unittest.TestCase):
     def test_publish_only_after_metadata(self):
         states = []
 
-        def tags(path):
+        def tags(path, *, probe):
             states.append(Store(self.root).find(path.parent.name)["status"])
             return {"title": "Test"}
 
@@ -55,6 +55,40 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(response.status_code, 202, response.text)
         self.assertEqual(states, ["uploading"])
         self.assertEqual(self.client.get("/api/projects").json()[0]["metadata"]["title"], "Test")
+
+    def test_import_reads_duration_tags_and_cover_in_one_probe(self):
+        source = self.root / "sample.mp3"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                        "-f", "lavfi", "-i", "color=blue:s=64x64:d=0.1",
+                        "-map", "0:a", "-map", "1:v", "-frames:v", "1", "-threads", "1",
+                        "-c:v", "mjpeg", "-disposition:v", "attached_pic",
+                        "-metadata", "title=Próba", "-metadata", "date=2026", str(source)], check=True)
+        probes = []
+        run = subprocess.run
+
+        def trace(args, **kwargs):
+            if args[0] == "ffprobe":
+                probes.append(args)
+            return run(args, **kwargs)
+
+        content = source.read_bytes()
+        with patch("subprocess.run", trace):
+            response = self.client.post("/api/projects", headers={"X-Filename": source.name}, content=content)
+        self.assertEqual(response.status_code, 202, response.text)
+        item, = self.client.get("/api/projects").json()
+        self.assertEqual(item["metadata"]["title"], "Próba")
+        self.assertEqual(item["metadata"]["release_date"], "2026")
+        self.assertTrue(item["has_cover"])
+        self.assertEqual((self.root / item["id"] / "original").read_bytes(), content)
+        self.assertEqual(len(probes), 1)
+
+    def test_container_with_only_video_is_not_an_audio_upload(self):
+        source = self.root / "video.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x64:d=1",
+                        "-c:v", "mpeg4", str(source)], check=True)
+        response = self.client.post("/api/projects", headers={"X-Filename": "video.m4a"}, content=source.read_bytes())
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(Store(self.root).list(), [])
 
     def test_low_disk_blocks_reservation(self):
         with patch("shutil.disk_usage") as usage:

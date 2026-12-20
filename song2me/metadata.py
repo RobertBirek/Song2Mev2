@@ -11,14 +11,25 @@ import urllib.request
 import urllib.parse
 
 
-def read_tags(path):
+def probe_upload(path):
+    # Inspect the container once. Only request tags that Song2Me actually imports.
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
-         "-format_whitelist", "wav,mp3,flac,mov", "-show_entries", "format_tags",
+         "-format_whitelist", "wav,mp3,flac,mov", "-show_entries",
+         "stream=codec_type,index:stream_disposition=attached_pic:format=duration:format_tags=title,artist,album,date",
          "-of", "json", str(path)],
         check=True, capture_output=True, timeout=15,
     )
-    tags = {key.lower(): str(value) for key, value in json.loads(result.stdout).get("format", {}).get("tags", {}).items()}
+    info = json.loads(result.stdout)
+    if not any(s.get("codec_type") == "audio" for s in info.get("streams", [])):
+        raise ValueError("Brak ścieżki audio.")
+    return checked_duration(info.get("format", {}).get("duration", 0)), info
+
+
+def read_tags(path, *, probe=None):
+    if probe is None:
+        _, probe = probe_upload(path)
+    tags = {key.lower(): str(value) for key, value in probe.get("format", {}).get("tags", {}).items()}
     return {
         "title": tags.get("title", "")[:255],
         "artist": tags.get("artist", "")[:255],
@@ -28,15 +39,11 @@ def read_tags(path):
     }
 
 
-def read_cover(path):
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
-         "-format_whitelist", "wav,mp3,flac,mov", "-select_streams", "v",
-         "-show_entries", "stream=index:stream_disposition=attached_pic", "-of", "json", str(path)],
-        check=True, capture_output=True, timeout=15,
-    )
-    streams = json.loads(probe.stdout).get("streams", [])
-    stream = next((item for item in streams if item.get("disposition", {}).get("attached_pic") == 1), None)
+def read_cover(path, *, probe=None):
+    if probe is None:
+        _, probe = probe_upload(path)
+    stream = next((item for item in probe.get("streams", []) if item.get("codec_type") == "video"
+                   and item.get("disposition", {}).get("attached_pic") == 1), None)
     if stream is None:
         return None
     image = subprocess.run(
@@ -170,10 +177,15 @@ def audio_duration(path, *, formats="wav,mp3,flac,mov", first_stream=False):
     info = json.loads(probe.stdout)
     if not info.get("streams"):
         raise ValueError("Brak ścieżki audio.")
-    duration = float(info.get("format", {}).get("duration", 0))
+    duration = info.get("format", {}).get("duration", 0)
     # Upload limits apply to the entire container. Recognition seeks on a:0.
     if first_stream and "duration" in info["streams"][0]:
-        duration = float(info["streams"][0]["duration"])
+        duration = info["streams"][0]["duration"]
+    return checked_duration(duration)
+
+
+def checked_duration(value):
+    duration = float(value)
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Niepoprawna długość nagrania.")
     return duration
