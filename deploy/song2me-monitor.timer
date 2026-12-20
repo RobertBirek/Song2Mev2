@@ -1,0 +1,10 @@
+[Unit]
+Description=Kontrola Song2Me co 5 minut
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
