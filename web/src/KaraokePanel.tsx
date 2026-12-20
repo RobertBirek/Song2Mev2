@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { VocalTiming } from "./audio";
 import { LineTiming } from "./LineTiming";
 import { alignVocals } from "./musicTiming";
+import { DraftNotice } from "./DraftNotice";
 import type { ProjectDraft } from "./useProjectDrafts";
 
 export type LyricWord = { text: string; start: number; end: number; line: number };
@@ -147,6 +148,11 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
       <div><span className="section-label">TEKST I EKRAN PUBLICZNOŚCI</span><h3>Karaoke</h3></div>
       <button type="button" className="primary" onClick={openDisplay}>Otwórz ekran karaoke</button>
     </div>
+    <DraftNotice {...edits.recovery} disabled={busy} restore={draft => {
+      edits.recovery.restore(draft);
+      setMessage("");
+      showPage(0);
+    }} />
     <p>Tekst jest propozycją: śpiew, chórki i cisza mogą powodować błędy. Sprawdź słowa i czasy przed występem.</p>
     <div className="karaoke-actions">
       <button type="button" disabled={busy || job?.status === "queued" || job?.status === "running"} onClick={() => void run(async () => {

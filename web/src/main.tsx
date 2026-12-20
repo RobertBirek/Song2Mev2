@@ -9,7 +9,7 @@ import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
-import type { Harmony } from "./harmony";
+import { clearProjectDrafts, harmonyDrafts, lyricDrafts, riffScope, writeDraft, type LocalDraft } from "./draftStorage";
 import { useProjectDrafts } from "./useProjectDrafts";
 import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
@@ -159,8 +159,8 @@ function App() {
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [exerciseVersion, setExerciseVersion] = useState(0);
   const [restoredExercise, setRestoredExercise] = useState<(ExerciseResume & { fragment: string; version: number }) | null>(null);
-  const lyrics = useProjectDrafts<LyricWord[]>(active?.id);
-  const harmony = useProjectDrafts<Harmony>(active?.id);
+  const lyrics = useProjectDrafts(active?.id, lyricDrafts);
+  const harmony = useProjectDrafts(active?.id, harmonyDrafts);
   const words = lyrics.value ?? active?.lyrics?.words ?? emptyLyrics;
   const [channelId, setChannelId] = useState<string | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
@@ -179,7 +179,7 @@ function App() {
   useLayoutEffect(() => { latestProjects.current = projects; }, [projects]);
   const pendingLoad = useRef<{ id: string; controller: AbortController } | null>(null);
   const engine = useRef<Player | null>(null);
-  const riffDrafts = useRef(new Map<string, RiffDraft>());
+  const riffDrafts = useRef(new Map<string, LocalDraft<RiffDraft>>());
   const pendingPractice = useRef<AbortController | null>(null);
   const context = useRef<AudioContext | null>(null);
   const audienceWindow = useRef<Window | null>(null);
@@ -447,8 +447,8 @@ function App() {
   }
 
   useEffect(() => {
-    if (!dirty && !lyrics.dirty && !harmony.dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
+      if (!dirty && !lyrics.dirty && !harmony.dirty && !riffDrafts.current.size) return;
       event.preventDefault();
       event.returnValue = true;
     };
@@ -842,6 +842,7 @@ function App() {
   async function cleanupRecordings(id: string) {
     // Only the tab performing cleanup may remove shared settings. A stale
     // editor can discover a deletion after the project has been restored.
+    if (!clearProjectDrafts(id)) setError("Nie udało się usunąć szkiców z pamięci przeglądarki.");
     try { localStorage.removeItem(studioKey(id)); } catch { /* Local storage is optional. */ }
     try {
       await clearTakes(id);
@@ -1354,7 +1355,9 @@ function App() {
                   const key = riffDraftKey(active.id, fragment, instrument, null);
                   const draft = riffDrafts.current.get(key);
                   if (draft) {
-                    riffDrafts.current.set(riffDraftKey(active.id, fragment, instrument, fragment.id), draft);
+                    const scope = riffScope(active.id, fragment, instrument, fragment.id);
+                    riffDrafts.current.set(riffDraftKey(active.id, fragment, instrument, fragment.id),
+                      writeDraft(scope, draft.value, draft));
                     riffDrafts.current.delete(key);
                   }
                 }

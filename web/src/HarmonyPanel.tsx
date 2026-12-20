@@ -3,6 +3,7 @@ import type { Buffers, TrackId } from "./audio";
 import { chordNames, guitarShape, editableChords, transpose } from "./harmony";
 import { Songbook, type SongbookControls } from "./Songbook";
 import { Stage, type StageControls } from "./Stage";
+import { DraftNotice } from "./DraftNotice";
 import type { Harmony } from "./harmony";
 import type { ProjectDraft } from "./useProjectDrafts";
 
@@ -200,14 +201,23 @@ export function HarmonyPanel({ projectId, edits, buffers, duration, time, semito
     undo: undo?.changes === changes ? () => moveMarker(selected, undo.time, true) : undefined,
   }), [selected, busy, valid, message, warning, error, changes, undo, draft, duration, request, path]);
 
+  const recovery = <DraftNotice {...edits.recovery} disabled={busy} restore={local => {
+    edits.recovery.restore(local);
+    setMessage("");
+    setWarning("");
+    setPicked(null);
+    setUndo(null);
+  }} />;
   return <>
     {stage && <Stage {...stage} changes={changes} ready={!!draft || !!error} error={stage.error || error}
       time={time} duration={duration} seek={seek} />}
+    {book && !editorOpen && recovery}
     {book && (draft ? <Songbook {...book} changes={changes} time={time} semitones={semitones} seek={seek}
       timing={timing} />
       : <p role="status">{error || "Wczytywanie śpiewnika…"}</p>)}
     {editorOpen && <section className="karaoke-panel" aria-label="Tonacja i akordy">
     <h3>Tonacja i akordy</h3>
+    {recovery}
     <p>Analiza jest propozycją. „—” oznacza brak rozpoznanego akordu. Chwyty są podane jako progi od najgrubszej do najcieńszej struny; × oznacza strunę pomijaną.</p>
     <div className="karaoke-actions">
       <button disabled={busy || !draft} onClick={analyze}>Rozpoznaj tonację i akordy</button>
