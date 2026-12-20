@@ -104,6 +104,7 @@ function downloadBlob(blob: Blob, name: string) {
 }
 
 const tempoBusy = "Ustawianie tempa…";
+const blockBusy = "Przygotowywanie ćwiczenia…";
 const views = {
   studio: { crumb: "STUDIO", title: "Twoje studio" },
   projects: { crumb: "PROJEKTY", title: "Twoje projekty" },
@@ -456,19 +457,44 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, lyrics.dirty, harmony.dirty]);
 
-  function openBlock(block: PracticeBlock, current: Mix) {
-    const { fragment, instrument } = block;
+  async function openBlock(block: PracticeBlock, current: Mix) {
+    const { fragment, instrument, tempo } = block;
+    const { semitones } = block.results[0];
     const player = engine.current!;
+    if (!riffBuffer(player.buffers, instrument) || fragment.start < 0 ||
+      fragment.end > player.duration || fragment.end - fragment.start < .05) {
+      throw new Error("Ten fragment lub instrument nie jest już dostępny w projekcie.");
+    }
+    pendingPractice.current?.abort();
+    const start = new AbortController();
+    pendingPractice.current = start;
+    setBusy(blockBusy);
+    start.signal.onabort = () => setBusy("Anulowanie ćwiczenia…");
+    const correction = await player.prepareTempo(tempo, semitones).finally(() => {
+      if (pendingPractice.current === start) pendingPractice.current = null;
+    });
+    if (start.signal.aborted || engine.current !== player) {
+      correction?.node.port.close();
+      return;
+    }
+    // The mixer is editable during preparation, but React may still show the previous project.
+    const latest = latestKaraoke.current;
+    const base = latest.active?.id === block.project && !latest.loadingProject ? latest.mix ?? current : current;
+    const updated = { ...base, start: fragment.start, end: fragment.end };
     player.stopPractice();
     player.pause(fragment.start);
-    history.edit({ ...current, start: fragment.start, end: fragment.end });
+    player.semitones = semitones;
+    player.setTempo(tempo, correction, updated, true);
+    history.edit(updated);
     setLoop(true);
-    setPlaying(false);
+    player.play(fragment.start, updated, true, tempoAt(updated.rhythm ?? defaultRhythm, fragment.start));
+    setPlaying(true);
     setTime(fragment.start);
     setSelectedFragment(fragment);
     setRestoredExercise(previous => ({ fragment: fragment.id, instrument, version: (previous?.version ?? 0) + 1,
-      guide: false, tempo: player.tempo, muted: [], solo: [] }));
+      guide: false, tempo, muted: [], solo: [] }));
     setRiffOpen(true);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".mixer-card .play-button")?.focus());
   }
 
   async function open(project: Project, target?: SetlistTarget | PracticeBlock | "groupA" | "all", nextConcert?: Concert) {
@@ -477,8 +503,8 @@ function App() {
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
     if (sameProject && !expand && project.refinement?.status === active?.refinement?.status) {
       if (target === "lyrics") setKaraokeOpen(true);
-      if (typeof target === "object" && mix) openBlock(target, mix);
       setView("studio");
+      if (typeof target === "object" && mix) await openBlock(target, mix);
       return;
     }
     engine.current?.pause();
@@ -507,8 +533,8 @@ function App() {
         engine.current.buffers = buffers;
         setTime(engine.current.time);
         setPlaying(false);
-        if (typeof target === "object") openBlock(target, mix);
         setView("studio");
+        if (typeof target === "object") return openBlock(target, mix);
         return;
       }
       const player = new Player(audio, buffers);
@@ -555,13 +581,14 @@ function App() {
         end: Math.min(saved?.end ?? player.duration, player.duration),
       };
       history.reset(initialMix, (sameProject && dirty) || limiter !== saved?.limiter);
-      if (typeof target === "object") openBlock(target, initialMix);
       const latest = latestProjects.current.find(item => item.id === project.id);
       setActive(latest ? { ...project, lyrics: latest.lyrics } : project);
       setView("studio");
+      if (typeof target === "object") return openBlock(target, initialMix);
     } catch (problem) {
       if (!controller.signal.aborted) throw problem;
     } finally {
+      // Returning the exercise promise without awaiting it here ends loading as soon as the mixer is ready.
       pendingLoad.current = null;
       setLoadingProject(null);
     }
@@ -774,6 +801,7 @@ function App() {
   function toggle() {
     const player = engine.current;
     if (!player || !mix) return;
+    if (busy === blockBusy) pendingPractice.current?.abort();
     if (playing) player.pause();
     else player.play(time, mix, loop);
     setTime(player.time);
@@ -1087,6 +1115,10 @@ function App() {
             }
           }} onLostPointerCapture={history.endDrag} onPointerCancel={history.endDrag} onPointerUpCapture={history.endDrag}>
             <div className="mixer-top"><div><span className="section-label">AKTYWNY PROJEKT</span><strong>{active.name}</strong></div><div className="mixer-meta"><span>{projectStems.length} ŚCIEŻKI</span>{active.model === "demucs_6s" && <span>HTDemucs 6s</span>}<span>WAV · 44.1 kHz</span><button onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects"); }}>Oryginał</button></div></div>
+            {busy === blockBusy && <div className="comparison-load">
+              <span>{busy}</span>
+              <button type="button" onClick={() => pendingPractice.current?.abort()}>Anuluj przygotowanie ćwiczenia</button>
+            </div>}
             {groupAOnly ? <div className="comparison-load">
               <span>Grupa A · 4 z 16 ścieżek. Do nagrywania i ćwiczeń z gitarą wczytaj pozostałe grupy
                 (około {Math.ceil(duration * 44100 * 8 * 12 / 1024 ** 2)} MiB).</span>

@@ -20,12 +20,15 @@ export type Result = {
   id: string; date: number; tempo: number; semitones: number; total: number; pitch: number; rhythm: number;
 };
 
+const coachTempos = [.6, .7, .8, .9, 1];
+// The coach also records 70% and 80%, which the mixer's manual selector cannot restore.
+const mixerTempos = [.6, .75, .9, 1];
+
 export function nextTempo(tempo: number, score: Result, hasSignal: boolean) {
   if (!hasSignal || !score.total) return tempo;
   const percent = 100 * Math.min(score.pitch, score.rhythm) / score.total;
-  const levels = [.6, .7, .8, .9, 1];
-  if (percent > 90) return levels.find(value => value > tempo) ?? 1;
-  if (percent < 70) return levels.filter(value => value < tempo).at(-1) ?? .6;
+  if (percent > 90) return coachTempos.find(value => value > tempo) ?? 1;
+  if (percent < 70) return coachTempos.filter(value => value < tempo).at(-1) ?? .6;
   return tempo;
 }
 
@@ -41,8 +44,19 @@ export function resultKey(project: string, fragment: string | null, instrument: 
 export function readResults(key: string): Result[] {
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? "[]");
-    if (Array.isArray(data)) return data.filter(r => r && typeof r.id === "string" &&
-      [r.date, r.tempo, r.semitones, r.total, r.pitch, r.rhythm].every(Number.isFinite)).slice(0, 30);
+    if (!Array.isArray(data)) return [];
+    const seen = new Set<string>();
+    return data.filter(r => r && typeof r.id === "string" && r.id.trim() &&
+      Number.isSafeInteger(r.date) && r.date > 0 && (mixerTempos.includes(r.tempo) || coachTempos.includes(r.tempo)) &&
+      Number.isInteger(r.semitones) && Math.abs(r.semitones) <= 6 &&
+      Number.isSafeInteger(r.total) && r.total > 0 &&
+      [r.pitch, r.rhythm].every(n => Number.isInteger(n) && n >= 0 && n <= r.total))
+      .sort((a, b) => b.date - a.date)
+      .filter(r => {
+        if (seen.has(r.id)) return false;
+        seen.add(r.id);
+        return true;
+      }).slice(0, 30);
   } catch { /* Local storage may be unavailable. */ }
   return [];
 }
@@ -57,7 +71,7 @@ export function clearResults(project: string, fragment?: string) {
 export type PracticeEntry = {
   project: string; title: string; fragment: Fragment; instrument: RiffInstrument; results: Result[];
 };
-export type PracticeBlock = PracticeEntry & { seconds: number; mastered: number };
+export type PracticeBlock = PracticeEntry & { seconds: number; mastered: number; tempo: number };
 
 export function hasResults(project: string) {
   try { return Object.keys(localStorage).some(key => key.startsWith(prefix(project))); }
@@ -66,15 +80,21 @@ export function hasResults(project: string) {
 
 export function dailyPlan(entries: PracticeEntry[]): PracticeBlock[] {
   const score = (r: Result) => Math.min(r.pitch, r.rhythm) / r.total;
-  const selected = entries.filter(e => e.results.length).sort((a, b) =>
-    score(a.results[0]) - score(b.results[0]) || a.results[0].date - b.results[0].date).slice(0, 3);
+  // Old results don't record signal quality. A pair of zeros may simply be silence.
+  const selected = entries.map(e => ({ ...e, results: e.results.filter(r => r.pitch || r.rhythm) }))
+    .filter(e => e.results.length).sort((a, b) =>
+      score(a.results[0]) - score(b.results[0]) || a.results[0].date - b.results[0].date).slice(0, 3);
   return selected.map(entry => {
-    let mastered = 0;
-    entry.results.forEach((result, i) => {
+    const last = entry.results[0];
+    const samePart = (r: Result) => r.total === last.total && r.semitones === last.semitones;
+    const masteredAt = entry.results.map((r, i) => {
       const previous = entry.results[i + 1];
-      if (previous?.tempo === result.tempo && score(previous) > .9 && score(result) > .9)
-        mastered = Math.max(mastered, result.tempo);
+      return previous?.tempo === r.tempo && samePart(previous) && samePart(r) &&
+        score(previous) > .9 && score(r) > .9 ? r.tempo : 0;
     });
-    return { ...entry, mastered, seconds: 900 / selected.length };
+    const tempo = masteredAt[0] ? mixerTempos.find(t => t > last.tempo) ?? 1
+      : mixerTempos.filter(t => t < last.tempo || (t === last.tempo && score(last) >= .7)).at(-1) ?? .6;
+    const results = entry.results.filter(r => samePart(r) && r.tempo === last.tempo);
+    return { ...entry, results, tempo, mastered: Math.max(...masteredAt), seconds: 900 / selected.length };
   });
 }
