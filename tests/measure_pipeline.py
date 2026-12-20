@@ -13,16 +13,18 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-import uvicorn
-from playwright.sync_api import sync_playwright
 
-from measure_separation import RATE, onair, power, read
+from measure_separation import RATE, lag_frames, onair, power, read
 from song2me.audio_validation import validate_tracks
 from song2me.store import STEMS, Store
+
+LAG_TOLERANCE_FRAMES = RATE // 1000  # 1 ms
 
 
 @contextmanager
 def local_app(root):
+    import uvicorn
+
     # Importing song2me.api in the production environment constructs an app
     # for /data. Only load it after checking the environment in main.
     from song2me.api import create_app
@@ -75,6 +77,24 @@ print(json.dumps(dict(decode_s=round(decoded-started, 3),
     return json.loads(out.splitlines()[-1])
 
 
+def check_stems(folder, mix, refs):
+    total = np.zeros(mix.shape, dtype=np.int32)
+    sdr = {}
+    lags = {}
+    for name in STEMS:
+        track = read(folder / f"{name}.wav", None)
+        total += track
+        lag = lag_frames(refs[name], track)
+        if lag is None:
+            raise AssertionError(f"{name}: no usable signal for lag measurement")
+        if abs(lag) > LAG_TOLERANCE_FRAMES:
+            raise AssertionError(f"{name}: lag {lag:+d} frames vs reference (limit ±{LAG_TOLERANCE_FRAMES})")
+        lags[name] = lag
+        sdr[name] = round(10 * np.log10(power(mix - refs[name]) / power(track - refs[name])), 2)
+    np.testing.assert_array_equal(total, mix)
+    return dict(sdr_improvement_db=sdr, lag_frames=lags, stem_sum_errors=0)
+
+
 def check_browser(page, root, source, model, image, mix, refs):
     store = Store(root)
     def button(name):
@@ -101,14 +121,7 @@ def check_browser(page, root, source, model, image, mix, refs):
     result = process(folder, model, image)
     validate_tracks(folder, STEMS, len(mix))
     store.update(project, "ready")
-    total = np.zeros(mix.shape, dtype=np.int32)
-    sdr = {}
-    for name in STEMS:
-        track = read(folder / f"{name}.wav", None)
-        total += track
-        sdr[name] = round(10 * np.log10(power(mix - refs[name]) / power(track - refs[name])), 2)
-    np.testing.assert_array_equal(total, mix)
-    result.update(frames=len(mix), model=model, sdr_improvement_db=sdr, stem_sum_errors=0)
+    result.update(check_stems(folder, mix, refs), frames=len(mix), model=model)
     print(json.dumps(result), flush=True)
 
     button("Otwórz mikser").wait_for()
@@ -143,6 +156,8 @@ def check_browser(page, root, source, model, image, mix, refs):
 
 
 def run(stems, model, image, width):
+    from playwright.sync_api import sync_playwright
+
     mix, refs = onair(stems, 0, seconds=None)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp) / "projects"

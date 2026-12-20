@@ -35,6 +35,34 @@ def power(signal):
     return max(float(np.mean(signal.astype(float) ** 2)), 1e-12)
 
 
+def lag_frames(reference, track):
+    """Peak stereo cross-correlation within ±100 ms. Positive means the track is late."""
+    if reference.shape != track.shape:
+        raise ValueError("Reference and track shapes differ")
+    if not len(reference):
+        return None
+    radius = RATE // 10
+    # Each second of the reference contributes once. Extend the track on both
+    # sides to retain pairs across block boundaries, then zero-pad for linear
+    # correlation. Bin radius + k compares reference[t] with track[t + k].
+    nfft = 1 << (2 * RATE + 2 * radius - 1).bit_length()
+    spectrum = np.zeros(nfft // 2 + 1, dtype=np.complex128)
+    ref_mean = reference.mean(axis=0)
+    track_mean = track.mean(axis=0)
+    for start in range(0, len(reference), RATE):
+        end = start + RATE
+        ref = reference[start:end] - ref_mean
+        samples = track[max(0, start - radius):end + radius] - track_mean
+        if start == 0:
+            samples = np.pad(samples, ((radius, 0), (0, 0)))
+        x = np.fft.rfft(ref, nfft, axis=0)
+        y = np.fft.rfft(samples, nfft, axis=0)
+        spectrum += (x.conj() * y).sum(axis=1)
+    correlation = np.fft.irfft(spectrum)[:2 * radius + 1]
+    peak = int(np.argmax(correlation))
+    return peak - radius if correlation[peak] > 0 else None
+
+
 def onair(folder, start, seconds=12):
     # OnAir Music Dataset v4-misc. Reconstruct the input from the stems to
     # keep the references independent of the mastering on the released mix.
@@ -127,6 +155,7 @@ def main():
             "peak_error_pcm": np.abs(diff).max(axis=0).tolist(),
             "rms_error_pcm": float(np.sqrt(np.mean(diff.astype(float) ** 2))),
             "sdr_improvement_db": improvements,
+            "lag_frames": {name: lag_frames(ref, stems[name]) for name, ref in references.items()},
             "vocals_relative_to_mix_db": None if args.onair else round(
                 10 * np.log10(power(stems["vocals"]) / power(original)), 2),
             "seconds": round(elapsed, 2),
