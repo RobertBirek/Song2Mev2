@@ -8,8 +8,12 @@ import "./stage.css";
 const tempos = [1, 0.9, 0.75, 0.6];
 const keys = Array.from({ length: 13 }, (_, i) => i - 6);
 const frets = Array.from({ length: 12 }, (_, i) => i);
+const previousKeys = ["PageUp", "ArrowLeft", "ArrowUp", "MediaTrackPrevious"];
+const nextKeys = ["PageDown", "ArrowRight", "ArrowDown", "MediaTrackNext"];
 export type Sound = { tempo: number; semitones: number; capo: number };
-export type Concert = Sound & { auto: boolean; count: boolean; size: number; autoplay: boolean };
+export type Concert = Sound & {
+  auto: boolean; count: boolean; size: number; autoplay: boolean; simple?: boolean; follow?: boolean;
+};
 export function readSound(id: string, tempo = 1, semitones = 0): Sound {
   try {
     const saved = JSON.parse(localStorage.getItem(`song2me-stage:${id}`) ?? "null");
@@ -35,8 +39,7 @@ export function Stage({ concert, title, project, words, playing, position, previ
   move, toggle, exit, cancel, update, changes, ready, time, duration, seek }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState("");
-  const [follow, setFollow] = useState(true);
-  const { tempo, semitones, capo, auto, count, size } = concert;
+  const { tempo, semitones, capo, auto, count, size, simple = false, follow = true } = concert;
   const sheet = useMemo(() => arrange(words, changes, semitones, capo), [words, changes, semitones, capo]);
   const current = currentIndex(sheet.markers, time);
   const upcoming = useMemo(() => sheet.markers.findIndex(m => m.index > current && !!m.chord), [sheet, current]);
@@ -45,6 +48,7 @@ export function Stage({ concert, title, project, words, playing, position, previ
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    element.focus();
     return () => element.close();
   }, []);
 
@@ -68,15 +72,21 @@ export function Stage({ concert, title, project, words, playing, position, previ
   }, [playing, time, duration, auto, next, busy, ready, toggle, move]);
 
   const pedal = useEffectEvent((e: KeyboardEvent) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (![" ", "PageUp", "PageDown", "ArrowLeft", "ArrowRight", "MediaPlayPause"].includes(e.key)) return;
-    if (e.target instanceof HTMLSelectElement && e.key.startsWith("Arrow")) return;
+    if (!dialog.current?.open || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.target instanceof HTMLElement) {
+      if (e.target.isContentEditable || e.target.closest("input, select, textarea")) return;
+      if (e.target.closest("button") && (e.key === " " || e.key === "Enter")) {
+        if (e.repeat) e.preventDefault();
+        return;
+      }
+    }
+    const direction = nextKeys.includes(e.key) ? 1 : previousKeys.includes(e.key) ? -1 : 0;
+    if (!direction && e.key !== " " && e.key !== "MediaPlayPause") return;
     e.preventDefault();
     e.stopPropagation();
     if (busy || e.repeat || !ready) return;
-    if (e.key === " " || e.key === "MediaPlayPause") toggle();
-    else if (e.key === "PageDown" || e.key === "ArrowRight") { if (next) move(1, playing); }
-    else if (previous) move(-1, playing);
+    if (!direction) toggle();
+    else if (direction > 0 ? next : previous) move(direction, playing);
   });
 
   useEffect(() => {
@@ -93,14 +103,19 @@ export function Stage({ concert, title, project, words, playing, position, previ
     } catch { setNotice("Pełny ekran jest niedostępny. Scena działa w oknie przeglądarki."); }
   }
 
-  return <dialog ref={dialog} className="stage" aria-label="Tryb sceniczny"
+  return <dialog ref={dialog} className="stage" data-simple={simple} aria-label="Tryb sceniczny"
+    onClick={e => {
+      // After a tap, return Space to the pedal. Tab users keep native button activation.
+      if (e.detail && e.target instanceof Element && e.target.closest("button")) e.currentTarget.focus({ preventScroll: true });
+    }}
     onCancel={e => { e.preventDefault(); if (cancel) cancel(); else if (!busy) exit(); }}>
     <header>
       <h2>{position && <small>{position} · </small>}{title}</h2>
+      <button aria-pressed={simple} disabled={!!busy} onClick={() => change({ simple: !simple })}>Widok uproszczony</button>
       <button onClick={fullscreen}>Pełny ekran</button>
       <button disabled={!!busy} onClick={exit}>Wyjdź</button>
     </header>
-    <div className="stage-options">
+    {!simple && <div className="stage-options">
       <label>Tempo <select aria-label="Tempo" value={tempo} disabled={playing || !!busy}
         onChange={e => change({ tempo: Number(e.target.value) })}>
         {tempos.map(t => <option key={t} value={t}>{t * 100}%</option>)}</select></label>
@@ -112,10 +127,10 @@ export function Stage({ concert, title, project, words, playing, position, previ
         {frets.map(n => <option key={n} value={n}>{n || "Brak"}</option>)}</select></label>
       <button aria-label="Zmniejsz tekst" disabled={size <= 20 || !!busy} onClick={() => change({ size: size - 4 })}>A−</button>
       <button aria-label="Powiększ tekst" disabled={size >= 72 || !!busy} onClick={() => change({ size: size + 4 })}>A+</button>
-      <label><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} />Przewijanie</label>
+      <label><input type="checkbox" checked={follow} disabled={!!busy} onChange={e => change({ follow: e.target.checked })} />Przewijanie</label>
       <label><input type="checkbox" checked={count} disabled={!!busy || playing} onChange={e => change({ count: e.target.checked })} />Odliczanie</label>
       {position && <label><input type="checkbox" checked={auto} disabled={!!busy} onChange={e => change({ auto: e.target.checked })} />Automatycznie dalej</label>}
-    </div>
+    </div>}
     <div className="stage-cues">
       <span>Teraz <b>{sheet.markers[current]?.chord || "—"}</b></span>
       <span>Następny <b>{sheet.markers[upcoming]?.chord || "—"}</b></span>
@@ -130,11 +145,18 @@ export function Stage({ concert, title, project, words, playing, position, previ
       : <FollowSheet sheet={sheet} time={time} current={current} next={upcoming} follow={follow}
           size={size} seek={seek} />}
     <footer>
-      {position && <button disabled={!previous || !!busy} onClick={() => move(-1, playing)}>Poprzedni</button>}
-      <button className="primary" disabled={!!busy || !ready} onClick={toggle}>{playing ? "Pauza" : "Graj"}</button>
-      <button disabled={!!busy} onClick={() => seek(0)}>Od początku</button>
-      {position && <button disabled={!next || !!busy} onClick={() => move(1, playing)}>Następny</button>}
-      <small>{next && `Dalej: ${next} · `}Spacja: graj / pauza · Page Up / Down: utwór</small>
+      {position && <div className="stage-next" aria-live="polite">
+        {next ? <>Dalej: <strong>{next}</strong></> : "Ostatni utwór"}
+      </div>}
+      <div className="stage-transport">
+        <button className="primary" disabled={!!busy || !ready} onClick={toggle}>{playing ? "Pauza" : "Graj"}</button>
+        <button disabled={!!busy} onClick={() => seek(0)}>Od początku</button>
+        {position && <>
+          <button disabled={!previous || !!busy} onClick={() => move(-1, playing)}>Poprzedni</button>
+          <button disabled={!next || !!busy} onClick={() => move(1, playing)}>Następny</button>
+        </>}
+      </div>
+      {!simple && <small>Spacja: graj / pauza{position && " · Page Up / Down lub strzałki: utwór"}</small>}
     </footer>
   </dialog>;
 }

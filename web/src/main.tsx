@@ -456,19 +456,41 @@ function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, lyrics.dirty, harmony.dirty]);
 
-  function openBlock(block: PracticeBlock, current: Mix) {
-    const { fragment, instrument } = block;
+  async function openBlock(block: PracticeBlock, current: Mix, signal?: AbortSignal) {
+    const { fragment, instrument, tempo } = block;
+    const { semitones } = block.results[0];
     const player = engine.current!;
+    if (!riffBuffer(player.buffers, instrument) || fragment.start < 0 ||
+      fragment.end > player.duration || fragment.end - fragment.start < .05) {
+      throw new Error("Ten fragment lub instrument nie jest już dostępny w projekcie.");
+    }
+    pendingPractice.current?.abort();
+    const start = new AbortController();
+    pendingPractice.current = start;
+    const correction = await player.prepareTempo(tempo, semitones).finally(() => {
+      if (pendingPractice.current === start) pendingPractice.current = null;
+    });
+    if (start.signal.aborted || signal?.aborted || engine.current !== player) {
+      correction?.node.port.close();
+      return;
+    }
+    // The existing mixer stays editable while the tempo processor is preparing.
+    const base = signal ? current : latestKaraoke.current.mix ?? current;
+    const updated = { ...base, start: fragment.start, end: fragment.end };
     player.stopPractice();
     player.pause(fragment.start);
-    history.edit({ ...current, start: fragment.start, end: fragment.end });
+    player.semitones = semitones;
+    player.setTempo(tempo, correction, updated, true);
+    history.edit(updated);
     setLoop(true);
-    setPlaying(false);
+    player.play(fragment.start, updated, true, tempoAt(updated.rhythm ?? defaultRhythm, fragment.start));
+    setPlaying(true);
     setTime(fragment.start);
     setSelectedFragment(fragment);
     setRestoredExercise(previous => ({ fragment: fragment.id, instrument, version: (previous?.version ?? 0) + 1,
-      guide: false, tempo: player.tempo, muted: [], solo: [] }));
+      guide: false, tempo, muted: [], solo: [] }));
     setRiffOpen(true);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".mixer-card .play-button")?.focus());
   }
 
   async function open(project: Project, target?: SetlistTarget | PracticeBlock | "groupA" | "all", nextConcert?: Concert) {
@@ -477,8 +499,8 @@ function App() {
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
     if (sameProject && !expand && project.refinement?.status === active?.refinement?.status) {
       if (target === "lyrics") setKaraokeOpen(true);
-      if (typeof target === "object" && mix) openBlock(target, mix);
       setView("studio");
+      if (typeof target === "object" && mix) await openBlock(target, mix);
       return;
     }
     engine.current?.pause();
@@ -507,8 +529,8 @@ function App() {
         engine.current.buffers = buffers;
         setTime(engine.current.time);
         setPlaying(false);
-        if (typeof target === "object") openBlock(target, mix);
         setView("studio");
+        if (typeof target === "object") await openBlock(target, mix, controller.signal);
         return;
       }
       const player = new Player(audio, buffers);
@@ -555,10 +577,10 @@ function App() {
         end: Math.min(saved?.end ?? player.duration, player.duration),
       };
       history.reset(initialMix, (sameProject && dirty) || limiter !== saved?.limiter);
-      if (typeof target === "object") openBlock(target, initialMix);
       const latest = latestProjects.current.find(item => item.id === project.id);
       setActive(latest ? { ...project, lyrics: latest.lyrics } : project);
       setView("studio");
+      if (typeof target === "object") await openBlock(target, initialMix, controller.signal);
     } catch (problem) {
       if (!controller.signal.aborted) throw problem;
     } finally {

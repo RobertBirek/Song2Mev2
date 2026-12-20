@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { dailyPlan, hasResults, readResults, resultKey, type PracticeBlock, type PracticeEntry } from "./riffProgress";
+import { dailyPlan, hasResults, readResults, resultKey, type PracticeBlock, type PracticeEntry, type Result } from "./riffProgress";
 import type { Fragment } from "./SavedFragments";
 import "./dailyPractice.css";
 
@@ -9,23 +9,37 @@ type Props = {
   start: (block: PracticeBlock) => void;
 };
 
-function Trend({ results }: PracticeEntry) {
+function metric(field: "pitch" | "rhythm", last: Result, previous?: Result) {
+  const percent = Math.round(100 * last[field] / last.total);
+  if (!previous) return `${percent}%`;
+  const delta = Math.round(100 * (last[field] - previous[field]) / last.total);
+  return `${percent}% (${delta ? `${delta > 0 ? "+" : "−"}${Math.abs(delta)} p.p.` : "bez zmian"})`;
+}
+
+function Trend({ results }: Pick<PracticeEntry, "results">) {
+  const [last, previous] = results;
   const rows = results.slice().reverse();
-  return <svg viewBox="0 0 300 78" role="img" aria-label="Wysokość, rytm i tempo od najstarszej próby">
-    <path d="M4 5H296M4 39H296M4 73H296" stroke="var(--line)" />
-    {(["pitch", "rhythm", "tempo"] as const).map((field, i) => {
-      const points = rows.map((r, index) => {
-        const x = rows.length === 1 ? 150 : 4 + index * 292 / (rows.length - 1);
-        const y = 73 - 68 * (field === "tempo" ? r.tempo : r[field] / r.total);
-        return { x, y };
-      });
-      return <g key={field} stroke={["var(--teal)", "var(--accent)", "#eeaa7d"][i]}>
-        <polyline fill="none" strokeWidth="2" strokeDasharray={i === 2 ? "5 4" : undefined}
-          points={points.map(p => `${p.x},${p.y}`).join(" ")} />
-        {points.map((p, index) => <circle key={index} cx={p.x} cy={p.y} r="2" fill="var(--panel)" />)}
-      </g>;
-    })}
-  </svg>;
+  return <>
+    <small>Tempo próby: {Math.round(last.tempo * 100)}%
+      {last.semitones !== 0 && ` · Transpozycja: ${last.semitones > 0 ? "+" : ""}${last.semitones}`}</small>
+    {previous ? <svg viewBox="0 0 300 78" role="img" aria-label="Wysokość i rytm od najstarszej porównywalnej próby">
+      <path d="M4 5H296M4 39H296M4 73H296" stroke="var(--line)" />
+      {(["pitch", "rhythm"] as const).map(field => {
+        const points = rows.map((r, index) => ({
+          x: 4 + index * 292 / (rows.length - 1), y: 73 - 68 * r[field] / r.total,
+        }));
+        return <g key={field} stroke={field === "pitch" ? "var(--teal)" : "var(--accent)"}>
+          <polyline fill="none" strokeWidth="2" strokeDasharray={field === "rhythm" ? "5 4" : undefined}
+            points={points.map(p => `${p.x},${p.y}`).join(" ")} />
+          {points.map((p, index) => <circle key={index} cx={p.x} cy={p.y} r="2" fill="var(--panel)" />)}
+        </g>;
+      })}
+    </svg> : <p>Brak porównywalnej próby. Trend pojawi się po dwóch próbach w tych samych warunkach.</p>}
+    <div className="daily-scores">
+      <span>Wysokość {metric("pitch", last, previous)}</span>
+      <span>Rytm {metric("rhythm", last, previous)}</span>
+    </div>
+  </>;
 }
 
 export function DailyPractice({ projects, request, start }: Props) {
@@ -66,16 +80,20 @@ export function DailyPractice({ projects, request, start }: Props) {
     {!blocks ? <p>Wczytywanie prób…</p> : !blocks.length ?
       <p>Wybierz zapisany fragment w studiu i nagraj próbę w panelu „Trener riffu”. Plan korzysta z wyników w tej przeglądarce.</p>
       : <>
-        <p>Najpierw słabsze wyniki. Dwie kolejne próby powyżej 90% na tym samym poziomie potwierdzają opanowanie tempa.</p>
+        <p>Najpierw trudniejsze fragmenty. Porównujemy próby z tym samym tempem, tonacją i liczbą nut.
+          Po dwóch kolejnych wynikach powyżej 90% proponujemy szybsze tempo. Pętla ruszy po czterech uderzeniach.</p>
         <div>{blocks.map(block => {
           const last = block.results[0];
           return <article key={`${block.project}:${block.fragment.id}:${block.instrument}`} data-seconds={block.seconds}>
             <small>{block.title} · {block.instrument === "bass" ? "Bas" : "Gitara"}</small>
             <h4>{block.fragment.name} · {Math.floor(block.seconds / 60)} min {block.seconds % 60 ? "30 s" : ""}</h4>
-            <Trend {...block} />
-            <div><span>Wysokość {Math.round(100 * last.pitch / last.total)}%</span> · <span>Rytm {Math.round(100 * last.rhythm / last.total)}%</span> · <span>Tempo {Math.round(last.tempo * 100)}%</span></div>
-            <p>Opanowane tempo: {block.mastered ? `${Math.round(block.mastered * 100)}%` : "jeszcze nieustalone"}</p>
-            <button onClick={() => start(block)}>Ćwicz</button>
+            <Trend results={block.results} />
+            <strong>{last.pitch < last.rhythm ? "Popracuj nad wysokością dźwięków. Zagraj każdą nutę osobno."
+              : last.rhythm < last.pitch ? "Popracuj nad rytmem. Wystukaj wejścia przed zagraniem partii."
+              : last.pitch === last.total ? "Utrzymaj czyste dźwięki i równy rytm."
+              : "Poćwicz wysokość i rytm. Najpierw wystukaj rytm, potem dodaj nuty."}</strong>
+            <small>Opanowane tempo: {block.mastered ? `${Math.round(block.mastered * 100)}%` : "jeszcze nieustalone"}</small>
+            <button className="primary" onClick={() => start(block)}>Ćwicz w pętli · {Math.round(block.tempo * 100)}%</button>
           </article>;
         })}</div>
       </>}

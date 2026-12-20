@@ -83,6 +83,7 @@
 .setlist-entries li > button[aria-current="true"] { border-color: #aab8f8; }
 .setlist-entries .setlist-controls { display: inline-flex; margin-top: 4px; }
 .studio-view > .setlist-controls { margin: 12px 0; }
+.studio-view > .setlist-controls span { overflow-wrap: anywhere; }
 .comparison-load, .export-progress {
   display: flex;
   align-items: center;
@@ -185,10 +186,10 @@
 .effects-heading input{accent-color:var(--teal);height:18px;width:18px;margin:0}
 .effects-heading small,.mix-effects p{color:var(--muted)}
 .eq-select{margin:8px 0 12px}
-.eq-select select{max-width:100%;min-height:40px;padding:5px 8px}
+.eq-select select{max-width:100%;min-height:44px;padding:5px 8px}
 .eq-bands{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));max-width:650px;margin:auto;padding:12px 0;background:linear-gradient(var(--line),var(--line)) center / 90% 1px no-repeat,var(--bg);border:1px solid var(--line);border-radius:10px}
 .eq-bands label{display:grid;justify-items:center;gap:6px;font-size:.81rem;font-variant-numeric:tabular-nums}
-.eq-bands input[type=range]{writing-mode:vertical-lr;direction:rtl;accent-color:var(--teal);height:112px;width:40px;cursor:pointer;margin:0;touch-action:none}
+.eq-bands input[type=range]{writing-mode:vertical-lr;direction:rtl;accent-color:var(--teal);height:112px;width:44px;cursor:pointer;margin:0;touch-action:none}
 .mix-effects p{font-size:.8rem;margin:10px 0}
 @media(max-width:600px){.mix-effects{padding:6px 12px}.eq-bands label{font-size:.69rem}.eq-select label{flex-wrap:wrap}}
 .tempo-map{padding:10px 0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
@@ -204,16 +205,19 @@
 .audition button { margin: 4px 6px 4px 0; min-height: 44px; }
 .audition button[aria-pressed=true] { color: #101522; background: var(--teal); }
 
+.mixer-card button, .mixer-card input[type=range], .studio-view > .practice-tempo select { min-height: 44px; }
+.mixer-card .track-controls { row-gap: 2px; padding-block: 8px; }
+.mixer-card input[type=range] { margin-block: 0; }
 @media (max-width: 700px) {
   .mixer-card .track { grid-template-columns: min(48%, 200px) minmax(0, 1fr); }
   .mixer-card .timeline-header { grid-template-columns: min(48%, 200px) minmax(0, 1fr); padding-inline: 0; }
   .mixer-card .timeline-header > span { padding-left: 10px; }
   .mixer-card .track-controls { min-width: 0; }
   .mixer-card .gain { gap: 4px; }
-  .mixer-card .gain input { flex: 1; min-width: 0; height: 36px; margin: 0; }
+  .mixer-card .gain input { flex: 1; min-width: 0; margin: 0; }
   .mixer-card .track-buttons { gap: 8px; }
   .mixer-card .transport { padding: 8px; gap: 6px; background: var(--panel); border-top: 1px solid var(--line); }
-  .mixer-card .transport > input { order: 0; flex: 1; min-width: 60px; height: 40px; }
+  .mixer-card .transport > input { order: 0; flex: 1; min-width: 60px; }
   .mixer-card .loop { width: 100%; justify-content: center; }
   .mixer-card .loop button { min-height: 44px; }
   .mixer-card .loop-label { display: none; }

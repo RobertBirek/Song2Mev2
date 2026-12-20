@@ -3,7 +3,7 @@ dialog.stage {
   position:fixed;inset:0;margin:0;border:0;box-sizing:border-box;
   width:100vw;height:100dvh;max-width:none;max-height:none;
   padding:clamp(10px,2vw,32px);background:#090f1a;color:#ecf2fa;
-  font-variant-numeric:tabular-nums;overflow:auto;
+  font-variant-numeric:tabular-nums;overflow:auto;overflow-wrap:anywhere;
 }
 .stage[open] {display:flex;flex-direction:column;gap:12px}
 .stage::backdrop {background:#090f1a}
@@ -11,10 +11,12 @@ dialog.stage {
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;
 }
 .stage header,.stage footer,.stage-options,.stage-cues {flex:none}
+.stage header button,.stage-options :is(button,label,select),.stage footer button {min-width:44px;min-height:44px}
+.stage header button[aria-pressed=true] {border-color:var(--teal);color:var(--teal);background:#193433}
 .stage h2 {flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:600 clamp(18px,2vw,30px) "Space Grotesk",sans-serif}
 .stage small,.stage label,.stage-cues {color:#b6c4da}
 .stage-options,.stage-cues {gap:8px 18px;font-size:.9rem}
-.stage input {accent-color:var(--teal)}
+.stage input {accent-color:var(--teal);width:18px;height:18px;margin:0}
 .stage select {background:#152135;color:inherit;padding:7px;border:1px solid #41506b;border-radius:6px}
 .stage-cues span {display:flex;align-items:center;gap:10px}
 .stage-cues b {font:700 clamp(26px,4vw,60px)/1 "Space Grotesk",sans-serif;color:var(--teal)}
@@ -28,7 +30,14 @@ dialog.stage {
 .stage .sheet-lines .sheet-chord,.stage .sheet-lines .sheet-rest {font-size:.77em}
 .stage .sheet-lines .singing .sheet-word {color:#091422;background:var(--teal)}
 .stage .sheet-lines .sheet-chord.next {color:#e1c66c}
-.stage footer {border-top:1px solid #334053;padding-top:10px}
+.stage footer {border-top:1px solid #334053;padding-top:10px;margin-top:auto}
+.stage-next {width:100%;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.35em;
+  color:#e1c66c;font:600 clamp(16px,1.6vw,24px)/1.2 "Space Grotesk",sans-serif}
+.stage-next strong {color:#eef3fc;max-height:3.6em;overflow:auto}
+.stage-transport {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.stage[data-simple=true] .stage-transport {width:100%}
+.stage[data-simple=true] .stage-transport button {min-height:clamp(60px,10dvh,100px);font-size:clamp(1rem,2vw,1.65rem)}
+.stage[data-simple=true] .stage-cues b {font-size:clamp(32px,6vw,72px)}
 .stage-count {position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;
   color:#e1c66c;background:#090f1af5;border:3px solid;border-radius:50%;
   font:700 18vmin/1 "Space Grotesk",sans-serif;width:30vmin;height:30vmin;display:grid;place-items:center}
@@ -39,4 +48,11 @@ dialog.stage {
   .stage-options,.stage-cues,.stage footer {gap:5px 9px}
   .stage label,.stage-cues span {gap:4px}
   .stage footer small {display:none}
+}
+@media(max-width:700px) {
+  .stage h2 {flex-basis:100%}
+  .stage header {gap:5px}
+  .stage header button {flex:auto}
+  .stage-transport {width:100%;grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .stage[data-simple=true] .stage-transport button {min-height:60px}
 }
