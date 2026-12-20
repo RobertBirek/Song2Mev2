@@ -16,7 +16,13 @@ Podczas przygotowywania miksu WAV lub paczki ZIP z setlistą możesz wybrać **A
 
 ### Synchronizacja karaoke
 
-Edytor pokazuje po 50 słów. Lista **Zakres słów** przenosi do wybranej części, a **Zapisz tekst** zapisuje wszystkie strony. Po zamknięciu panelu lub zmianie utworu szkice tekstu i akordów pozostają w tej karcie osobno dla każdego projektu. Przed odświeżeniem strony lub zamknięciem karty wybierz **Zapisz tekst** i **Zapisz akordy**. Odtwarzacz HTML i plik LRC w paczce setlisty korzystają z tej samej zapisanej wersji tekstu.
+Edytor pokazuje po 50 słów. Lista **Zakres słów** przenosi do wybranej części, a **Zapisz tekst** zapisuje wszystkie strony. Odtwarzacz HTML i plik LRC w paczce setlisty korzystają z tej samej zapisanej wersji tekstu.
+
+Przeglądarka zachowuje lokalne szkice tekstu, akordów i tabulatur. Po ponownym otwarciu projektu wejdź do właściwego edytora. Sprawdź datę i podgląd, potem wybierz **Przywróć szkic** lub **Odrzuć szkic**. Przywrócenie zmienia zawartość edytora. Dopiero przyciskiem zapisu wyślesz daną wersję do projektu.
+
+W panelu **Nuty i tabulatura** wybierz ten sam instrument i fragment lub cały utwór. Jeśli pętla A–B nie miała nazwy, użyj **Wybierz zakres szkicu**. Przycisk odtworzy granice i wybierze instrument. Następnie możesz przywrócić tabulaturę.
+
+W kilku kartach możesz mieć różne szkice tego samego utworu. Aplikacja nie łączy ich automatycznie. Kopie pozostają w tym profilu przeglądarki, poza kopią zapasową serwera. Jeśli widzisz ostrzeżenie o braku miejsca lub dostępu do pamięci, zapisz zmiany w projekcie przed zamknięciem karty. Wyczyszczenie danych witryny usuwa lokalne kopie.
 
 W panelu **Karaoke** wybierz **Dopasuj do wokalu**. Jeśli co najmniej trzy wejścia po pauzach wskazują zgodne przesunięcie, edytor zaproponuje przesunięcie całego tekstu do 1,5 s w obie strony. Osobno sprawdzi granice słów w zakresie 0,25 s. Przy ciągłym śpiewie i powtarzalnych frazach wskazanie właściwej granicy może wymagać ręcznej korekty.
 
@@ -47,7 +53,17 @@ Otwórz gotowy utwór w studiu i wybierz **Tryb sceniczny**. Jeśli korzystasz z
 
 W pauzie ustaw tempo i transpozycję w półtonach. Kapodaster zmienia wyświetlane chwyty. Przeglądarka zapamiętuje te trzy ustawienia osobno dla każdego projektu. Przy pierwszym wejściu scena przejmuje tempo i transpozycję miksera. Odliczanie to cztery uderzenia przed startem od początku utworu, zgodnie z BPM miksera (domyślnie 120) i wybranym tempem. Wznowienie w środku utworu jest natychmiastowe.
 
-Pedał Bluetooth powinien działać jak klawiatura: **spacja** włącza lub wstrzymuje podkład, **Page Up / Page Down** wybiera poprzedni lub następny gotowy utwór aktywnej setlisty. **Automatycznie dalej** po zakończeniu utworu wczytuje i uruchamia następny, a po ostatnim zatrzymuje odtwarzanie. Przed występem zapisz zmiany miksu, tekstu i akordów. **Wyjdź** zatrzymuje odsłuch i wraca do studia.
+Włącz **Widok uproszczony**, aby schować ustawienia i powiększyć przyciski oraz akordy. Nad przyciskami odczytasz tytuł następnego utworu setlisty. Aby zmienić ustawienia, naciśnij **Widok uproszczony** ponownie.
+
+Jeśli pedał działa jak klawiatura, wybierz poza polami formularza jeden z tych skrótów:
+
+| Działanie | Klawisze |
+|---|---|
+| Graj / pauza | spacja lub klawisz multimedialny odtwarzania |
+| Poprzedni utwór | Page Up, ←, ↑ lub poprzedni utwór na klawiaturze multimedialnej |
+| Następny utwór | Page Down, →, ↓ lub następny utwór na klawiaturze multimedialnej |
+
+Przytrzymanie klawisza zmienia utwór tylko raz. Sprawdź pedał przed występem: system może przechwycić przyciski multimedialne. **Automatycznie dalej** po zakończeniu utworu wczytuje i uruchamia następny, a po ostatnim zatrzymuje odtwarzanie. Przed występem zapisz zmiany miksu, tekstu i akordów. **Wyjdź** zatrzymuje odsłuch i wraca do studia.
 
 ### Asystent gitarzysty
 
@@ -68,6 +84,20 @@ Wybierz **Offline** lub otwórz aplikację bez sieci. Możesz odtwarzać gotowy 
 3. Dla każdej ścieżki ustaw głośność, panoramę i efekty: barwę wysokich tonów, pogłos oraz kompresor. Kliknij **Odsłuchaj miks**. Przy dłuższych nagraniach przygotowanie odsłuchu może potrwać. Ścieżki, efekty, zakres, tempo i tonacja są zapamiętywane w tej przeglądarce. Po zmianie ustawień miksera możesz je przenieść do studia przyciskiem **Użyj bieżącego zakresu, tempa i tonacji miksera**. Poziomy podkładu i Master zawsze pochodzą z miksera. **Usuń z miksu** pozostawia nagranie na liście podejść.
 4. Aby dograć kolejną partię, załóż słuchawki, wybierz wokal lub gitarę i kliknij **Dograj do miksu**. Usłyszysz dotychczasowe ścieżki, a nowe podejście zapisze tylko mikrofon. Po nagraniu zapisz je i dodaj do miksu.
 5. **Pobierz wykonanie WAV** eksportuje miks stereo 44,1 kHz, 16 bitów w wybranym zakresie. Nagrania i efekty są przetwarzane lokalnie.
+
+**Montaż.** Przy każdej partii wpisz **Początek (s)** i **Koniec (s)** na osi utworu, z dokładnością do trzech miejsc po przecinku. Zatwierdź przez Enter lub wyjście z pola. Esc przywraca ostatnią wartość, a **Cofnij cięcie** przywraca całą partię. Cięcie dotyczy odsłuchu, dogrywki i eksportu. Zachowujesz całe nagranie. Aktywna partia nadal zastępuje oryginał w całym wybranym zakresie miksu.
+
+Jeśli po przesunięciu mikrofonu wycinek nie zawiera żadnych próbek, studio pomija tę partię. Jeśli zapis cięcia jest uszkodzony, odsłuch tej partii wymaga użycia **Przywróć całe nagranie**. Przed kolejnym eksportem ustaw ponownie granice.
+
+**Porównanie.** Klikaj **Solo** przy kolejnych podejściach. Zależnie od ustawienia **Dodaj podkład** usłyszysz wybraną partię z muzyką lub sam mikrofon. Solo nie zmienia eksportu ani ustawień wyciszenia. **Wyrównaj głośność podejść** dobiera poziom z zachowanego fragmentu każdego nagrania (cel −18 dBFS RMS, szczyt do −1 dBFS, wzmocnienie do +18 dB). Efekty i suma ścieżek mogą podnieść poziom końcowy. Odznacz opcję, aby wrócić do ręcznych poziomów.
+
+### Plan ćwiczeń na 15 minut
+
+Zapisz fragment i wykonaj próbę w trenerze riffów. W **Ćwiczeniach** znajdziesz do trzech fragmentów, zaczynając od najtrudniejszego. Wykres pokazuje trafienia wysokości i rytmu dla tego samego fragmentu, instrumentu, tempa, transpozycji i liczby nut. Po zmianie nut bez zmiany ich liczby wcześniejsze wyniki mogą dotyczyć poprzedniej wersji. Próby z zerem w obu ocenach mogą oznaczać ciszę i nie wpływają na plan.
+
+Jeśli słabszy wynik spadnie poniżej 70%, dostaniesz propozycję wolniejszego tempa, o ile mikser je oferuje. Po dwóch kolejnych porównywalnych próbach powyżej 90% w obu ocenach możesz przyspieszyć. **Ćwicz w pętli** otwiera tabulaturę, ustawia granice A–B i transpozycję ostatniej próby. Po czterech uderzeniach odliczania ruszy pętla z proponowanym tempem.
+
+Po wczytaniu utworu możesz wybrać **Anuluj przygotowanie ćwiczenia**. Mikser pozostanie otwarty, a pętla nie wystartuje. Przeglądarka może jeszcze przez chwilę kończyć przygotowanie zmiany tempa.
 
 ### Nauczyciel gitary
 
@@ -186,9 +216,13 @@ python3 -B -c 'from deploy.backup import verify, Path; import sys; print(verify(
 
 ## Wersje i stan usług
 
+[Monitor hosta](docs/monitoring.md) co pięć minut sprawdza kontenery, kolejkę, wolne miejsce i stan kopii lokalnej oraz S3. Ostatnie wyniki odczytasz przez `journalctl -u song2me-monitor.service -n 20 --no-pager`. Alarmy trafiają do dziennika systemowego.
+
 Lokalny plik `.env` w katalogu Compose może przechowywać aktywny tag `SONG2ME_VERSION` i flagę `SONG2ME_EXTENDED_HARMONY`. Uaktualnij tag po sprawdzeniu wdrożenia, żeby kolejne polecenia Compose wskazywały działającą wersję.
 
-Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W czystym katalogu ustaw `export SONG2ME_VERSION=$(git rev-parse --short=12 HEAD)` przed budowaniem i uruchamianiem Compose. Zachowaj tag oraz ustawienia wdrożenia (w tym `SONG2ME_EXTENDED_HARMONY`) dla kolejnych poleceń. Domyślne `latest` służy do pracy lokalnej. Do powrotu do wcześniejszych obrazów ustaw ich tag i użyj `docker compose up -d --no-build --pull never --wait` po sprawdzeniu zgodności bazy.
+Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W czystym katalogu ustaw `export SONG2ME_VERSION=$(git rev-parse --short=12 HEAD)` przed budowaniem i uruchamianiem Compose. Zachowaj tag oraz ustawienia wdrożenia (w tym `SONG2ME_EXTENDED_HARMONY`) dla kolejnych poleceń. Domyślne `latest` służy do pracy lokalnej.
+
+Przed wycofaniem wydania sprawdź zgodność bazy serwera, IndexedDB i ustawień studia w przeglądarce. Interfejs sprzed wprowadzenia montażu może odtworzyć lub wyeksportować całą partię mimo zapisanego cięcia. Użyj sprawdzonego obrazu awaryjnego z obsługą cięć. Jeśli ID obrazu workera pozostaje to samo, po ustawieniu właściwego tagu wymień samo API: `docker compose up -d --no-build --pull never --no-deps --wait api`. Na urządzeniach muzyków odśwież starsze karty przed edycją i pobieraniem miksów.
 
 `docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Worker w spoczynku co 30 sekund odnawia sygnał aktywności w pliku blokady. Kontrola wymaga zajętej blokady i sygnału ważnego przez 90 sekund. Na czas obliczeń worker wydłuża ten okres o limit zadania.
 
@@ -196,7 +230,9 @@ Jeżeli sygnał pozostaje nieważny przez kolejne 120 sekund, wewnętrzny wątek
 
 ## Weryfikacja
 
-Wymagane: Node 22, Python 3.12, FFmpeg z ffprobe, pakiety z `requirements.txt`, `httpx`, `playwright` i Chromium (`python3 -m playwright install chromium`). Trzy testy obliczeń wymagają też CPU PyTorch i NumPy. Wersje i kompletne polecenia znajdują się w `.github/workflows/checks.yml`.
+[Raport z 20 grudnia 2026](docs/jakosc-2026-12-20.md) zawiera porównanie modeli na nagraniach OnAir, test importu i eksportu WAV, pomiary API, wyniki kontroli kopii oraz instrukcję powtórzenia pomiarów.
+
+Wymagane: Node 22, Python 3.12, FFmpeg z ffprobe, Restic, pakiety z `requirements.txt`, `httpx`, `playwright` i Chromium (`python3 -m playwright install chromium`). Testy obliczeń wymagają też CPU PyTorch i NumPy. Wersje i kompletne polecenia znajdują się w `.github/workflows/checks.yml`.
 
 ```sh
 npm --prefix web ci
