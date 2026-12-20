@@ -1,0 +1,25 @@
+[Unit]
+Description=Song2Me - kontrola kontenerów, kolejki, miejsca i kopii
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/song2me
+ExecStart=/usr/bin/python3 -B -E -s -m deploy.monitor
+RuntimeDirectory=song2me-monitor
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=50s
+Nice=10
+CPUQuota=50%
+MemoryMax=256M
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/opt/song2me/.secrets -/opt/song2me/.env -/etc/song2me
+NoNewPrivileges=yes
