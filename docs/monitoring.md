@@ -31,7 +31,9 @@ Przykład: `Song2Me: OK; running=1 queued=2 failed=1`. Kod `0` oznacza brak alar
 - **Oczekiwanie:** przy zajętym workerze kolejne zadania mogą czekać. Alarm pojawia się, gdy to samo zadanie pozostaje `queued` przez co najmniej 15 min obserwacji bez `running`. To trzy odstępy kontroli przy zwykłym sprawdzaniu kolejki przez workera co 2 s. Zmiana zadania lub przerwa w obserwacjach dłuższa niż 12 min (dwa odstępy z zapasem) rozpoczyna pomiar od nowa.
 - **Nieudane zadania:** `failed` podaje liczbę zapisanych niepowodzeń. Pierwszy odczyt ustala stan odniesienia. Nowo zauważony błąd wywołuje alarm raz. Z dziennika odczytasz go także po powrocie monitora do `OK`.
 - **Miejsce:** utrzymuj co najmniej 8 GiB wolnego na każdym systemie plików z wolumenem projektów, lokalnym repozytorium Restic i katalogami roboczymi obu kopii. Sama rezerwa nie gwarantuje miejsca na dane kolejnej kopii.
-- **Systemd:** sprawdź aktywność `song2me-backup.timer`, wynik `song2me-backup.service` i `song2me-s3.service` oraz powiązanie `OnSuccess` między nimi. Monitor dopuszcza trwającą pracę, automatyczne ponowienie i bezczynność po sukcesie.
+- **Systemd:** sprawdź aktywność `song2me-backup.timer`, wynik `song2me-backup.service` i `song2me-s3.service` oraz powiązanie `OnSuccess` między nimi. Po udanej kopii usługa zeruje licznik ponowień i może pozostawać bezczynna.
+
+W stanach `activating` i `deactivating` monitor porównuje `NRestarts` z `StartLimitBurst`. Pierwsza próba ma `NRestarts=0`. Alarm pojawia się przy `NRestarts >= StartLimitBurst`, czyli od czwartej próby S3 i piątej lokalnej, także przy świeżych potwierdzeniach. Brak poprawnych liczników też powoduje alarm. Długie próby mogą przekroczyć okno, w którym systemd ogranicza liczbę uruchomień. Przykładowo po trzech próbach S3 po 2 h z przerwami po 30 min czwarta próba zacznie się po 7 h 30 min, już poza oknem 6 h.
 
 ## Potwierdzenia kopii
 
@@ -49,5 +51,7 @@ W `verified.json` muszą być pełne identyfikatory `id`, `sha256`, opcjonalnie 
 Jednostka korzysta z lokalnych gniazd Dockera i systemd. Dostęp do gniazda Dockera jest uprzywilejowany. Chroń katalog wydania oraz pliki jednostek przed zapisem przez osoby nieuprawnione. Monitor nie wymaga haseł, `.env`, `.secrets` ani profilu S3. Do dziennika trafiają liczniki i stałe komunikaty, bez nazw utworów, identyfikatorów, treści błędów zadań ani wyjścia poleceń.
 
 Systemd udostępnia wolumen do odczytu. Monitor otwiera SQLite w trybie `mode=ro` i uwzględnia zatwierdzone zmiany w WAL. Gdy pliku WAL nie ma, stosuje `immutable=1`, żeby uniknąć tworzenia plików pomocniczych. Odrzuca taki odczyt, jeśli podczas kontroli pojawił się dziennik lub zmienił się plik bazy.
+
+Przy zmianie stanu WAL lub gdy plik WAL pojawi się przed indeksem SHM, monitor ponawia odczyt do dwóch razy z przerwą 100 ms. Pozwala to procesowi zapisującemu przygotować indeks. Łączna przerwa wynosi najwyżej 200 ms. Jeśli nadal brakuje SHM, monitor zgłasza błąd SQLite i pozostawia pliki bez zmian.
 
 `projects.created` oznacza utworzenie projektu, także po ponowieniu separacji. Czas oczekiwania liczy się od pierwszej obserwacji według zegara monotonicznego. W prywatnym `/run/song2me-monitor/queue.json` pozostają tylko czasy i skróty SHA-256 z rodzaju zadania, identyfikatora, pola `created` i stanu. Restart hosta zeruje historię. Zmiany między próbkami mogą pozostać niewidoczne, np. ponowienie separacji i kolejny błąd tego samego projektu w ciągu 5 minut.

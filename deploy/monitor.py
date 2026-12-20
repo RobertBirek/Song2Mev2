@@ -56,7 +56,8 @@ def containers():
 
 
 def unit_problem(unit):
-    output = command("/usr/bin/systemctl", "show", "--property=LoadState,ActiveState,Result,OnSuccess", unit)
+    output = command("/usr/bin/systemctl", "show",
+                     "--property=LoadState,ActiveState,Result,OnSuccess,NRestarts,StartLimitBurst", unit)
     fields = dict(line.split("=", 1) for line in output.splitlines())
     state = fields.get("ActiveState")
     if fields.get("LoadState") != "loaded":
@@ -64,9 +65,15 @@ def unit_problem(unit):
     if unit.endswith(".timer"):
         if state != "active":
             return "timer nieaktywny"
-    elif state not in ("activating", "deactivating"):
-        if state not in ("inactive", "active") or fields.get("Result") != "success":
-            return "usługa zakończona błędem"
+    elif state in ("activating", "deactivating"):
+        # Long attempts can outlive systemd's rate-limit window. NRestarts
+        # excludes the original start, which counts towards StartLimitBurst.
+        if not all(fields.get(key, "").isdecimal() for key in ("NRestarts", "StartLimitBurst")):
+            return "brak poprawnych danych o liczbie ponowień"
+        if int(fields["NRestarts"]) >= int(fields["StartLimitBurst"]):
+            return "przekroczony limit ponowień"
+    elif state not in ("inactive", "active") or fields.get("Result") != "success":
+        return "usługa zakończona błędem"
     if unit == "song2me-backup.service" and "song2me-s3.service" not in fields.get("OnSuccess", "").split():
         return "brak powiązania z S3"
 
@@ -97,7 +104,10 @@ def marker_problem(path, limit):
 def queue_rows():
     path = ROOT / DB
     wal, shm, journal = (ROOT / (DB + suffix) for suffix in ("-wal", "-shm", "-journal"))
-    for _ in range(3):
+    for attempt in range(3):
+        if attempt:
+            # A writer may have created the WAL but not its shared-memory index yet.
+            time.sleep(0.1)
         before = path.lstat()
         if not stat.S_ISREG(before.st_mode) or journal.exists() or wal.is_symlink() or shm.is_symlink():
             raise ValueError

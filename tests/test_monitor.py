@@ -38,11 +38,11 @@ class MonitorTest(unittest.TestCase):
         self.enterContext(patch("shutil.disk_usage", side_effect=lambda path: SimpleNamespace(free=self.free[path])))
 
         self.containers = ["api|running|healthy", "worker|running|healthy"]
-        service = "LoadState=loaded\nActiveState=inactive\nResult=success\n"
+        service = "LoadState=loaded\nActiveState=inactive\nResult=success\nNRestarts=0\n"
         self.units = {
             "song2me-backup.timer": "LoadState=loaded\nActiveState=active\nResult=success\n",
-            "song2me-backup.service": service + "OnSuccess=song2me-s3.service\n",
-            "song2me-s3.service": service,
+            "song2me-backup.service": service + "StartLimitBurst=4\nOnSuccess=song2me-s3.service\n",
+            "song2me-s3.service": service + "StartLimitBurst=3\n",
         }
         self.enterContext(patch("sys.argv", ["monitor"]))
         self.enterContext(patch("subprocess.run", side_effect=self.command))
@@ -65,6 +65,9 @@ class MonitorTest(unittest.TestCase):
         else:
             self.assertEqual(list(args[:2]), ["/usr/bin/systemctl", "show"])
             result = self.units[args[-1]]
+            if isinstance(result, str):
+                requested = args[2].removeprefix("--property=").split(",")
+                result = "\n".join(line for line in result.splitlines() if line.partition("=")[0] in requested)
         if isinstance(result, Exception):
             raise result
         return subprocess.CompletedProcess(args, 0, stdout=result, stderr="private")
@@ -138,8 +141,32 @@ class MonitorTest(unittest.TestCase):
         self.age(self.local, 29 * 3600)
         self.age(self.remote, 8 * 86400 + 10 * 3600)
         self.units["song2me-backup.service"] = self.units["song2me-backup.service"].replace("inactive", "activating")
-        self.units["song2me-s3.service"] = "LoadState=loaded\nActiveState=activating\nResult=exit-code"
+        self.units["song2me-s3.service"] = self.units["song2me-s3.service"].replace(
+            "inactive", "activating").replace("success", "exit-code")
         self.observe()
+
+    def test_repeated_timeouts_exceed_retry_budget_even_with_fresh_markers(self):
+        for unit, attempts in (("song2me-s3.service", 3), ("song2me-backup.service", 4)):
+            for state in ("activating", "deactivating"):
+                with self.subTest(unit=unit, state=state), patch.dict(self.units):
+                    status = self.units[unit].replace("inactive", state).replace("success", "timeout")
+                    for restarts in range(attempts):
+                        self.units[unit] = status.replace("NRestarts=0", f"NRestarts={restarts}")
+                        self.observe()
+                    self.units[unit] = status.replace("NRestarts=0", f"NRestarts={attempts}")
+                    self.assertIn("ponowień", self.observe(1, unit))
+                    restarting = status.replace("Result=timeout", "Result=success")
+                    self.units[unit] = restarting.replace("NRestarts=0", f"NRestarts={attempts + 1}")
+                    self.assertIn("ponowień", self.observe(1, unit))
+
+    def test_unavailable_or_invalid_retry_counters_cannot_confirm_a_healthy_retry(self):
+        unit = "song2me-s3.service"
+        status = self.units[unit].replace("inactive", "activating")
+        for field in ("NRestarts=0", "StartLimitBurst=3"):
+            for value in ("", "private", "-1"):
+                with self.subTest(field=field, value=value):
+                    self.units[unit] = status.replace(field, field.partition("=")[0] + "=" + value)
+                    self.observe(1, unit)
 
     def test_missing_expired_and_future_markers(self):
         for path, limit in [(self.local, 30 * 3600), (self.remote, 8 * 86400 + 12 * 3600)]:
@@ -277,6 +304,38 @@ class MonitorTest(unittest.TestCase):
 
         with patch("sqlite3.connect", side_effect=concurrent_write):
             self.assertIn("queued=1", self.observe())
+
+    def test_shm_appearing_100_ms_after_wal_allows_reading_the_commit(self):
+        (self.store.root / "projects.sqlite3-wal").touch()
+        shm = self.store.root / "projects.sqlite3-shm"
+        elapsed = 0
+        with self.store.connection() as writer:
+            def advance(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+                self.clock.return_value += seconds
+                if elapsed >= 0.1 and not shm.exists():
+                    writer.execute("INSERT INTO projects(id,name,status) VALUES ('private-id','private','queued')")
+                    writer.commit()
+
+            with patch("time.sleep", side_effect=advance):
+                self.assertIn("queued=1", self.observe())
+
+    def test_persistent_missing_shm_raises_an_alarm_without_creating_it(self):
+        wal = self.store.root / "projects.sqlite3-wal"
+        wal.touch()
+        elapsed = 0
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            self.clock.return_value += seconds
+            self.assertLessEqual(elapsed, 0.2)
+
+        with patch("time.sleep", side_effect=advance):
+            self.observe(1, "SQLite")
+        self.assertTrue(wal.exists())
+        self.assertFalse((self.store.root / "projects.sqlite3-shm").exists())
 
     def test_missing_or_corrupt_database_is_not_created_or_repaired(self):
         database = self.store.root / "projects.sqlite3"
