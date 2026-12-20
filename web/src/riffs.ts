@@ -18,6 +18,15 @@ export type RiffRhythmSettings = {
 };
 export type RiffDraft = { notes: RiffNote[]; rhythm?: RiffRhythmSettings };
 
+export function gridFor({ bpm, division, firstBar }: Omit<RiffRhythmSettings, "corrections">, { start, end }: Bounds) {
+  if (!(bpm >= 30 && bpm <= 300 && firstBar >= start && firstBar < end)) return null;
+  const step = 60 / bpm / division;
+  // Treat boundaries exactly on the grid as belonging to the fragment.
+  const first = Math.ceil((start - firstBar) / step - 1e-8);
+  const last = Math.floor((end - firstBar) / step + 1e-8);
+  return first < last ? { step, first, last } : null;
+}
+
 export function riffDraftKey(projectId: string, bounds: Bounds, instrument: RiffInstrument, fragmentId: string | null) {
   return JSON.stringify([projectId, bounds.start, bounds.end, instrument, fragmentId]);
 }

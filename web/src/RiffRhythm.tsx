@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { positions } from "./riffs";
+import { gridFor, positions } from "./riffs";
 import type { Bounds, RiffInstrument, RiffNote, RiffRhythmSettings, RhythmCorrection } from "./riffs";
 import { riffMusicXml } from "./riffMusicXml";
 import type { ScoreNote } from "./riffMusicXml";
@@ -16,15 +16,6 @@ type Props = {
   rhythm?: RiffRhythmSettings;
   onChange: (value: RiffRhythmSettings | undefined) => void;
 };
-
-export function gridFor({ bpm, division, firstBar }: Settings, { start, end }: Bounds) {
-  if (!(bpm >= 30 && bpm <= 300 && firstBar >= start && firstBar < end)) return null;
-  const step = 60 / bpm / division;
-  // Treat boundaries exactly on the grid as belonging to the fragment.
-  const first = Math.ceil((start - firstBar) / step - 1e-8);
-  const last = Math.floor((end - firstBar) / step + 1e-8);
-  return first < last ? { step, first, last } : null;
-}
 
 function positionLabel(position: number, { beats, division }: Settings) {
   const stepsPerBar = beats * division;

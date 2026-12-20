@@ -1,16 +1,20 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  appendWindow, exportRiffMidi, hasOverlappingPitch, positions, riffDraftKey, riffSamples,
+  appendWindow, exportRiffMidi, gridFor, hasOverlappingPitch, positions, riffDraftKey, riffSamples,
   soundingEnds, stringConflict, suggestPositions, validRiffNote,
 } from "./riffs";
 import type { Bounds, RiffDraft, RiffInstrument, RiffNote, RiffRhythmSettings } from "./riffs";
 import { riffBuffer } from "./audio";
 import type { Buffers, Mix, RiffGuide } from "./audio";
 import type { ExerciseResume } from "./practiceResume";
-import { gridFor, RiffRhythm } from "./RiffRhythm";
+import { RiffRhythm } from "./RiffRhythm";
 import { currentIndex } from "./songbook";
 import { Fretboard } from "./Fretboard";
 import { LearningView, type LearningTransport } from "./LearningView";
+import { DraftNotice } from "./DraftNotice";
+import {
+  readRiffRanges, removeDraft, riffPrefix, riffScope, writeDraft, type LocalDraft, type RiffDraftRange,
+} from "./draftStorage";
 
 // A PUT outlives the editor when switching panels, instruments or projects.
 const pendingSaves = new Map<string, Promise<Response>>();
@@ -21,10 +25,13 @@ type Props = {
   fragmentId: string | null;
   canRefine: boolean;
   bounds: Bounds;
+  duration: number;
+  draftInstrument?: RiffInstrument;
+  selectDraftRange: (range: RiffDraftRange) => void;
   position: number;
   looping: boolean;
   buffers: Buffers;
-  drafts: Map<string, RiffDraft>;
+  drafts: Map<string, LocalDraft<RiffDraft>>;
   request: (path: string, init?: RequestInit) => Promise<Response>;
   seek: (time: number, leaveLoop?: boolean) => void;
   readPlayhead: () => number;
@@ -48,7 +55,7 @@ export function RiffPanel(props: Props) {
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
   const [instrument, setInstrument] = useState<RiffInstrument>(() => {
-    if (props.restoredExercise?.instrument === "bass" && bass) return "bass";
+    if ((props.restoredExercise?.instrument ?? props.draftInstrument) === "bass" && bass) return "bass";
     return guitar ? "guitar" : "bass";
   });
   const [restoreGuide, setRestoreGuide] = useState(
@@ -68,6 +75,15 @@ export function RiffPanel(props: Props) {
       <option value="fragment">Fragment A–B</option>
       <option value="full">Cały utwór</option>
     </select></label>
+    <DraftRanges key={`ranges-${instrument}-${full}`} projectId={props.projectId} duration={props.duration}
+      drafts={props.drafts} buffers={props.buffers}
+      current={riffDraftKey(props.projectId, props.bounds, instrument, full ? "full" : props.fragmentId)}
+      selectDraftRange={range => {
+        setFull(false);
+        setRestoreGuide(false);
+        setInstrument(range.instrument);
+        props.selectDraftRange(range);
+      }} />
     {!guitar && <p>Do analizy gitary potrzebna jest osobna ścieżka.{" "}
       {props.canRefine && <a href="#refinement">Przejdź do wydzielania gitary</a>}</p>}
     {buffer && <RiffEditor key={`${instrument}-${full}`} {...props} full={full}
@@ -77,12 +93,37 @@ export function RiffPanel(props: Props) {
   </section>;
 }
 
+function DraftRanges({ projectId, duration, drafts, current, buffers, selectDraftRange }:
+  Pick<Props, "projectId" | "duration" | "drafts" | "buffers" | "selectDraftRange"> & { current: string }) {
+  const read = useCallback(() => readRiffRanges(projectId, duration, current, drafts.keys()),
+    [projectId, duration, current, drafts]);
+  const [ranges, setRanges] = useState(read);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(riffPrefix(projectId))) setRanges(read());
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [projectId, read]);
+  if (!ranges.size) return null;
+  return <div className="karaoke-actions">
+    {Array.from(ranges, ([id, range]) => <button key={id} type="button" disabled={!riffBuffer(buffers, range.instrument)}
+      onClick={() => selectDraftRange(range)}>
+      Wybierz zakres szkicu: {range.instrument === "bass" ? "Bas" : "Gitara"} · {range.start.toFixed(3)}–{range.end.toFixed(3)} s
+    </button>)}
+  </div>;
+}
+
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
   rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning, full }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean; full: boolean }) {
-  const draftKey = riffDraftKey(projectId, bounds, instrument, full ? "full" : fragmentId);
-  const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey) ?? { notes: [] });
+  const { start, end } = bounds;
+  const fragment = full ? "full" : fragmentId;
+  const draftKey = riffDraftKey(projectId, bounds, instrument, fragment);
+  const scope = useMemo(() => riffScope(projectId, { start, end }, instrument, fragment),
+    [projectId, start, end, instrument, fragment]);
+  const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey)?.value ?? { notes: [] });
   const { notes, rhythm } = draft;
   const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
   const [guideEnabled, setGuideEnabled] = useState(restoreGuide);
@@ -105,7 +146,6 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   const active = useRef(false);
   const hasPracticed = useRef(false);
   const rangeValid = full || (bounds.end - bounds.start >= 0.05 && bounds.end - bounds.start <= 30.000001);
-  const { start, end } = bounds;
   const invalid = useMemo(() => notes.find(note => !validRiffNote(note, { start, end }, instrument)
     || note.duration > 30), [notes, start, end, instrument]);
   const valid = !invalid;
@@ -190,10 +230,13 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
     };
   }, []);
 
-  const edit = useCallback((value: RiffDraft) => {
-    drafts.set(draftKey, value);
-    setDraft(value);
+  const restore = useCallback((local: LocalDraft<RiffDraft>) => {
+    drafts.set(draftKey, local);
+    setDraft(local.value);
   }, [drafts, draftKey]);
+  const edit = useCallback((value: RiffDraft) => {
+    restore(writeDraft(scope, value, drafts.get(draftKey)));
+  }, [scope, restore, drafts, draftKey]);
 
   const editRhythm = useCallback((value: RiffRhythmSettings | undefined) => {
     edit({ notes, rhythm: value });
@@ -268,6 +311,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
 
   async function save() {
     if (!path || pendingSaves.has(path)) return;
+    const local = drafts.get(draftKey);
     setBusy(true);
     setError("");
     try {
@@ -281,7 +325,10 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         body: JSON.stringify(saved) });
       pendingSaves.set(path, saving);
       await saving;
-      if (drafts.get(draftKey) === draft) drafts.delete(draftKey);
+      if (local?.value === draft) {
+        removeDraft(local.key);
+        if (drafts.get(draftKey) === local) drafts.delete(draftKey);
+      }
       if (!active.current) return;
       setDraft(saved);
       setMessage("Zapisano tabulaturę.");
@@ -297,6 +344,9 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
 
   return <>
     <p>Zakres {bounds.start.toFixed(2)}–{bounds.end.toFixed(2)} s · strój standardowy. Struny i progi to propozycja zagrania.</p>
+    <DraftNotice scope={scope} current={drafts.get(draftKey)} disabled={locked || !!previousSave}
+      restore={local => { restore(local); setPage(0); setMessage(""); }} />
+    {drafts.has(draftKey) && <small>Niezapisane zmiany tabulatury.</small>}
     {full ? <p>{instrument === "guitar" ? "Gitara wielostrunowa" : "Linia basu"} · analiza lokalna od początku do końca.
       Sprawdź propozycję i zapisz ją w projekcie. Zmiana zakresu lub instrumentu przerywa analizę.</p> :
       <p>Rozpoznawanie najlepiej działa na pojedynczej linii melodycznej, np. riffie, solówce lub partii basu.
