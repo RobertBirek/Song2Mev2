@@ -987,7 +987,8 @@ class FrontendTest(unittest.TestCase):
                 content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_label("Wycisz: B · Gitara").wait_for()
+            # Wait for the complete 16-track transfer, as in the settings test.
+            page.get_by_label("Wycisz: B · Gitara").wait_for(timeout=20000)
             self.assertEqual(page.locator("canvas.waveform").count(), 16)
             self.assertEqual(page.get_by_label("Wycisz: A · Wokal").get_attribute("aria-pressed"), "false")
             self.assertEqual(page.get_by_label("Wycisz: B · Gitara").get_attribute("aria-pressed"), "true")
@@ -1021,7 +1022,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/stems/*", lambda route: route.fulfill(body=stream.getvalue(), content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_label("Solo: C · Pianino").wait_for()
+            page.get_by_label("Solo: C · Pianino").wait_for(timeout=20000)
             self.assertEqual(page.get_by_label("Solo: C · Pianino").get_attribute("aria-pressed"), "true")
             with page.expect_download() as result:
                 page.get_by_role("button", name="Pobierz cały miks").click()
@@ -1050,7 +1051,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/stems/*", stem)
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_label("Wycisz: C · Pianino").wait_for()
+            page.get_by_label("Wycisz: C · Pianino").wait_for(timeout=20000)
             self.assertEqual(set(fetched), {f"{group}_{stem}" for group, names in (
                 ("a", ("vocals", "bass", "drums", "other")),
                 ("b", ("vocals", "bass", "drums", "guitar", "piano", "other")),
@@ -1109,7 +1110,7 @@ class FrontendTest(unittest.TestCase):
                 body=audio(1000 if "/b_" in route.request.url else 0), content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_label("Wycisz: B · Gitara").wait_for()
+            page.get_by_label("Wycisz: B · Gitara").wait_for(timeout=20000)
             for name in ("Wokal", "Bas", "Perkusja", "Gitara", "Pianino", "Pozostałe"):
                 page.get_by_label(f"Wycisz: B · {name}").click()
             with page.expect_download() as result:
