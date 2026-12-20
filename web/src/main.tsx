@@ -9,6 +9,7 @@ import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
+import type { Harmony } from "./harmony";
 import {
   clearProjectDrafts, harmonyDrafts, lyricDrafts, riffScope, snapshotProjectDrafts, writeDraft, type LocalDraft,
 } from "./draftStorage";
@@ -26,7 +27,7 @@ import { DailyPractice } from "./DailyPractice";
 import { SongPractice } from "./SongPractice";
 import type { Section } from "./sections";
 import { riffDraftKey } from "./riffs";
-import type { RiffDraft, RiffInstrument, RiffNote } from "./riffs";
+import type { Bounds, RiffDraft, RiffInstrument, RiffNote } from "./riffs";
 import { BackingPanel } from "./BackingPanel";
 import { riffLadder, type PracticeSettings } from "./practice";
 import type { ExerciseResume } from "./practiceResume";
@@ -95,6 +96,14 @@ const mutation = { "X-Song2Me-Request": "1" };
 const emptyLyrics: LyricWord[] = [];
 // A lost response needs a library check, never an unconditional cleanup.
 const checkDeletePrefix = "song2me:check-delete:";
+
+type DraftBackup = {
+  projectId: string;
+  name: string;
+  lyrics?: { words: LyricWord[] };
+  harmony?: Harmony;
+  tabs: (RiffDraft & Bounds & { instrument: RiffInstrument; scope: "full" | "fragment"; fragmentId: string | null })[];
+};
 
 function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -184,6 +193,7 @@ function App() {
   const pendingLoad = useRef<{ id: string; controller: AbortController } | null>(null);
   const engine = useRef<Player | null>(null);
   const riffDrafts = useRef(new Map<string, LocalDraft<RiffDraft>>());
+  const [draftBackups, setDraftBackups] = useState<DraftBackup[]>([]);
   const [draftSelection, setDraftSelection] = useState<{ mix: Mix; instrument: RiffInstrument }>();
   const pendingPractice = useRef<AbortController | null>(null);
   const context = useRef<AudioContext | null>(null);
@@ -452,13 +462,13 @@ function App() {
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!dirty && !lyrics.dirty && !harmony.dirty && !riffDrafts.current.size) return;
+      if (!dirty && !lyrics.dirty && !harmony.dirty && !riffDrafts.current.size && !draftBackups.length) return;
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, lyrics.dirty, harmony.dirty]);
+  }, [dirty, lyrics.dirty, harmony.dirty, draftBackups.length]);
 
   function openBlock(block: PracticeBlock, current: Mix) {
     const { fragment, instrument } = block;
@@ -835,10 +845,24 @@ function App() {
     finishDeleteCheck(id);
     setDeletedProjects(previous => new Set(previous).add(id));
     setPreviewId(current => current === id ? null : current);
-    lyrics.discard(id);
-    harmony.discard(id);
-    for (const key of riffDrafts.current.keys()) {
-      if (JSON.parse(key)[0] === id) riffDrafts.current.delete(key);
+    // A late deletion can close a restored project. Keep edits that have no
+    // durable version available for download independently of the editor.
+    const words = lyrics.removeProject(id);
+    const chords = harmony.removeProject(id);
+    const tabs: DraftBackup["tabs"] = [];
+    for (const [key, draft] of riffDrafts.current) {
+      const [project, start, end, instrument, fragment] = JSON.parse(key);
+      if (project !== id) continue;
+      if (!draft.key) tabs.push({
+        ...draft.value, start, end, instrument, scope: fragment === "full" ? "full" : "fragment",
+        fragmentId: fragment === "full" ? null : fragment,
+      });
+      riffDrafts.current.delete(key);
+    }
+    if (words || chords || tabs.length) {
+      const name = latestProjects.current.find(project => project.id === id)?.name ?? id;
+      const backup = { projectId: id, name, lyrics: words && { words }, harmony: chords, tabs };
+      setDraftBackups(items => items.some(item => item.projectId === id) ? items : [...items, backup]);
     }
     clearResults(id);
   }
@@ -1087,6 +1111,20 @@ function App() {
           for (const id of failedCleanups) await cleanupRecordings(id);
         })}>Ponów usuwanie nagrań</button>
       </p>}
+      {draftBackups.map(copy => <div key={copy.projectId} role="alert" className="karaoke-word-timing">
+        <span className="draft-preview">
+          <strong>Usunięto projekt „{copy.name}”. Niezapisane szkice są tylko w tej karcie.</strong>{" "}
+          Przed jej zamknięciem lub odświeżeniem pobierz plik JSON na urządzenie.
+          Zawartość: {[copy.lyrics && "tekst karaoke", copy.harmony && "akordy",
+            copy.tabs.length > 0 && `tabulatury (${copy.tabs.length})`].filter(Boolean).join(", ")}.
+        </span>
+        <button type="button" onClick={() => downloadBlob(new Blob([JSON.stringify(copy, null, 2)],
+          { type: "application/json" }), `song2me-szkice-${copy.projectId}.json`)}>Pobierz szkice (JSON)</button>
+        <button type="button" onClick={() => {
+          if (window.confirm(`Odrzucić niezapisane szkice projektu „${copy.name}”? Nie będzie można ich ponownie pobrać z tej karty.`))
+            setDraftBackups(items => items.filter(item => item !== copy));
+        }}>Odrzuć szkice z tej karty</button>
+      </div>)}
       {view === "studio" && <section className="studio-view">
         <div className="studio-heading"><div><div className="section-kicker"><span className="online-dot" /> MIKSER ŚCIEŻEK</div><h2>{active ? active.name.replace(/\.[^.]+$/, "") : "Miejsce na Twoją muzykę"}</h2><p>{active ? "Dostosuj ścieżki i ćwicz we własnym rytmie." : "Dodaj utwór, rozdziel ścieżki i przygotuj własny podkład."}</p></div>
           {active && <div className="save-state"><span className={dirty ? "unsaved-dot" : "online-dot"} />{dirty ? "Niezapisane zmiany" : active.mix ? "Ustawienia zapisane" : "Ustawienia domyślne"}</div>}</div>

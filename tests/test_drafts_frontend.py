@@ -1,4 +1,5 @@
 import io
+import json
 import unittest
 import wave
 
@@ -28,6 +29,16 @@ def edit_all(page, word="Szkic"):
     page.get_by_label("MIDI nuty 1", exact=True).fill("67")
 
 
+def block_draft_writes(page):
+    page.evaluate("""() => {
+      const save = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key.startsWith('song2me:draft:')) throw new DOMException('Full', 'QuotaExceededError');
+        save.call(this, key, value);
+      };
+    }""")
+
+
 class DraftsTest(unittest.TestCase):
     def setUp(self):
         pw = sync_playwright().start()
@@ -55,9 +66,9 @@ class DraftsTest(unittest.TestCase):
         for path in ("**/riffs/*", "**/tabs/*"):
             context.route(path, lambda r: r.fulfill(body="null", content_type="application/json"))
 
-    def new_page(self):
+    def new_page(self, on_dialog=None):
         page = self.context.new_page()
-        page.on("dialog", lambda d: d.accept())
+        page.on("dialog", on_dialog or (lambda d: d.accept()))
         page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         return page
 
@@ -324,13 +335,7 @@ class DraftsTest(unittest.TestCase):
         edit_all(first, "Pierwsza")
         for area in ("tekstu", "akordów", "tabulatury"):
             button(second, f"Przywróć szkic {area}").click()
-        first.evaluate("""() => {
-          const save = Storage.prototype.setItem;
-          Storage.prototype.setItem = function(key, value) {
-            if (key.startsWith('song2me:draft:')) throw new DOMException('Full', 'QuotaExceededError');
-            save.call(this, key, value);
-          };
-        }""")
+        block_draft_writes(first)
         first.get_by_label("Słowo 1", exact=True).fill("Druga")
         first.get_by_label("Akord 1", exact=True).select_option("G")
         first.get_by_label("MIDI nuty 1").fill("71")
@@ -373,6 +378,7 @@ class DraftsTest(unittest.TestCase):
         other.get_by_label("Akord 1", exact=True).select_option("G")
         pending.pop().fulfill(status=204)
         expect(other.locator(".empty-studio")).to_be_visible()
+        expect(button(other, "Pobierz szkice (JSON)")).to_have_count(0)
         other.reload()
         open_song(other)
         editors(other)
@@ -382,6 +388,107 @@ class DraftsTest(unittest.TestCase):
         expect(other.get_by_label("Słowo 1", exact=True)).to_have_value("Nowa")
         expect(other.get_by_label("Akord 1", exact=True)).to_have_value("G")
         expect(other.get_by_label("MIDI nuty 1")).to_have_value("71")
+
+    def test_delayed_delete_offers_all_memory_only_edits_as_a_local_file(self):
+        first = self.new_page()
+        pending, confirmations, downloads = [], [], []
+        first.route("**/api/projects/a", lambda route: pending.append(route))
+        with first.expect_request("**/api/projects/a"):
+            button(first, "Usuń Projekt a.wav").click()
+
+        def confirm_discard(dialog):
+            confirmations.append(dialog.message)
+            if len(confirmations) == 1:
+                dialog.dismiss()
+            else:
+                dialog.accept()
+
+        other = self.new_page(confirm_discard)
+        other.on("download", lambda item: downloads.append(item))
+        open_song(other)
+        editors(other)
+        block_draft_writes(other)
+        edit_all(other, "Po przywróceniu")
+        other.get_by_label("Słowo 1", exact=True).fill("Najnowsza")
+        other.get_by_label("Akord 1", exact=True).select_option("G")
+        other.get_by_label("MIDI nuty 1").fill("71")
+        other.get_by_text("Siatka rytmiczna", exact=True).click()
+        other.get_by_label("BPM siatki").fill("95")
+        expect(other.get_by_role("alert").filter(has_text="tylko w tej karcie")).to_have_count(3)
+        other.get_by_role("combobox", name="Instrument", exact=True).select_option("bass")
+        other.get_by_label("Zakres tabulatury").select_option("full")
+        button(other, "Dodaj nutę").click()
+        other.get_by_label("MIDI nuty 1").fill("46")
+        pending.pop().fulfill(status=204)
+        expect(other.locator(".empty-studio")).to_be_visible()
+        notice = other.get_by_role("alert").filter(has_text="tylko w tej karcie")
+        expect(notice).to_have_count(1)
+        expect(notice).to_contain_text("Projekt a.wav")
+        expect(button(first, "Pobierz szkice (JSON)")).to_have_count(0)
+        button(other, "Projekty").click()
+        expect(button(other, "Usuń Projekt a.wav")).to_have_count(0)
+        self.assertEqual(downloads, [])
+        self.assertEqual(confirmations, [])
+        with other.expect_download() as downloaded:
+            button(notice, "Pobierz szkice (JSON)").click()
+        self.assertTrue(downloaded.value.suggested_filename.endswith(".json"))
+        data = json.loads(downloaded.value.path().read_text(encoding="utf-8"))
+        self.assertEqual(data["projectId"], "a")
+        self.assertEqual(data["lyrics"]["words"], [{"text": "Najnowsza", "line": 0, "start": 0, "end": 1}])
+        self.assertEqual(data["harmony"]["changes"], [{"time": 0, "chord": "G"}])
+        self.assertEqual(len(data["tabs"]), 2)
+        tabs = {tab["instrument"]: tab for tab in data["tabs"]}
+        guitar, bass = tabs["guitar"], tabs["bass"]
+        self.assertEqual((guitar["scope"], guitar["start"], guitar["end"]), ("fragment", 1, 3))
+        self.assertIsNone(guitar["fragmentId"])
+        self.assertEqual(guitar["notes"][0]["pitch"], 71)
+        self.assertEqual(guitar["rhythm"]["bpm"], 95)
+        self.assertEqual((bass["scope"], bass["notes"][0]["pitch"]), ("full", 46))
+        discard = button(notice, "Odrzuć szkice z tej karty")
+        discard.click()
+        expect(notice).to_be_visible()
+        self.assertIn("Projekt a.wav", confirmations[0])
+        leaving = "window.dispatchEvent(new Event('beforeunload', {cancelable: true}))"
+        self.assertFalse(other.evaluate(leaving))
+        discard.click()
+        expect(notice).to_have_count(0)
+        self.assertEqual(len(confirmations), 2)
+        self.assertTrue(other.evaluate(leaving))
+        self.assertEqual(self.puts, [])
+
+    def test_deleting_inactive_project_exports_only_its_memory_edits_and_keeps_durable_copies(self):
+        first, other = self.new_page(), self.new_page()
+        pending = []
+        first.route("**/api/projects/a", lambda route: pending.append(route))
+        with first.expect_request("**/api/projects/a"):
+            button(first, "Usuń Projekt a.wav").click()
+        open_song(other)
+        editors(other)
+        edit_all(other, "Trwała")
+        block_draft_writes(other)
+        other.get_by_label("Słowo 1", exact=True).fill("Tylko w karcie")
+        button(other, "Projekty").click()
+        open_song(other, "ab")
+        editors(other)
+        edit_all(other, "Inny projekt")
+        pending.pop().fulfill(status=204)
+        download = button(other, "Pobierz szkice (JSON)")
+        expect(download).to_have_count(1)
+        with other.expect_download() as downloaded:
+            download.click()
+        data = json.loads(downloaded.value.path().read_text(encoding="utf-8"))
+        self.assertEqual(data["lyrics"]["words"][0]["text"], "Tylko w karcie")
+        self.assertNotIn("harmony", data)
+        self.assertEqual(data["tabs"], [])
+        button(other, "Odrzuć szkice z tej karty").click()
+        expect(other.get_by_label("Słowo 1", exact=True)).to_have_value("Inny projekt")
+        other.reload()
+        open_song(other)
+        editors(other)
+        expect(other.get_by_role("button", name="Przywróć szkic")).to_have_count(3)
+        button(other, "Przywróć szkic tekstu").click()
+        expect(other.get_by_label("Słowo 1", exact=True)).to_have_value("Trwała")
+        self.assertEqual(self.puts, [])
 
     def test_lost_delete_reuses_original_draft_keys_after_reload(self):
         p = self.new_page()
