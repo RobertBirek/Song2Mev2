@@ -15,6 +15,9 @@ class RecordingTest(unittest.TestCase):
         self.addCleanup(browser.close)
         p = self.page = browser.new_context().new_page()
         p.context.add_init_script("""
+          window.addEventListener("storage", event => {
+            if (window.delayStudio && event.key === "song2me-studio:test") event.stopImmediatePropagation();
+          });
           window.mics = [];
           window.AudioContext = class extends AudioContext {
             constructor(...args) { super(...args); window.audio = this; }
@@ -544,6 +547,148 @@ class RecordingTest(unittest.TestCase):
         studio.get_by_label("Panorama: Głos").fill("-1")
         studio.get_by_label("Panorama: Rytm").fill("1")
         return studio
+
+    def other_studio(self):
+        # A suspended tab may act before its queued storage notification.
+        self.page.evaluate("window.delayStudio = true")
+        other = self.other_tab()
+        other.route("**/api/projects/test/stems/*", lambda r: r.fulfill(body=self.track, content_type="audio/wav"))
+        other.get_by_role("button", name="Otwórz", exact=True).first.click()
+        other.get_by_role("button", name="Nagraj partię", exact=True).click()
+        return other.get_by_label("Koniec (s): Głos")
+
+    def test_studio_stale_pan_does_not_restore_rejected_pcm(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0], ["Rytm", "guitar", 2, 1, 0, 330, 0],
+        ])
+        end = self.other_studio()
+        end.fill("1.5")
+        end.press("Enter")
+        end.page.wait_for_function("JSON.parse(localStorage['song2me-studio:test']).lanes[0].trim?.end === 1.5")
+        saved = p.evaluate("localStorage['song2me-studio:test']")
+        s.get_by_label("Panorama: Rytm").fill("0.5")
+        self.assertEqual(p.evaluate("localStorage['song2me-studio:test']"), saved)
+        expect(self.panel.get_by_role("alert")).to_contain_text("ponownie")
+        expect(s.get_by_role("button", name="Pobierz wykonanie WAV")).to_be_disabled()
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        left, right = self.export_studio(s)
+        self.assertGreater(max(left[:22050]), 6000)
+        self.assertFalse(any(left[22050:]))
+        self.assertGreater(max(right[44100:]), 6000)
+
+    def test_studio_stale_render_actions_check_storage_before_starting(self):
+        p, s = self.page, self.studio()
+        end = self.other_studio()
+        downloads = []
+        p.on("download", lambda item: downloads.append(item.suggested_filename))
+        p.evaluate("""() => {
+          window.renderCount = 0;
+          const render = OfflineAudioContext.prototype.startRendering;
+          OfflineAudioContext.prototype.startRendering = function() { renderCount++; return render.call(this); };
+        }""")
+        for i, name in enumerate(["Odsłuchaj miks", "Solo: Głos", "Dograj do miksu", "Pobierz wykonanie WAV"]):
+            button = s.get_by_role("button", name=name)
+            expect(button).to_be_enabled()
+            end.fill(f"1.{i+5}")
+            end.press("Enter")
+            end.page.wait_for_function(
+                "v => JSON.parse(localStorage['song2me-studio:test']).lanes[0].trim?.end === v", arg=float(f"1.{i+5}"))
+            button.click()
+            expect(self.panel.get_by_role("alert")).to_contain_text("ponownie")
+            expect(button).to_be_disabled()
+            self.panel.get_by_label("Zamknij nagrywanie").click()
+            p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        self.assertEqual(p.evaluate("[renderCount, mics.length]"), [0, 0])
+        self.assertEqual(downloads, [])
+
+    def test_studio_changed_during_wav_encoding_does_not_download_old_mix(self):
+        p, s = self.page, self.studio()
+        end = self.other_studio()
+        expect(end).to_be_visible()
+        downloads = []
+        p.on("download", lambda item: downloads.append(item.suggested_filename))
+        # Pause the encoder at its first yield, after rendering is complete.
+        p.evaluate("""() => {
+          const copy = AudioBuffer.prototype.copyFromChannel, timeout = window.setTimeout;
+          let now = 0;
+          performance.now = () => now += 20;
+          AudioBuffer.prototype.copyFromChannel = function(...args) {
+            AudioBuffer.prototype.copyFromChannel = copy;
+            window.setTimeout = (cb, delay, ...rest) => {
+              if (delay !== 0) return timeout(cb, delay, ...rest);
+              window.setTimeout = timeout;
+              window.resumeEncoder = cb;
+            };
+            return copy.apply(this, args);
+          };
+        }""")
+        s.get_by_role("button", name="Pobierz wykonanie WAV").click()
+        p.wait_for_function("!!window.resumeEncoder")
+        end.fill("1.5")
+        end.press("Enter")
+        end.page.wait_for_function("JSON.parse(localStorage['song2me-studio:test']).lanes[0].trim?.end === 1.5")
+        p.evaluate("resumeEncoder()")
+        expect(self.panel.get_by_text("Przygotowywanie dźwięku…")).to_have_count(0)
+        self.assertEqual(downloads, [])
+        expect(self.panel.get_by_role("alert")).to_contain_text("ponownie")
+
+    def test_studio_unsaved_cut_survives_preview_export_and_cancelled_close_until_retry(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0], ["Rytm", "guitar", 2, 1, 0, 330, 0],
+        ])
+        p.evaluate("() => { window.originalSet = Storage.prototype.setItem; }")
+        self.fill_storage(p)
+        end = s.get_by_label("Koniec (s): Głos")
+        end.fill("1.5")
+        end.press("Enter")
+        warning = self.panel.get_by_role("alert")
+        expect(warning).to_be_visible()
+        s.get_by_role("button", name="Odsłuchaj miks").click()
+        s.get_by_role("button", name="Zatrzymaj miks").click()
+        expect(warning).to_be_visible()
+        left, _ = self.export_studio(s)
+        self.assertGreater(max(left[:22050]), 6000)
+        self.assertFalse(any(left[22050:]))
+        expect(warning).to_contain_text("montaż")
+        blocked = "!dispatchEvent(new Event('beforeunload', {cancelable: true}))"
+        self.assertTrue(p.evaluate(blocked))
+        prompts = []
+        p.once("dialog", lambda dialog: (prompts.append(dialog.message), dialog.dismiss()))
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        self.assertIn("montaż", prompts[0])
+        expect(end).to_have_value("1.5")
+        p.evaluate("() => { Storage.prototype.setItem = originalSet; }")
+        self.panel.get_by_role("button", name="Ponów zapis montażu").click()
+        expect(warning).to_have_count(0)
+        self.assertFalse(p.evaluate(blocked))
+        self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        expect(end).to_have_value("1.5")
+
+    def test_studio_blocked_read_allows_memory_edits_until_another_tab_changes_the_mix(self):
+        p, s = self.page, self.studio()
+        end = self.other_studio()
+        expect(end).to_be_visible()
+        p.evaluate("""() => {
+          window.delayStudio = false;
+          const read = Storage.prototype.getItem;
+          Storage.prototype.getItem = function(key) {
+            if (key === 'song2me-studio:test') throw new DOMException('Denied', 'SecurityError');
+            return read.call(this, key);
+          };
+        }""")
+        s.get_by_label("Panorama: Rytm").fill("0.5")
+        expect(self.panel.get_by_role("button", name="Ponów zapis montażu")).to_be_enabled()
+        export = s.get_by_role("button", name="Pobierz wykonanie WAV")
+        expect(export).to_be_enabled()
+        end.fill("1.5")
+        end.press("Enter")
+        expect(export).to_be_disabled()
+        expect(self.panel.get_by_role("alert").filter(has_text="ponownie")).to_be_visible()
+        self.assertEqual(p.evaluate("JSON.parse(localStorage['song2me-studio:test']).lanes[1].pan"), 0)
 
     def test_studio_cuts_shifted_takes_in_song_time_and_resets_after_reload(self):
         p = self.page

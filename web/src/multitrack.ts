@@ -27,9 +27,16 @@ export function intersection(clip: Span | null, timeline: Span) {
   return start < end ? { start, end } : null;
 }
 
-export function restore(project: string, saved: TakeKey[], duration: number): Session {
+// Compare the exact bytes that were opened, including legacy fields. A blocked
+// read is different from a missing key and must never authorize a write.
+export function readStudio(project: string) {
+  try { return localStorage.getItem(storageKey(project)); }
+  catch { return undefined; }
+}
+
+export function restore(project: string, saved: TakeKey[], duration: number, version: string | null): Session {
   try {
-    const data: Session = JSON.parse(localStorage.getItem(storageKey(project)) ?? "null");
+    const data: Session = JSON.parse(version ?? "null");
     if (!Array.isArray(data?.lanes)) return emptySession;
     const lanes = data.lanes.filter(lane => Array.isArray(lane?.key) && saved.some(k => k[1] === lane.key[1] && k[2] === lane.key[2])
       && lane.key[0] === project && [lane.gain, lane.pan, lane.tone, lane.reverb, lane.start, lane.end].every(Number.isFinite)
