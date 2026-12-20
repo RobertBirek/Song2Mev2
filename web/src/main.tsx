@@ -269,17 +269,22 @@ function App() {
         return { ...current, lyrics: latest.lyrics };
       });
       setProjectsLoaded(true);
+      const ids = new Set(data.map(project => project.id));
+      if (checkDeletions.length) {
+        // Hide returning projects immediately. Show newly missing ones only after cleanup.
+        setDraftLibrary(previous => previous && { ids: new Set([...previous.ids, ...ids]), checking: true });
+      }
       // Only a successful library read started after a failed DELETE can
       // confirm that the server removed the project despite a lost response.
       for (const [id, snapshot] of checkDeletions) {
         if (uncertainDeletes.current.get(id) !== snapshot) continue;
         // A dropped connection can let this GET overtake the DELETE on the server.
-        if (data.some(project => project.id === id)) continue;
+        if (ids.has(id)) continue;
         await confirmDeletion(id, snapshot);
       }
       if (projectRequest.current === savedDuringRead) {
         setDraftLibrary(data.every(p => typeof p.id === "string" && p.id)
-          ? { ids: new Set(data.map(p => p.id)), checking: false } : undefined);
+          ? { ids, checking: false } : undefined);
       }
       return data;
     } catch (problem) {

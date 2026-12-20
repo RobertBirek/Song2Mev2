@@ -302,11 +302,14 @@ class DraftsTest(unittest.TestCase):
     def test_naming_a_new_bass_draft_after_recovering_guitar_keeps_bass_selected(self):
         self.name_after_recovery("guitar", "67", "bass", "48")
 
-    def name_after_recovery(self, original, original_pitch, editing, new_pitch):
+    def test_naming_an_unnamed_bass_range_after_switching_to_guitar_keeps_guitar_selected(self):
+        self.name_after_recovery("bass", "48", "guitar", "67", named=False)
+
+    def name_after_recovery(self, original, original_pitch, editing, new_pitch, named=True):
         p = self.new_page()
         old = {"start": 1, "end": 3, "id": "removed", "name": "Stary fragment"}
         new = dict(old, id="added", name="Nowy fragment")
-        fragments = [old]
+        fragments = [old] if named else []
 
         def fragment_route(route):
             if route.request.method == "POST":
@@ -317,8 +320,9 @@ class DraftsTest(unittest.TestCase):
 
         p.route("**/fragments", fragment_route)
         open_song(p)
-        p.get_by_text("Zapisane fragmenty", exact=True).click()
-        button(p, "Stary fragment").click()
+        if named:
+            p.get_by_text("Zapisane fragmenty", exact=True).click()
+            button(p, "Stary fragment").click()
         button(p, "Nuty i tabulatura").click()
         instrument = p.get_by_role("combobox", name="Instrument", exact=True)
         instrument.select_option(original)
@@ -329,7 +333,9 @@ class DraftsTest(unittest.TestCase):
         p.reload()
         open_song(p)
         button(p, "Nuty i tabulatura").click()
-        recovered = p.get_by_role("button", name="Wybierz zakres szkicu:").filter(has_text="z fragmentu removed")
+        recovered = p.get_by_role("button", name="Wybierz zakres szkicu:")
+        if named:
+            recovered = recovered.filter(has_text="z fragmentu removed")
         recovered.click()
         restore = button(p, "Przywróć szkic tabulatury")
         restore.click()
@@ -357,11 +363,12 @@ class DraftsTest(unittest.TestCase):
         restore.click()
         expect(midi).to_have_value(new_pitch)
         instrument.select_option(original)
-        expect(restore).to_have_count(0)
-        recovered.click()
+        if named:
+            expect(restore).to_have_count(0)
+            recovered.click()
         restore.click()
         expect(midi).to_have_value(original_pitch)
-        expect(button(p, "Zapisz tabulaturę")).to_be_disabled()
+        expect(button(p, "Zapisz tabulaturę")).to_be_enabled(enabled=not named)
         self.assertEqual(self.puts, [])
 
     def test_select_unsaved_playback_range_before_restoring_bass_draft(self):
@@ -674,6 +681,44 @@ class DraftsTest(unittest.TestCase):
         pending.pop().fulfill(json=[removed, *self.songs])
         expect(download).to_have_count(0)
         self.assertEqual(len(files), 1)
+
+    def test_returning_project_leaves_draft_list_while_recordings_of_another_are_being_removed(self):
+        p = self.new_page()
+        open_song(p)
+        button(p, "Karaoke").click()
+        p.get_by_label("Słowo 1", exact=True).fill("Odzyskany")
+        returned = self.songs.pop(0)
+        p.evaluate("localStorage.setItem('song2me:check-delete:ab', '[]')")
+        p.reload()
+        button(p, "Projekty").click()
+        download = button(p, "Pobierz lokalne szkice (JSON)")
+        expect(download).to_be_enabled()
+        # Delay the opening of the takes database while cleanup for ab is pending.
+        p.evaluate("""() => {
+          const open = indexedDB.open.bind(indexedDB);
+          indexedDB.open = (name, version) => {
+            if (name !== 'song2me-takes') return open(name, version);
+            const pending = {};
+            window.finishCleanup = () => {
+              indexedDB.open = open;
+              const req = open(name, version);
+              for (const key of ['onupgradeneeded', 'onsuccess', 'onerror', 'onblocked']) {
+                req[key] = event => pending[key]?.(event);
+              }
+              Object.defineProperty(pending, 'result', {get: () => req.result});
+            };
+            return pending;
+          };
+        }""")
+        self.songs = [returned]
+        p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        p.wait_for_function("() => typeof window.finishCleanup === 'function'")
+        expect(p.locator("li").filter(has_text="Projekt a.wav")).to_be_visible()
+        expect(download).to_have_count(0)
+        p.evaluate("window.finishCleanup()")
+        p.wait_for_function("() => !localStorage.getItem('song2me:pending-take-cleanup:ab')")
+        expect(download).to_have_count(0)
+        self.assertEqual(self.puts, [])
 
     def test_delayed_delete_offers_all_memory_only_edits_as_a_local_file(self):
         first = self.new_page()

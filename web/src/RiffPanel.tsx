@@ -75,7 +75,7 @@ export function RiffPanel(props: Props) {
       setRestoreGuide(false);
       const next = event.target.value as RiffInstrument;
       setInstrument(next);
-      if (!props.fragmentId && props.draftRange?.source) props.selectDraftRange({ ...props.draftRange, editing: next });
+      if (!props.fragmentId && props.draftRange) props.selectDraftRange({ ...props.draftRange, editing: next });
     }}>
       <option value="guitar" disabled={!guitar}>Gitara</option>
       <option value="bass" disabled={!bass}>Bas</option>
