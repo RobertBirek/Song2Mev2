@@ -1,5 +1,6 @@
 """Reproducible Demucs reconstruction and isolation measurements on synthetic audio or OnAir v4 stems."""
 import argparse
+import hashlib
 import json
 import resource
 import tempfile
@@ -34,7 +35,7 @@ def power(signal):
     return max(float(np.mean(signal.astype(float) ** 2)), 1e-12)
 
 
-def onair(folder, start):
+def onair(folder, start, seconds=12):
     # OnAir Music Dataset v4-misc. Reconstruct the input from the stems to
     # keep the references independent of the mastering on the released mix.
     skin = (folder / "Break Drums.wav").exists()
@@ -44,8 +45,19 @@ def onair(folder, start):
         "other": ["Chords", "FX, Ambience, Drones", "Guitar", "Piano"] if skin
                  else ["Ambience, FX, Drones", "Lead Fill", "Pluck"],
     }
-    refs = {group: sum(read(folder / (name + ".wav"), 12, start).astype(float) for name in names)
-            for group, names in groups.items()}
+    refs = {}
+    frames = None
+    for group, names in groups.items():
+        for name in names:
+            samples = read(folder / (name + ".wav"), seconds, start)
+            if frames is None:
+                frames = len(samples)
+            if len(samples) != frames:
+                raise ValueError("Reference lengths differ")
+            if group not in refs:
+                refs[group] = samples.astype(float)
+            else:
+                refs[group] += samples
     if any(power(x) <= 1 for x in refs.values()):
         raise ValueError("Choose a segment with all four sources active")
     mix = sum(refs.values())
@@ -57,17 +69,22 @@ def read(path, seconds, start=None):
     with wave.open(str(path)) as audio:
         if start is not None:
             audio.setpos(start * RATE)
-        if audio.getparams()[:3] != (2, 2, RATE) or (
-            start is None and audio.getnframes() != RATE * seconds
-        ) or audio.getnframes() - audio.tell() < RATE * seconds:
+        remaining = audio.getnframes() - audio.tell()
+        frames = remaining if seconds is None else RATE * seconds
+        if (audio.getparams()[:3] != (2, 2, RATE) or frames <= 0 or remaining < frames
+                or (start is None and remaining != frames)):
             raise ValueError("Unexpected stem format or duration")
-        return np.frombuffer(audio.readframes(RATE * seconds), dtype="<i2").astype(np.int32).reshape(-1, 2)
+        raw = audio.readframes(frames)
+        if len(raw) != frames * 4:
+            raise ValueError("Truncated PCM")
+        return np.frombuffer(raw, dtype="<i2").astype(np.int32).reshape(-1, 2)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stems", type=int, choices=(4, 6), default=4)
     parser.add_argument("--model", choices=("demucs", "demucs_6s"), default="demucs")
+    parser.add_argument("--inference-mode", action="store_true", help="Compare experimental PyTorch inference mode")
     parser.add_argument("--onair", type=Path, help="Under My Skin or Set Me Free stem directory")
     parser.add_argument("--start", type=int, default=0, help="Start of 12-second OnAir excerpt in seconds")
     args = parser.parse_args()
@@ -82,9 +99,16 @@ def main():
         with wave.open(str(decoded), "wb") as file:
             file.setparams((2, 2, RATE, 0, "NONE", ""))
             file.writeframes(original.tobytes())
-        start = time.monotonic()
-        separate(folder, decoded, count, args.model)
+        start, cpu = time.monotonic(), time.process_time()
+        import torch
+        with torch.inference_mode(args.inference_mode):
+            separate(folder, decoded, count, args.model)
         elapsed = time.monotonic() - start
+        cpu_seconds = time.process_time() - cpu
+        checksums = {}
+        for path in sorted(folder.glob("*.wav")):
+            with path.open("rb") as stream:
+                checksums[path.stem] = hashlib.file_digest(stream, "sha256").hexdigest()
         tracks = ("vocals", "drums", "bass", "other")
         stems = {name: read(folder / f"{name}.wav", seconds) for name in tracks}
         # Compare on the same four groups. Fold guitar and piano back into other.
@@ -106,6 +130,9 @@ def main():
             "vocals_relative_to_mix_db": None if args.onair else round(
                 10 * np.log10(power(stems["vocals"]) / power(original)), 2),
             "seconds": round(elapsed, 2),
+            "cpu_seconds": round(cpu_seconds, 3),
+            "inference_mode": args.inference_mode,
+            "sha256": checksums,
             "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
         }))
 
