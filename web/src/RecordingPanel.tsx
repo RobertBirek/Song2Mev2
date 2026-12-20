@@ -3,7 +3,7 @@ import { VocalCoach, ScoreHistory } from "./VocalCoach";
 import { GuitarCoach } from "./GuitarCoach";
 import type { Passage } from "./vocalCoach";
 import { exportWav, type Buffers, type Mix } from "./audio";
-import { emptySession, renderSession, restore, storageKey, type Session } from "./multitrack";
+import { emptySession, intersection, renderSession, restore, storageKey, type Lane, type Session } from "./multitrack";
 import { MultitrackPanel } from "./MultitrackPanel";
 import { calibrate, calibration, forgetCalibration, capture, compareTake, takeWav, type Settings, type Take } from "./takes";
 import { listTakes, readTake, saveTake, deleteTake, projectWasDeleted, ProjectDeletedError, type TakeKey } from "./takeStorage";
@@ -28,6 +28,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
   const [phase, setPhase] = useState<"idle" | "calibrating" | "preparing" | "recording" | "playing" | "saving" | "mixing">("idle");
   const [measured, setMeasured] = useState(() => calibration(context));
   const [studio, setStudio] = useState(emptySession);
+  const [solo, setSolo] = useState<string>();
   const [part, setPart] = useState<Settings["part"]>("vocals");
   const [fragment, setFragment] = useState(loop);
   const [seconds, setSeconds] = useState(0);
@@ -63,6 +64,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
     switchTrack.current = () => {};
     stop.current = () => {};
     setPhase("idle");
+    setSolo(undefined);
     setOriginal(false);
   }
 
@@ -119,13 +121,19 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
     catch { setError("Ustawienia studia będą dostępne tylko do zamknięcia panelu."); }
   }
 
-  async function playMix(downloadFile: boolean) {
+  async function playMix(downloadFile: boolean, lane?: Lane) {
+    if (busy && phase !== "mixing") return;
+    const clip = lane && intersection(lane.trim ?? lane, performance);
+    if (lane && !clip) return;
+    if (phase === "mixing") reset();
+    // Audition from the cut itself, leaving mute, timeline and export settings intact.
+    const audition = lane ? { ...studio, lanes: [{ ...lane, mute: false }] } : studio;
     const controller = session.current = new AbortController();
     const { signal } = controller;
     setError(""); setMessage(""); setPhase("preparing");
     try {
       if (!downloadFile) await context.resume();
-      const output = await renderSession(buffers, mix, performance, studio, signal);
+      const output = await renderSession(buffers, mix, clip ? { ...performance, ...clip } : performance, audition, signal);
       signal.throwIfAborted();
       if (downloadFile) {
         const wav = await exportWav(output.buffers, output.mix, true, false, signal);
@@ -138,6 +146,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
       source.onended = () => { if (!signal.aborted) reset(); };
       signal.addEventListener("abort", () => { source.onended = null; source.stop(); source.disconnect(); });
       source.start(0, output.mix.start);
+      setSolo(lane?.key[1]);
       setPhase("mixing");
     } catch (e) {
       if (!signal.aborted) { reset(); setError(e instanceof Error ? e.message : "Nie udało się przygotować miksu."); }
@@ -366,7 +375,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
       differs={performance.start !== settings.start || performance.end !== settings.end ||
         performance.tempo !== tempo || performance.semitones !== semitones}
       busy={busy} playing={phase === "mixing"} hasGuitar={hasGuitar} update={updateStudio}
-      preview={() => playMix(false)} stop={reset} exportMix={() => playMix(true)} record={() => record(true)} />}
+      solo={solo} preview={lane => playMix(false, lane)} stop={reset} exportMix={() => playMix(true)} record={() => record(true)} />}
     <ScoreHistory project={project} revision={revision} />
     </>}
   </dialog>;

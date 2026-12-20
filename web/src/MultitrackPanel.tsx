@@ -1,50 +1,127 @@
-import type { Lane, Session } from "./multitrack";
+import { useState } from "react";
+import { flushSync } from "react-dom";
+import { intersection, validTrim, type Lane, type Session } from "./multitrack";
 import type { Settings } from "./takes";
 
 type Props = {
   session: Session; settings: Settings; busy: boolean; playing: boolean; hasGuitar: boolean; differs: boolean;
-  update: (next: Session) => void; preview: () => void; stop: () => void; exportMix: () => void; record: () => void;
+  update: (next: Session) => void; solo?: string; preview: (lane?: Lane) => void; stop: () => void; exportMix: () => void; record: () => void;
 };
-const time = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const seconds = (s: number) => Math.round(s * 1000) / 1000;
+const clock = new Intl.NumberFormat("pl-PL", { minimumIntegerDigits: 2 });
+const time = (s: number) => `${Math.floor(seconds(s) / 60)}:${clock.format(seconds(s) % 60)}`;
 
-export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, differs, update, preview, stop, exportMix, record }: Props) {
-  const { lanes, includeBacking } = session;
+type Draft = { start: string; end: string };
+function readTrim(lane: Lane, draft?: Draft) {
+  if (!draft) return lane.trim ?? lane;
+  const start = parseFloat(draft.start), end = parseFloat(draft.end);
+  if (start !== seconds(start) || end !== seconds(end) || start >= end) return null;
+  // Keep sample-accurate recording edges even when displaying milliseconds.
+  const trim = { start: start === seconds(lane.start) ? lane.start : start,
+    end: end === seconds(lane.end) ? lane.end : end };
+  return validTrim(lane, trim) ? trim : null;
+}
+
+export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, differs, update, solo, preview, stop, exportMix, record }: Props) {
+  const { lanes, includeBacking, matchLevel } = session;
   const { start, end, part, tempo, semitones } = settings;
-  const active = lanes.some(l => !l.mute && l.gain > 0 && l.start < end && l.end > start);
+  const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
+  const clips = lanes.map(l => readTrim(l, drafts.get(l.key[1])));
+  const windows = clips.map(clip => clip && intersection(clip, settings));
+  const active = lanes.some((l, i) => windows[i] && !l.mute && l.gain > 0);
+  const disabled = busy || !active || clips.includes(null);
+  function bar(span: { start: number; end: number }) {
+    return { left: `${100 * Math.max(0, Math.min(1, (span.start - start) / (end - start)))}%`,
+      width: `${100 * Math.max(0, Math.min(end, span.end) - Math.max(start, span.start)) / (end - start)}%` };
+  }
   return <section className="multitrack" aria-label="Studio wielościeżkowe">
     <h3>Studio wielościeżkowe · {lanes.length}/4</h3>
     <p>{time(start)} – {time(end)} · {Math.round(tempo * 100)}% tempa · {semitones} półtonów.
       {" "}Zakres, tempo i tonacja są zapamiętywane z miksem.</p>
     {differs && <div className="take-row"><button disabled={busy} onClick={() => update({ ...session, timeline: undefined })}>
       Użyj bieżącego zakresu, tempa i tonacji miksera</button></div>}
-    <label><input disabled={busy} type="checkbox" checked={includeBacking}
-      onChange={e => update({ ...session, includeBacking: e.target.checked })} />Dodaj podkład</label>
+    <div className="take-row">
+      <label><input disabled={busy} type="checkbox" checked={includeBacking}
+        onChange={e => update({ ...session, includeBacking: e.target.checked })} />Dodaj podkład</label>
+      <label><input disabled={busy} type="checkbox" checked={!!matchLevel}
+        onChange={e => update({ ...session, matchLevel: e.target.checked })} />Wyrównaj głośność podejść</label>
+    </div>
     {includeBacking && <p>Aktywne nagrania zastępują odpowiednie partie oryginału w całym wybranym zakresie.
       {!hasGuitar && " Gitara nie jest wydzielona, więc pozostanie w podkładzie."}</p>}
+    {matchLevel && <p>Wyłącz wyrównanie, by wrócić do ręcznych poziomów. Poziom 0% nadal wycisza partię.
+      {" "}Dla nagrania po cięciu cel to −18 dBFS RMS, szczyt do −1 dBFS, wzmocnienie do +18 dB.</p>}
+    <div className="take-row">
+      {lanes.map((lane, i) => <button key={lane.key[1]} aria-pressed={solo === lane.key[1]}
+        disabled={(busy && !playing) || !windows[i] || !lane.gain}
+        onClick={() => solo === lane.key[1] ? stop() : preview(lane)}>Solo: {lane.key[2]}</button>)}
+    </div>
+    <small>Solo działa też na wyciszonej ścieżce. Kliknij ponownie, żeby zatrzymać.</small>
+    <p>Wpisz czas w sekundach utworu. Enter lub wyjście z pola zapisuje cięcie w miksie. Zachowasz całe nagranie.</p>
     {lanes.map((lane, i) => {
-      const name = lane.key[2];
+      const [, id, name] = lane.key;
+      const clip = clips[i] ?? lane.trim ?? lane;
+      const invalid = !clips[i];
+      const draft = drafts.get(id);
       const edit = (patch: Partial<Lane>) => update({ ...session, lanes: lanes.map(l => l === lane ? { ...l, ...patch } : l) });
+      function clearDraft() {
+        if (!draft) return;
+        const next = new Map(drafts);
+        next.delete(id);
+        setDrafts(next);
+      }
+      function boundary(label: string, field: "start" | "end") {
+        return <label>{label} (s)
+          <input type="number" step="0.001" min={seconds(lane.start)} max={seconds(lane.end)}
+            aria-label={`${label} (s): ${name}`} aria-invalid={invalid} value={draft?.[field] ?? seconds(clip[field])}
+            onChange={e => {
+              const values = draft ?? { start: String(seconds(clip.start)), end: String(seconds(clip.end)) };
+              setDrafts(new Map(drafts).set(id, { ...values, [field]: e.target.value }));
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape" && draft) { e.preventDefault(); clearDraft(); }
+            }}
+            onBlur={() => {
+              if (!draft || invalid) return;
+              // A slider can fire input in the same task as focusout. It must see the committed cut.
+              flushSync(() => {
+                clearDraft();
+                edit({ trim: clip.start === lane.start && clip.end === lane.end ? undefined : clip });
+              });
+            }} />
+        </label>;
+      }
       function slider(label: string, field: "gain" | "pan" | "tone" | "reverb", min: number, max: number) {
         const value = lane[field];
-        const text = field === "tone" ? `${value} dB` : field === "pan"
+        const auto = field === "gain" && matchLevel;
+        const text = auto && value ? "Auto" : field === "tone" ? `${value} dB` : field === "pan"
           ? value ? `${value < 0 ? "L" : "P"} ${Math.round(Math.abs(value) * 100)}` : "Środek"
           : `${Math.round(value * 100)}%`;
         return <label>{label} <small>{text}</small>
-          <input type="range" min={min} max={max} step={field === "tone" ? 1 : 0.01} value={value}
+          <input type="range" min={min} max={max} step={field === "tone" ? 1 : 0.01} value={value} disabled={auto}
             aria-label={`${label}: ${name}`} aria-valuetext={text} onChange={e => edit({ [field]: e.target.valueAsNumber })} />
         </label>;
       }
-      return <fieldset key={lane.key[1]} disabled={busy}>
+      return <fieldset key={id} disabled={busy}>
         <legend>{i+1} · {lane.part === "vocals" ? "Wokal" : "Gitara"} · {name}</legend>
-        <div className="lane-time">
-          <i style={{ left: `${100 * Math.max(0, Math.min(1, (lane.start - start) / (end - start)))}%`,
-            width: `${100 * Math.max(0, Math.min(end, lane.end) - Math.max(start, lane.start)) / (end - start)}%` }} />
+        <div className="lane-time" aria-hidden="true">
+          <i style={bar(lane)} /><i style={bar(clip)} />
         </div>
+        <div className="lane-cut">
+          {boundary("Początek", "start")}{boundary("Koniec", "end")}
+          <button aria-label={`Cofnij cięcie: ${name}`} disabled={!lane.trim && !draft}
+            onClick={() => { clearDraft(); edit({ trim: undefined }); }}>Cofnij cięcie</button>
+        </div>
+        {invalid && <p role="alert">Wpisz początek przed końcem w zakresie {seconds(lane.start)}–{seconds(lane.end)} s
+          {" "}(do 3 miejsc po przecinku). Esc przywraca ostatnie cięcie.</p>}
         <div className="take-row">
-          <small>{time(lane.start)} – {time(lane.end)}{lane.end <= start || lane.start >= end ? " · poza zakresem" : ""}</small>
+          <small>{time(clip.start)} – {time(clip.end)}{!invalid && !windows[i] ? " · poza zakresem" : ""}</small>
           <label><input type="checkbox" aria-label={`Wycisz: ${name}`} checked={lane.mute}
             onChange={e => edit({ mute: e.target.checked })} />Wycisz</label>
-          <button aria-label={`Usuń z miksu: ${name}`} onClick={() => update({ ...session, lanes: lanes.filter(l => l !== lane) })}>Usuń z miksu</button>
+          <button aria-label={`Usuń z miksu: ${name}`} onClick={() => {
+            clearDraft();
+            update({ ...session, lanes: lanes.filter(l => l !== lane) });
+          }}>Usuń z miksu</button>
         </div>
         <div className="lane-controls">{slider("Głośność", "gain", 0, 2)}{slider("Panorama", "pan", -1, 1)}</div>
         <details><summary>Efekty: {name}</summary>
@@ -54,12 +131,12 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
         </details>
       </fieldset>;
     })}
-    {!active && <p>Włącz co najmniej jedną ścieżkę w wybranym zakresie.</p>}
+    {!active && !clips.includes(null) && <p>Włącz co najmniej jedną ścieżkę w wybranym zakresie.</p>}
     <div className="take-row">
       {playing ? <button onClick={stop}>Zatrzymaj miks</button> :
-        <button className="primary" disabled={!active || busy} onClick={preview}>Odsłuchaj miks</button>}
-      <button disabled={!active || busy} onClick={exportMix}>Pobierz wykonanie WAV</button>
-      <button className="take-record" disabled={!active || busy} onClick={record}>Dograj do miksu</button>
+        <button className="primary" disabled={disabled} onClick={() => preview()}>Odsłuchaj miks</button>}
+      <button disabled={disabled} onClick={exportMix}>Pobierz wykonanie WAV</button>
+      <button className="take-record" disabled={disabled} onClick={record}>Dograj do miksu</button>
     </div>
     <small>Dogrywasz: {part === "vocals" ? "wokal" : "gitara"}. Załóż słuchawki. Zapisz nowe podejście i dodaj je do miksu.</small>
   </section>;

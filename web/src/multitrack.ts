@@ -1,33 +1,70 @@
 import type { StretchNode } from "signalsmith-stretch";
-import { StereoLimiter } from "./mixEffects";
+import { ceiling, StereoLimiter } from "./mixEffects";
 import { connectTrack, volume, type Buffers, type Mix, type TrackId } from "./audio";
 import { backing, type Settings } from "./takes";
 import { readTake, type TakeKey } from "./takeStorage";
 
-export type Lane = {
-  key: TakeKey; part: Settings["part"]; start: number; end: number;
+type Span = Pick<Settings, "start" | "end">;
+export type Lane = Span & {
+  key: TakeKey; part: Settings["part"]; trim?: Span;
   gain: number; pan: number; mute: boolean; tone: number; reverb: number; compress: boolean;
 };
 type Timeline = Omit<Settings, "part">;
-export type Session = { lanes: Lane[]; includeBacking: boolean; timeline?: Timeline };
+export type Session = { lanes: Lane[]; includeBacking: boolean; matchLevel?: boolean; timeline?: Timeline };
 export const storageKey = (project: string) => `song2me-studio:${project}`;
 export const emptySession: Session = { lanes: [], includeBacking: true };
+
+export function validTrim(lane: Lane, trim: Span) {
+  return Number.isFinite(trim?.start) && Number.isFinite(trim?.end)
+    && lane.start <= trim.start && trim.start < trim.end && trim.end <= lane.end;
+}
+
+export function intersection(clip: Span, timeline: Span) {
+  const start = Math.max(clip.start, timeline.start), end = Math.min(clip.end, timeline.end);
+  return start < end ? { start, end } : null;
+}
 
 export function restore(project: string, saved: TakeKey[], duration: number): Session {
   try {
     const data: Session = JSON.parse(localStorage.getItem(storageKey(project)) ?? "null");
     if (!Array.isArray(data?.lanes)) return emptySession;
-    const lanes = data.lanes.filter(lane => saved.some(k => k[1] === lane.key[1] && k[2] === lane.key[2])
+    const lanes = data.lanes.filter(lane => Array.isArray(lane?.key) && saved.some(k => k[1] === lane.key[1] && k[2] === lane.key[2])
       && lane.key[0] === project && [lane.gain, lane.pan, lane.tone, lane.reverb, lane.start, lane.end].every(Number.isFinite)
+      && lane.start >= 0 && lane.end > lane.start
       && lane.gain >= 0 && lane.gain <= 2 && Math.abs(lane.pan) <= 1 && Math.abs(lane.tone) <= 12
-      && lane.reverb >= 0 && lane.reverb <= 1).slice(0, 4);
+      && lane.reverb >= 0 && lane.reverb <= 1).slice(0, 4).map(lane =>
+        // A missing cut is a legacy full take. Never play discarded audio because a saved cut is corrupt.
+        lane.trim === undefined || validTrim(lane, lane.trim) ? lane : { ...lane, trim: undefined, mute: true });
     if (!lanes.length) return emptySession;
     const t = data.timeline;
     const timeline = t && [1, 0.9, 0.75, 0.6].includes(t.tempo) && Number.isInteger(t.semitones)
       && Math.abs(t.semitones) <= 6 && Number.isFinite(t.start) && Number.isFinite(t.end)
       && t.start >= 0 && t.end <= duration && t.end - t.start >= 0.05 ? t : undefined;
-    return { lanes, includeBacking: !!data.includeBacking, timeline };
+    return { lanes, includeBacking: !!data.includeBacking, matchLevel: data.matchLevel === true, timeline };
   } catch { return emptySession; }
+}
+
+// Measure only the retained dry audio. Use the same RMS target, silence gate
+// and gain limits as WAV export, independently for each microphone take.
+function matchedGain(samples: Float32Array, rate: number) {
+  const block = Math.round(rate * 0.4);
+  let energy = 0, frames = 0, peak = 0;
+  for (let start = 0; start < samples.length; start += block) {
+    const end = Math.min(start + block, samples.length);
+    let sum = 0;
+    for (let i = start; i < end; i++) {
+      const sample = samples[i];
+      peak = Math.max(peak, Math.abs(sample));
+      sum += sample * sample;
+    }
+    if (sum > (end - start) * 1e-5) {
+      energy += sum;
+      frames += end - start;
+    }
+  }
+  if (!peak) return 1;
+  const gain = frames ? 10 ** (-18 / 20) / Math.sqrt(energy / frames) : 1;
+  return Math.min(gain, ceiling / peak, 10 ** (18 / 20));
 }
 
 // All paths meet at this offset, including processors that need lookahead.
@@ -57,7 +94,10 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
   const { start, end, tempo, semitones } = settings;
   const rate = Object.values(buffers)[0]!.sampleRate;
   const duration = (end - start) / tempo;
-  const active = session.lanes.filter(l => !l.mute && l.gain > 0 && l.start < end && l.end > start);
+  const active = session.lanes.flatMap(lane => {
+    const clip = intersection(lane.trim ?? lane, settings);
+    return clip && !lane.mute && lane.gain > 0 ? [{ lane, clip }] : [];
+  });
   if (!active.length) throw new Error("W tym zakresie nie ma aktywnych nagrań. Zmień zakres lub włącz ścieżkę.");
   const context = new OfflineAudioContext(2, Math.round((lead + duration) * rate), rate);
   const processors: StretchNode[] = [];
@@ -76,7 +116,7 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
   }
   try {
     if (session.includeBacking) {
-      const parts = active.map(l => l.part);
+      const parts = active.map(({ lane }) => lane.part);
       if (overdub) parts.push(settings.part);
       const base = backing(mix, parts);
       const { input, delay } = await correct(context.destination, tempo, semitones);
@@ -89,7 +129,7 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
         source.start(lead - delay, start, end - start);
       }
     }
-    for (const lane of active) {
+    for (const { lane, clip } of active) {
       signal.throwIfAborted();
       const take = await readTake(lane.key);
       if (!take) throw new Error("Brak nagrania na tym urządzeniu. Otwórz panel ponownie.");
@@ -97,12 +137,14 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
       // Map the intersection to microphone samples. The saved shift is in
       // wall-clock milliseconds of the take, not seconds of the original song.
       const shift = Math.round(take.shift * rate / 1000);
-      const first = Math.max(0, shift, Math.round((start - take.start) * rate / take.tempo));
+      const first = Math.max(0, shift, Math.round((clip.start - take.start) * rate / take.tempo));
       const last = Math.min(take.samples.length, take.samples.length + shift,
-        Math.round((end - take.start) * rate / take.tempo));
+        Math.round((clip.end - take.start) * rate / take.tempo));
       if (last <= first) continue;
-      const buffer = context.createBuffer(1, last - first, rate);
-      buffer.getChannelData(0).set(take.samples.subarray(first - shift, last - shift));
+      const samples = take.samples.subarray(first - shift, last - shift);
+      const gain = session.matchLevel ? matchedGain(samples, rate) : lane.gain;
+      const buffer = context.createBuffer(1, samples.length, rate);
+      buffer.getChannelData(0).set(samples);
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.playbackRate.value = speed;
@@ -119,7 +161,7 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
       // The stretch processor can smear an attack into the preroll.
       // Gate the dry track before the reverb send so its tail can still ring.
       level.gain.value = 0;
-      level.gain.setValueAtTime(lane.gain * (mix.master ?? 1), lead + position);
+      level.gain.setValueAtTime(gain * (mix.master ?? 1), lead + position);
       level.gain.setValueAtTime(0, lead + position + buffer.duration / speed);
       if (lane.compress) {
         const compressor = context.createDynamicsCompressor();
