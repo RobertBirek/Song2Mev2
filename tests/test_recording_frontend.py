@@ -93,6 +93,12 @@ class RecordingTest(unittest.TestCase):
           return mix && ({condition});
         }}""", timeout=5000)
 
+    def wait_for_studio_writes(self):
+        # Queue behind any pending saves before asserting that nothing changed.
+        self.page.evaluate("""() => navigator.locks.request(
+          'song2me-studio:test', {signal: AbortSignal.timeout(5000)}, () => {}
+        )""")
+
     def studio(self, takes=None):
         p = self.page
         self.panel.get_by_label("Zamknij nagrywanie").click()
@@ -650,11 +656,12 @@ class RecordingTest(unittest.TestCase):
         end = s.get_by_label("Koniec (s): Głos")
         blocked = "!dispatchEvent(new Event('beforeunload', {cancelable: true}))"
         for discard, value in [(False, "1.5"), (True, "1.25")]:
-            p.evaluate("""() => new Promise(held => {
-              navigator.locks.request('song2me-studio:test', () => new Promise(release => {
+            p.evaluate("""() => new Promise((held, reject) => {
+              const signal = AbortSignal.timeout(5000);
+              navigator.locks.request('song2me-studio:test', {signal}, () => new Promise(release => {
                 window.releaseStudio = release;
                 held();
-              }));
+              })).catch(reject);
             })""")
             end.fill(value)
             end.press("Enter")
@@ -668,11 +675,8 @@ class RecordingTest(unittest.TestCase):
                 expect(self.panel).not_to_be_visible()
             else:
                 expect(end).to_have_value(value)
-            # Use the same lock to observe any late write after discarding.
-            p.evaluate("""() => {
-              releaseStudio();
-              return navigator.locks.request('song2me-studio:test', () => {});
-            }""")
+            p.evaluate("releaseStudio()")
+            self.wait_for_studio_writes()
             self.assertFalse(p.evaluate(blocked))
             p.reload(wait_until="domcontentloaded")
             self.open()
@@ -1034,6 +1038,7 @@ class RecordingTest(unittest.TestCase):
         self.assertAlmostEqual(a[3], 6554, delta=2)
         self.assertAlmostEqual(b[3], 1311, delta=2)
         self.assertEqual(p.evaluate("mics.length"), 0)
+        self.wait_for_studio_writes()
         self.assertEqual(p.evaluate("localStorage.getItem('song2me-studio:test')"), saved)
         left, right = self.export_studio(s)
         self.assertAlmostEqual(max(right), 5000, delta=100)
