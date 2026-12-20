@@ -296,6 +296,74 @@ class DraftsTest(unittest.TestCase):
         expect(midi).to_have_value("46")
         self.assertEqual(self.puts, [])
 
+    def test_naming_a_new_guitar_draft_after_recovering_bass_keeps_both_parts_separate(self):
+        self.name_after_recovery("bass", "48", "guitar", "67")
+
+    def test_naming_a_new_bass_draft_after_recovering_guitar_keeps_bass_selected(self):
+        self.name_after_recovery("guitar", "67", "bass", "48")
+
+    def name_after_recovery(self, original, original_pitch, editing, new_pitch):
+        p = self.new_page()
+        old = {"start": 1, "end": 3, "id": "removed", "name": "Stary fragment"}
+        new = dict(old, id="added", name="Nowy fragment")
+        fragments = [old]
+
+        def fragment_route(route):
+            if route.request.method == "POST":
+                fragments.append(new)
+                route.fulfill(json=new)
+            else:
+                route.fulfill(json=fragments)
+
+        p.route("**/fragments", fragment_route)
+        open_song(p)
+        p.get_by_text("Zapisane fragmenty", exact=True).click()
+        button(p, "Stary fragment").click()
+        button(p, "Nuty i tabulatura").click()
+        instrument = p.get_by_role("combobox", name="Instrument", exact=True)
+        instrument.select_option(original)
+        button(p, "Dodaj nutę").click()
+        midi = p.get_by_label("MIDI nuty 1")
+        midi.fill(original_pitch)
+        fragments.clear()
+        p.reload()
+        open_song(p)
+        button(p, "Nuty i tabulatura").click()
+        recovered = p.get_by_role("button", name="Wybierz zakres szkicu:").filter(has_text="z fragmentu removed")
+        recovered.click()
+        restore = button(p, "Przywróć szkic tabulatury")
+        restore.click()
+        expect(midi).to_have_value(original_pitch)
+        instrument.select_option(editing)
+        button(p, "Dodaj nutę").click()
+        midi.fill(new_pitch)
+        instrument.select_option(original)
+        expect(midi).to_have_value(original_pitch)
+        instrument.select_option(editing)
+        expect(midi).to_have_value(new_pitch)
+        p.get_by_text("Zapisane fragmenty", exact=True).click()
+        p.get_by_label("Nazwa fragmentu").fill("Nowy fragment")
+        button(p, "Zapisz fragment A–B").click()
+        expect(button(p, "Nowy fragment")).to_be_visible()
+        expect(button(p, "Zapisz tabulaturę")).to_be_enabled()
+        expect(instrument).to_have_value(editing)
+        expect(midi).to_have_value(new_pitch)
+        p.reload()
+        open_song(p)
+        p.get_by_text("Zapisane fragmenty", exact=True).click()
+        button(p, "Nowy fragment").click()
+        button(p, "Nuty i tabulatura").click()
+        instrument.select_option(editing)
+        restore.click()
+        expect(midi).to_have_value(new_pitch)
+        instrument.select_option(original)
+        expect(restore).to_have_count(0)
+        recovered.click()
+        restore.click()
+        expect(midi).to_have_value(original_pitch)
+        expect(button(p, "Zapisz tabulaturę")).to_be_disabled()
+        self.assertEqual(self.puts, [])
+
     def test_select_unsaved_playback_range_before_restoring_bass_draft(self):
         p = self.new_page()
         errors, posts = [], []
@@ -571,6 +639,41 @@ class DraftsTest(unittest.TestCase):
         self.assertEqual((tab["notes"][0]["pitch"], tab["rhythm"]["bpm"]), (67, 95))
         self.assertEqual(other.evaluate(read), original)
         self.assertEqual(self.puts, [])
+
+    def test_library_refresh_preserves_keyboard_focus_and_pauses_draft_downloads(self):
+        p = self.new_page()
+        open_song(p)
+        button(p, "Karaoke").click()
+        p.get_by_label("Słowo 1", exact=True).fill("Odzyskany")
+        removed = self.songs.pop(0)
+        p.reload()
+        button(p, "Projekty").click()
+        download = button(p, "Pobierz lokalne szkice (JSON)")
+        download.focus()
+        pending, files = [], []
+        p.route("**/api/projects", lambda route: pending.append(route))
+        p.on("download", lambda file: files.append(file))
+
+        def refresh():
+            with p.expect_request("**/api/projects"):
+                p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(download).to_be_disabled()
+            expect(download).to_be_focused()
+            p.keyboard.press("Enter")
+
+        refresh()
+        pending.pop().fulfill(json=self.songs)
+        expect(download).to_be_enabled()
+        expect(download).to_be_focused()
+        self.assertEqual(files, [])
+        with p.expect_download() as downloaded:
+            p.keyboard.press("Enter")
+        copy = json.loads(downloaded.value.path().read_text(encoding="utf-8"))
+        self.assertEqual(copy["lyrics"][0]["words"][0]["text"], "Odzyskany")
+        refresh()
+        pending.pop().fulfill(json=[removed, *self.songs])
+        expect(download).to_have_count(0)
+        self.assertEqual(len(files), 1)
 
     def test_delayed_delete_offers_all_memory_only_edits_as_a_local_file(self):
         first = self.new_page()

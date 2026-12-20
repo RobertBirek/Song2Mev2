@@ -15,12 +15,12 @@ export function DraftNotice<T>(props: Props<T>) {
   return <Recovery key={scope.prefix} {...props} />;
 }
 
-export function MissingProjectDrafts({ library, download }: {
-  library: { id: string }[];
+export function MissingProjectDrafts({ ids, checking, download }: {
+  ids: Set<string>;
+  checking: boolean;
   download: (blob: Blob, name: string) => void;
 }) {
   const [revision, setRevision] = useState(0);
-  const ids = useMemo(() => new Set(library.map(p => p.id)), [library]);
   const copies = useMemo(() => missingProjectDrafts(ids), [ids, revision]);
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
@@ -35,7 +35,8 @@ export function MissingProjectDrafts({ library, download }: {
     <p>Plik zawiera wszystkie zachowane wersje. Pobranie pozostawia szkice w przeglądarce.</p>
     {Array.from(copies, ([id, copy]) => <div key={id} className="karaoke-word-timing">
       <span className="draft-preview">Projekt {id} · Teksty: {copy.lyrics.length} · Akordy: {copy.harmony.length} · Tabulatury: {copy.tabs.length}</span>
-      <button type="button" onClick={() => {
+      <button type="button" aria-disabled={checking} onClick={() => {
+        if (checking) return;
         const latest = missingProjectDrafts(ids).get(id);
         if (!latest) return setRevision(n => n + 1);
         download(new Blob([JSON.stringify(latest, null, 2)], { type: "application/json" }), `song2me-szkice-${id}.json`);

@@ -19,6 +19,9 @@ import {
 // A PUT outlives the editor when switching panels, instruments or projects.
 const pendingSaves = new Map<string, Promise<Response>>();
 
+// Changing the instrument need not change which local copy we recover on return.
+export type RiffSelection = RiffDraftRange & { editing?: RiffInstrument };
+
 type Props = {
   learning?: LearningTransport;
   projectId: string;
@@ -26,8 +29,8 @@ type Props = {
   canRefine: boolean;
   bounds: Bounds;
   duration: number;
-  draftRange?: RiffDraftRange;
-  selectDraftRange: (range: RiffDraftRange) => void;
+  draftRange?: RiffSelection;
+  selectDraftRange: (range: RiffSelection) => void;
   position: number;
   looping: boolean;
   buffers: Buffers;
@@ -55,7 +58,8 @@ export function RiffPanel(props: Props) {
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
   const [instrument, setInstrument] = useState<RiffInstrument>(() => {
-    if ((props.restoredExercise?.instrument ?? props.draftRange?.instrument) === "bass" && bass) return "bass";
+    const preferred = props.restoredExercise?.instrument ?? props.draftRange?.editing ?? props.draftRange?.instrument;
+    if (preferred === "bass" && bass) return "bass";
     return guitar ? "guitar" : "bass";
   });
   const [restoreGuide, setRestoreGuide] = useState(
@@ -69,7 +73,9 @@ export function RiffPanel(props: Props) {
   return <section className="karaoke-panel riff-panel" aria-label="Nuty i tabulatura">
     <label>Instrument <select value={instrument} onChange={(event) => {
       setRestoreGuide(false);
-      setInstrument(event.target.value as RiffInstrument);
+      const next = event.target.value as RiffInstrument;
+      setInstrument(next);
+      if (!props.fragmentId && props.draftRange?.source) props.selectDraftRange({ ...props.draftRange, editing: next });
     }}>
       <option value="guitar" disabled={!guitar}>Gitara</option>
       <option value="bass" disabled={!bass}>Bas</option>
