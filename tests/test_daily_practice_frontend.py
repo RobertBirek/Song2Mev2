@@ -7,21 +7,46 @@ import wave
 from playwright.sync_api import expect, sync_playwright
 
 
-def mock_studio(page):
+def mock_studio(page, *, previous_project=False):
     data = io.BytesIO()
     with wave.open(data, "wb") as target:
         target.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
         target.writeframes(bytes(8000 * 2 * 6))
     page.route("**/api/**", lambda r: r.fulfill(json=[]))
-    page.route("**/api/projects", lambda r: r.fulfill(json=[{
-        "id": "test", "name": "Solo.wav", "status": "ready", "stem_count": 6,
-    }]))
+    projects = [{"id": "test", "name": "Solo.wav", "status": "ready", "stem_count": 6}]
+    if previous_project:
+        projects.insert(0, {"id": "warmup", "name": "Rozgrzewka.wav", "status": "ready", "stem_count": 4})
+    page.route("**/api/projects", lambda r: r.fulfill(json=projects))
     page.route("**/fragments", lambda r: r.fulfill(json=[
         {"id": "a", "name": "Intro", "start": 1, "end": 2},
         {"id": "b", "name": "Refren", "start": 2, "end": 3},
     ]))
     page.route("**/stems/*", lambda r: r.fulfill(body=data.getvalue(), content_type="audio/wav"))
     page.route("**/riffs/*", lambda r: r.fulfill(json={"notes": []}))
+
+
+def open_delayed_loop(page, *, playing=False, previous_project=False):
+    mock_studio(page, previous_project=previous_project)
+    page.add_init_script("""
+      localStorage.setItem("song2me:riff-results:v1:test:b:bass:2:3", JSON.stringify([
+        {id:"x",date:1,tempo:.9,semitones:0,total:10,pitch:4,rhythm:9}
+      ]));
+      const addModule = AudioWorklet.prototype.addModule;
+      AudioWorklet.prototype.addModule = async function(...args) {
+        await new Promise(resolve => window.resumeAudioInit = resolve);
+        return addModule.apply(this, args);
+      };
+    """)
+    page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+    page.get_by_role("button", name="Otwórz", exact=True).first.click()
+    page.get_by_role("button", name="Tryb sceniczny").wait_for()
+    if previous_project:
+        expect(page.get_by_role("heading", name="Rozgrzewka", exact=True)).to_be_visible()
+    if playing:
+        page.get_by_role("button", name="Odtwórz", exact=True).click()
+    page.get_by_role("button", name="Ćwiczenia", exact=True).click()
+    page.get_by_role("button", name="Ćwicz w pętli · 75%").click()
+    page.wait_for_function("typeof window.resumeAudioInit === 'function'")
 
 
 class DailyPracticeTest(unittest.TestCase):
@@ -56,7 +81,7 @@ class DailyPracticeTest(unittest.TestCase):
             [.9, .75, 900], [.6, 0, 900], [.6, 0, 900], [.6, 0, 900], [.9, 0, 900], [1, 1, 900],
         ])
 
-    def test_trend_and_loop_use_the_same_fragment_instrument_and_key(self):
+    def test_trend_and_loop_follow_bass_guitar_bass_for_the_same_fragment(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 320, "height": 640})
@@ -68,7 +93,7 @@ class DailyPracticeTest(unittest.TestCase):
                 {...best,id:"changed",date:2,total:12}, {...best,id:"old",date:1,pitch:8,rhythm:6}
               ]));
               localStorage.setItem("song2me:riff-results:v1:test:b:bass:2:3",
-                JSON.stringify([{...best, pitch:10, rhythm:10}]));
+                JSON.stringify([{...best, tempo:1, semitones:-1, pitch:10, rhythm:10}]));
               window.beats = [];
               const click = OscillatorNode.prototype.start;
               OscillatorNode.prototype.start = function(at) {
@@ -94,47 +119,73 @@ class DailyPracticeTest(unittest.TestCase):
             expect(items.first).to_contain_text("Popracuj nad rytmem")
             expect(items.last).to_contain_text("Brak porównywalnej próby")
             self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
-            items.first.get_by_role("button", name="Ćwicz w pętli · 75%").click()
-            expect(page.get_by_role("combobox", name="Instrument", exact=True)).to_have_value("guitar")
-            expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_have_value("0.75")
-            expect(page.get_by_label("Transpozycja odsłuchu", exact=True)).to_have_value("2")
-            pause = page.get_by_role("button", name="Pauza", exact=True)
-            expect(pause).to_be_focused()
-            expect(pause).to_be_in_viewport(ratio=1)
-            beats = page.evaluate("beats")
-            self.assertEqual(len(beats), 4)
-            self.assertAlmostEqual(beats[1] - beats[0], 60 / 120 / .75)
-            self.assertEqual(page.evaluate("loops"), [[2, 3, .75, 2]] * 6)
-            page.keyboard.press("Space")
-            expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_focused()
+            for label, instrument, tempo, key in [
+                ("Bas", "bass", 1, "-1"), ("Gitara", "guitar", .75, "2"), ("Bas", "bass", 1, "-1"),
+            ]:
+                item = items.filter(has_text=label)
+                expect(item).to_contain_text("Refren")
+                item.get_by_role("button", name=f"Ćwicz w pętli · {int(tempo * 100)}%").click()
+                expect(page.get_by_role("combobox", name="Instrument", exact=True)).to_have_value(instrument)
+                expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_have_value(str(tempo))
+                expect(page.get_by_label("Transpozycja odsłuchu", exact=True)).to_have_value(key)
+                pause = page.get_by_role("button", name="Pauza", exact=True)
+                expect(pause).to_be_focused()
+                expect(pause).to_be_in_viewport(ratio=1)
+                beats = page.evaluate("beats.splice(0)")
+                self.assertEqual(len(beats), 4)
+                self.assertAlmostEqual(beats[1] - beats[0], 60 / 120 / tempo)
+                self.assertEqual(page.evaluate("loops.splice(0)"), [[2, 3, tempo, 2]] * 6)
+                page.keyboard.press("Space")
+                expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_focused()
+                page.get_by_role("button", name="Ćwiczenia", exact=True).click()
+            browser.close()
+
+    def test_pause_during_tempo_preparation_prevents_a_late_restart(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            open_delayed_loop(page, playing=True)
+            page.get_by_role("button", name="Pauza", exact=True).click()
+            expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_enabled()
+            page.evaluate("window.resumeAudioInit()")
+            tempo = page.get_by_label("Tempo ćwiczeń", exact=True)
+            expect(tempo).to_be_enabled()
+            expect(page.locator(".play-button")).to_have_attribute("aria-label", "Odtwórz")
+            expect(tempo).to_have_value("1")
+            expect(page.get_by_role("button", name="↻ A–B")).to_have_attribute("aria-pressed", "false")
+            browser.close()
+
+    def test_loaded_project_offers_cancellation_of_only_the_pending_loop(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            open_delayed_loop(page, previous_project=True)
+            title = page.get_by_role("heading", name="Solo", exact=True)
+            expect(title).to_be_visible()
+            expect(page.get_by_role("button", name="Anuluj wczytywanie")).to_have_count(0)
+            expect(page.get_by_role("progressbar", name="Wczytywanie ścieżek")).to_have_count(0)
+            cancel = page.get_by_role("button", name="Anuluj przygotowanie ćwiczenia")
+            cancel.click()
+            expect(cancel).to_have_count(0)
+            page.evaluate("window.resumeAudioInit()")
+            tempo = page.get_by_label("Tempo ćwiczeń", exact=True)
+            expect(tempo).to_be_enabled()
+            expect(tempo).to_have_value("1")
+            expect(title).to_be_visible()
+            expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_enabled()
+            expect(page.get_by_role("button", name="↻ A–B")).to_have_attribute("aria-pressed", "false")
             browser.close()
 
     def test_leaving_during_tempo_preparation_cancels_loop_start(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page()
-            mock_studio(page)
-            page.add_init_script("""
-              localStorage.setItem("song2me:riff-results:v1:test:b:bass:2:3", JSON.stringify([
-                {id:"x",date:1,tempo:.9,semitones:0,total:10,pitch:4,rhythm:9}
-              ]));
-              const addModule = AudioWorklet.prototype.addModule;
-              AudioWorklet.prototype.addModule = async function(...args) {
-                await new Promise(resolve => window.resumeAudioInit = resolve);
-                return addModule.apply(this, args);
-              };
-            """)
-            page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
-            page.get_by_role("button", name="Otwórz", exact=True).click()
-            page.get_by_role("button", name="Tryb sceniczny").wait_for()
-            page.get_by_role("button", name="Ćwiczenia", exact=True).click()
-            page.get_by_role("button", name="Ćwicz w pętli").click()
-            page.wait_for_function("typeof window.resumeAudioInit === 'function'")
+            open_delayed_loop(page)
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.evaluate("window.resumeAudioInit()")
-            expect(page.get_by_text("Wczytywanie ćwiczenia…", exact=True)).to_have_count(0)
             expect(page.get_by_role("heading", name="Twoje projekty")).to_be_visible()
             page.get_by_role("button", name="Studio", exact=True).click()
+            expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_be_enabled()
             expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_enabled()
             expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_have_value("1")
             browser.close()
