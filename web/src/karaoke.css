@@ -13,7 +13,7 @@
   justify-content: space-between;
   gap: 12px;
 }
-.karaoke-header h3 { margin: 6px 0 0; font-size: 1.5rem; }
+.karaoke-header h2, .karaoke-panel > h2 { margin: 6px 0 0; font-size: 1.5rem; }
 .karaoke-actions { justify-content: flex-start; margin: 18px 0; }
 .draft-preview { flex: 1 1 16rem; overflow-wrap: anywhere; }
 .karaoke-word-timing button[aria-disabled="true"] { opacity: .6; cursor: progress; }

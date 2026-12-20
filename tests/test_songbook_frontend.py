@@ -32,12 +32,18 @@ class SongbookTest(unittest.TestCase):
             ]}))
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
-        p.get_by_role("button", name="Tonacja i akordy", exact=True).wait_for()
-        button = p.get_by_role("button", name="Śpiewnik", exact=True)
-        self.assertTrue(button.is_visible())
-        button.click()
+        self.open_songbook()
         self.book = p.get_by_role("region", name="Śpiewnik", exact=True)
         expect(self.book.get_by_text("Zażółć", exact=True)).to_be_visible()
+
+    def select_tab(self, name):
+        self.page.get_by_role("tab", name=name, exact=True).click()
+
+    def open_songbook(self):
+        self.select_tab("Tekst")
+        button = self.page.get_by_role("button", name="Śpiewnik", exact=True)
+        self.assertTrue(button.is_visible())
+        button.click()
 
     def test_chords_follow_voice_and_capo_without_changing_piano_pitch(self):
         p, book = self.page, self.book
@@ -52,7 +58,9 @@ class SongbookTest(unittest.TestCase):
         book.get_by_label("Instrument śpiewnika").select_option("piano")
         expect(book.get_by_role("img", name="Pianino: Bm7", exact=True)).to_be_visible()
         expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("Bm7")
+        self.select_tab("Próba")
         p.get_by_label("Transpozycja odsłuchu", exact=True).select_option("2")
+        self.select_tab("Tekst")
         expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("C#m7", timeout=20000)
         book.get_by_label("Instrument śpiewnika").select_option("guitar")
         expect(book.locator(".sheet-chord[aria-current=true]")).to_have_text("Bm7")
@@ -66,12 +74,16 @@ class SongbookTest(unittest.TestCase):
         self.assertTrue(easy.is_visible())
         easy.check()
         expect(book.locator(".sheet-diagram title").last).to_have_text("× · 2 · 0 · 2 · 0 · 2")
+        self.select_tab("Próba")
         pitch = p.get_by_label("Transpozycja odsłuchu", exact=True)
         pitch.select_option("2")
+        self.select_tab("Tekst")
         expect(book.locator(".sheet-chord").first).to_have_text("E", timeout=20000)
         book.get_by_role("button", name="Dobierz kapodaster").click()
         expect(book.get_by_role("combobox", name="Kapodaster", exact=True)).to_have_value("2")
+        self.select_tab("Próba")
         expect(pitch).to_have_value("2")
+        self.select_tab("Tekst")
         self.assertEqual(book.locator(".sheet-chord").all_text_contents(), ["D", "Bm7", "G", "A7", "Cmaj7"])
         expect(book.locator(".sheet-rest")).to_have_count(1)
         easy.uncheck()
@@ -107,10 +119,15 @@ class SongbookTest(unittest.TestCase):
 
     def test_live_no_targets(self):
         self.start_trainer()
+        self.select_tab("Nuty")
+        self.page.wait_for_function("mic.readyState==='ended'", timeout=2500)
         self.page.get_by_role("button", name="Tonacja i akordy", exact=True).click()
         for _ in range(6):
             self.page.get_by_role("button", name="Usuń akord 1", exact=True).click()
         self.page.wait_for_function("mic.readyState==='ended'", timeout=2500)
+        self.select_tab("Tekst")
+        expect(self.book).to_be_visible()
+        expect(self.book.get_by_role("region", name="Trener akordów na żywo")).to_have_count(0)
 
     def test_live_detuned_chord(self):
         panel = self.start_trainer()
@@ -337,7 +354,7 @@ class SongbookTest(unittest.TestCase):
         }]))
         self.page.reload()
         self.page.get_by_role("button", name="Otwórz", exact=True).click()
-        self.page.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.open_songbook()
         self.reopen_with_changes([{"time": 33, "chord": "Cmaj7"}, {"time": 33.5, "chord": "Cmaj7"}])
         expect(self.book.locator(".sheet-chord")).to_have_count(2)
         with self.page.expect_download() as download:
@@ -428,15 +445,18 @@ class SongbookTest(unittest.TestCase):
 
     def test_unsaved_chord_edits_are_shared(self):
         p = self.page
+        self.select_tab("Nuty")
         p.get_by_role("button", name="Tonacja i akordy", exact=True).click()
         p.get_by_label("Akord 1", exact=True).select_option("Em")
         p.get_by_role("button", name="Tonacja i akordy", exact=True).click()
+        self.select_tab("Tekst")
         expect(self.book.locator(".sheet-chord").first).to_have_text("Em")
 
     def test_edits_invalidate_save_notice_and_survive_closing_both_panels(self):
         p = self.page
         editor = p.get_by_role("button", name="Tonacja i akordy", exact=True)
         book = p.get_by_role("button", name="Śpiewnik", exact=True)
+        self.select_tab("Nuty")
         editor.click()
         panel = p.get_by_role("region", name="Tonacja i akordy", exact=True)
         panel.get_by_role("button", name="Zapisz akordy").click()
@@ -446,9 +466,11 @@ class SongbookTest(unittest.TestCase):
         with self.subTest("notice"):
             expect(saved).to_have_count(0, timeout=1000)
         editor.click()
+        self.select_tab("Tekst")
         book.click()
         book.click()
         expect(self.book.locator(".sheet-chord").first).to_have_text("Em", timeout=2000)
+        self.select_tab("Nuty")
         editor.click()
         expect(p.get_by_label("Akord 1", exact=True)).to_have_value("Em")
         expect(panel).to_contain_text("Niezapisane")
@@ -476,7 +498,7 @@ class SongbookTest(unittest.TestCase):
         }]))
         p.reload(wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
-        p.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.open_songbook()
         self.book.get_by_text("chór", exact=True).click()
         expect(self.book.locator(".singing .sheet-word")).to_have_text("Długi", timeout=2000)
         self.book.get_by_role("button", name="Brak rozpoznanego akordu").click()

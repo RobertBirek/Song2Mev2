@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ListMinus } from "lucide-react";
+import { IconButton } from "./IconButton";
 import { flushSync } from "react-dom";
 import { intersection, laneClip, type Lane, type Session } from "./multitrack";
 import type { Settings } from "./takes";
@@ -123,10 +125,10 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
           <small>{time(clip.start)} – {time(clip.end)}{clips[i] && !windows[i] ? " · poza zakresem" : ""}</small>
           <label><input type="checkbox" aria-label={`Wycisz: ${name}`} disabled={blocked} checked={blocked || lane.mute}
             onChange={e => edit({ mute: e.target.checked })} />Wycisz</label>
-          <button aria-label={`Usuń z miksu: ${name}`} onClick={() => {
+          <IconButton icon={ListMinus} label={`Usuń z miksu: ${name}`} onClick={() => {
             clearDraft();
             update({ ...session, lanes: lanes.filter(l => l !== lane) });
-          }}>Usuń z miksu</button>
+          }}>Usuń z miksu</IconButton>
         </div>
         <div className="lane-controls">{slider("Głośność", "gain", 0, 2)}{slider("Panorama", "pan", -1, 1)}</div>
         <details><summary>Efekty: {name}</summary>

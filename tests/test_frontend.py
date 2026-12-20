@@ -55,7 +55,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/*/lyrics.lrc", lambda r: r.fulfill(body="Inna wersja z drugiej karty"))
             page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             page.get_by_text("Wczytaj propozycję", exact=True).click()
             waiting = []
             page.route("**/api/projects", lambda r: waiting.append(r), times=1)
@@ -72,7 +72,9 @@ class FrontendTest(unittest.TestCase):
                             {"id": "second", "name": "Drugi.wav", "status": "uploaded", "mix": None}])
                     page.get_by_role("button", name="Projekty", exact=True).click()
                     expect(page.get_by_text("Drugi.wav", exact=True)).to_be_visible(timeout=2500)
+                    expect(field).to_have_count(0)
                     page.get_by_role("button", name="Studio", exact=True).click()
+                    expect(page.get_by_role("tab", name="Tekst", exact=True)).to_have_attribute("aria-selected", "true")
                 field.fill("Szkic")
                 page.get_by_role("button", name="Setlista", exact=True).click()
                 expect(page.locator(".setlist-checks")).to_contain_text("Tekst karaoke zapisany", timeout=2500)
@@ -113,6 +115,7 @@ class FrontendTest(unittest.TestCase):
                 with self.subTest(path=path):
                     page.get_by_role("button", name="Projekty", exact=True).click()
                     page.locator(".projects li").filter(has_text="B.wav").get_by_text("Oryginał").click()
+                    page.get_by_text("Informacje o utworze", exact=True).click()
                     if link:
                         page.get_by_label(link, exact=True).fill("https://example.test/track")
                     waiting = []
@@ -121,7 +124,8 @@ class FrontendTest(unittest.TestCase):
                     with page.expect_request(url):
                         page.get_by_role("button", name=label, exact=True).click()
                     page.get_by_role("button", name="Studio", exact=True).click()
-                    page.locator(".mixer-top").get_by_text("Oryginał").click()
+                    page.get_by_role("button", name="Oryginał", exact=True).click()
+                    page.get_by_text("Informacje o utworze", exact=True).click()
                     title = page.get_by_label("Tytuł", exact=True)
                     expect(title).to_have_value("A")
                     waiting.pop().fulfill(json={"title": "Wynik B"})
@@ -257,7 +261,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/lyrics", save)
             page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             start = page.get_by_role("button", name="Wystukaj czasy wersów", exact=True)
             self.assertTrue(start.is_visible(), "W panelu karaoke brakuje wystukiwania czasów")
             start.click()
@@ -353,6 +357,7 @@ class FrontendTest(unittest.TestCase):
             page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_role("button", name="Oryginał", exact=True).click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
             page.get_by_label("Tytuł", exact=True).fill("Ręczna poprawka")
             page.get_by_label("Link z YouTube", exact=True).fill("https://youtu.be/abcd1234_EF")
             page.get_by_role("button", name="Uzupełnij z linku YouTube", exact=True).click()
@@ -393,6 +398,7 @@ class FrontendTest(unittest.TestCase):
             self.assertTrue(page.get_by_role("button", name="Rozpocznij setlistę").is_enabled())
             ready.get_by_role("button", name="Uzupełnij tekst").click()
             page.get_by_role("heading", name="Podkład", exact=True).wait_for()
+            expect(page.get_by_role("tab", name="Tekst", exact=True)).to_have_attribute("aria-selected", "true")
             self.assertTrue(page.get_by_role("button", name="Przygotuj tekst").is_visible())
             self.assertTrue(page.get_by_role("button", name="Odtwórz", exact=True).is_visible())
             browser.close()
@@ -441,6 +447,7 @@ class FrontendTest(unittest.TestCase):
                 body=audio.getvalue(), content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             tempo = page.get_by_label("Tempo ćwiczeń", exact=True)
             tempo.select_option("0.75")
             page.get_by_role("button", name="Odtwórz", exact=True).click()
@@ -488,7 +495,7 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Setlista", exact=True).click()
             page.wait_for_function("document.querySelector('.setlist-card select')?.selectedOptions[0]?.text === 'Występ'")
             page.get_by_role("button", name="Rozpocznij setlistę").click()
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             with page.expect_popup() as popup_info:
                 page.get_by_role("button", name="Otwórz ekran karaoke").click()
             viewer = popup_info.value
@@ -499,6 +506,7 @@ class FrontendTest(unittest.TestCase):
             viewer.get_by_text("Pierwszy.wav", exact=True).wait_for()
             viewer.get_by_text("Rano", exact=True).wait_for()
             self.assertTrue(viewer.get_by_text("PAUZA", exact=False).is_visible())
+            expect(page.get_by_role("tab", name="Miks", exact=True)).to_have_attribute("aria-selected", "true")
             self.assertEqual(page.get_by_role("button", name="Wycisz: Wokal").get_attribute("aria-pressed"), "true")
             self.assertEqual(page.get_by_label("Pozycja odtwarzania").input_value(), "0")
             browser.close()
@@ -545,7 +553,7 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
             playhead = page.get_by_label("Pozycja odtwarzania")
             playhead.fill("0.2")
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             page.get_by_role("button", name="Odsłuchaj słowo 1").click()
             preview = page.evaluate("window.previews[0]")
             self.assertAlmostEqual(preview["offset"], 0.65)
@@ -588,14 +596,15 @@ class FrontendTest(unittest.TestCase):
             def open_mixer():
                 page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
                 page.get_by_role("button", name="Otwórz", exact=True).first.click()
+                page.get_by_role("tab", name="Próba", exact=True).click()
                 page.get_by_text("Zapisane fragmenty", exact=True).click()
 
             open_mixer()
             playhead = page.get_by_label("Pozycja odtwarzania")
             playhead.fill("1")
-            page.locator(".loop button").nth(0).click()
+            page.get_by_role("button", name="A 0:00", exact=True).click()
             playhead.fill("2")
-            page.locator(".loop button").nth(1).click()
+            page.get_by_role("button", name="B 0:03", exact=True).click()
             page.get_by_label("Nazwa fragmentu").fill("Refren")
             page.get_by_role("button", name="Zapisz fragment A–B").click()
             page.get_by_role("button", name="Refren", exact=True).wait_for()
@@ -603,8 +612,8 @@ class FrontendTest(unittest.TestCase):
             open_mixer()
             page.get_by_role("button", name="Refren", exact=True).click()
             self.assertEqual(playhead.input_value(), "1")
-            self.assertEqual(page.locator(".loop button").nth(2).get_attribute("aria-pressed"), "true")
-            self.assertIn("0:02", page.locator(".loop button").nth(1).inner_text())
+            expect(page.get_by_role("button", name="Pętla A–B", exact=True)).to_have_attribute("aria-pressed", "true")
+            self.assertIn("0:02", page.get_by_role("button", name="B 0:02", exact=True).inner_text())
             browser.close()
 
     def test_open_background_tab_notifies_when_separation_finishes(self):
@@ -621,11 +630,13 @@ class FrontendTest(unittest.TestCase):
                         this.permission = 'granted';
                         return this.permission;
                     }
-                    constructor(title, options) { window.notices.push({ title, options }); }
+                    constructor(title, options) { this.title = title; this.options = options; window.notices.push(this); }
+                    close() {}
                 };
             """)
             project = {"id": "test", "name": "Test.wav", "status": "running", "error": None, "mix": None, "stem_count": 4}
-            page.route("**/api/projects", lambda route: route.fulfill(json=[project]))
+            other = {**project, "id": "other", "name": "Drugi.wav", "status": "ready"}
+            page.route("**/api/projects", lambda route: route.fulfill(json=[project, other]))
             page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_text("Separacja w toku", exact=True).wait_for()
@@ -640,6 +651,20 @@ class FrontendTest(unittest.TestCase):
             project["refinement"] = {"status": "failed", "error": "Błąd testowy"}
             page.wait_for_function("window.notices.length === 2")
             self.assertEqual(page.evaluate("window.notices[1].title"), "Song2Me: dodatkowa separacja nie powiodła się")
+            pending = []
+            page.route("**/projects/other/metadata", lambda route: pending.append(route))
+            page.locator("li").filter(has_text="Drugi.wav").get_by_role("button", name="Oryginał").click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
+            title = page.get_by_label("Tytuł", exact=True)
+            title.fill("Nowe informacje")
+            with page.expect_request("**/projects/other/metadata"):
+                page.get_by_role("button", name="Zapisz informacje").click()
+            page.evaluate("notices[0].onclick()")
+            pending[0].fulfill(status=503, json={"detail": "Zapis chwilowo niedostępny"})
+            expect(page.get_by_text("Zapis chwilowo niedostępny", exact=True)).to_be_visible()
+            expect(title).to_have_value("Nowe informacje")
+            page.evaluate("notices[1].onclick()")
+            expect(page.get_by_role("heading", name="Test.wav", exact=True)).to_be_visible()
             browser.close()
 
     def test_library_displays_real_separation_progress_and_estimate(self):
@@ -732,7 +757,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/lyrics/transcription", lambda route: route.fulfill(json={"status": "none", "result": None, "error": None}))
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             page.get_by_text("Porównaj z własnym tekstem").click()
             page.get_by_label("Tekst referencyjny").fill("Hej świat")
             first = page.get_by_role("textbox", name="Słowo 1", exact=True)
@@ -765,7 +790,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/lyrics/transcription", lambda route: route.fulfill(json={"status": "none", "result": None, "error": None}))
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             with page.expect_popup() as popup_info:
                 page.get_by_role("button", name="Otwórz ekran karaoke").click()
             viewer = popup_info.value
@@ -781,12 +806,13 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Pauza", exact=True).click()
             viewer.get_by_text("PAUZA", exact=False).wait_for()
             page.get_by_label("Pozycja odtwarzania").fill("0.1")
-            page.locator(".loop button").nth(0).click()
+            page.get_by_role("button", name="A 0:00", exact=True).click()
             page.get_by_label("Pozycja odtwarzania").fill("0.9")
-            page.locator(".loop button").nth(1).click()
-            page.locator(".loop button").nth(2).click()
+            page.get_by_role("button", name="B 0:03", exact=True).click()
+            page.get_by_role("button", name="Pętla A–B", exact=True).click()
             page.get_by_label("Pozycja odtwarzania").fill("1.2")
             viewer.locator(".karaoke-active").get_by_text("Dwa").wait_for()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
             page.get_by_role("button", name="Odtwórz", exact=True).click()
             viewer.locator(".karaoke-active").get_by_text("Raz").wait_for()
@@ -827,7 +853,7 @@ class FrontendTest(unittest.TestCase):
             page.route("**/api/projects/test/lyrics", save)
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
-            page.get_by_role("button", name="Karaoke", exact=True).click()
+            page.get_by_role("tab", name="Tekst", exact=True).click()
             page.get_by_role("button", name="Przygotuj tekst").click()
             page.get_by_role("button", name="Wczytaj propozycję").click()
             page.get_by_role("textbox", name="Słowo 1", exact=True).fill("Hej")
@@ -855,6 +881,7 @@ class FrontendTest(unittest.TestCase):
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_role("button", name="Oryginał").click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
             page.get_by_label("Link Spotify").fill("https://open.spotify.com/track/0ll8uFnc0nANY35E0Lfxvg")
             self.assertEqual(calls, [])
             page.get_by_role("button", name="Uzupełnij z linku Spotify").click()
@@ -879,6 +906,7 @@ class FrontendTest(unittest.TestCase):
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_role("button", name="Oryginał").click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
             page.get_by_role("button", name="Rozpoznaj utwór").click()
             page.get_by_role("button", name="Keane — Somewhere Only We Know").click()
             self.assertEqual(page.get_by_label("Wykonawca").input_value(), "Keane")
@@ -908,6 +936,7 @@ class FrontendTest(unittest.TestCase):
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_role("button", name="Oryginał").click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
             page.get_by_role("button", name="Rozpoznaj utwór").click()
             page.get_by_text("Sprawdź rozpoznane dane i zapisz informacje.").wait_for()
             self.assertEqual(page.get_by_label("Gatunek").input_value(), "Rock")
@@ -935,6 +964,7 @@ class FrontendTest(unittest.TestCase):
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.get_by_role("button", name="Oryginał").click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
             self.assertEqual(calls, [])
             page.get_by_role("button", name="Rozpoznaj utwór").click()
             page.get_by_text("Sprawdź rozpoznane dane i zapisz informacje.").wait_for()
@@ -961,6 +991,7 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Projekty", exact=True).click()
             self.assertTrue(page.get_by_text("Wykonawca — Stary tytuł").is_visible())
             page.get_by_role("button", name="Oryginał").click()
+            page.get_by_text("Informacje o utworze", exact=True).click()
             self.assertEqual(page.get_by_label("Tytuł").input_value(), "Stary tytuł")
             page.get_by_label("Tytuł").fill("Nowy tytuł")
             page.get_by_role("button", name="Zapisz informacje").click()
@@ -993,8 +1024,9 @@ class FrontendTest(unittest.TestCase):
             self.assertEqual(page.get_by_label("Wycisz: A · Wokal").get_attribute("aria-pressed"), "false")
             self.assertEqual(page.get_by_label("Wycisz: B · Gitara").get_attribute("aria-pressed"), "true")
             page.get_by_label("Wycisz: B · Gitara").click()
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as result:
-                page.get_by_role("button", name="Pobierz cały miks").click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
             with wave.open(str(result.value.path()), "rb") as wav:
                 first = int.from_bytes(wav.readframes(1)[:2], "little", signed=True)
                 self.assertGreater(first, 1900)
@@ -1024,8 +1056,9 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
             page.get_by_label("Solo: C · Pianino").wait_for(timeout=20000)
             self.assertEqual(page.get_by_label("Solo: C · Pianino").get_attribute("aria-pressed"), "true")
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as result:
-                page.get_by_role("button", name="Pobierz cały miks").click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
             with wave.open(str(result.value.path()), "rb") as wav:
                 first = int.from_bytes(wav.readframes(1)[:2], "little", signed=True)
                 self.assertGreater(first, 950)
@@ -1113,8 +1146,9 @@ class FrontendTest(unittest.TestCase):
             page.get_by_label("Wycisz: B · Gitara").wait_for(timeout=20000)
             for name in ("Wokal", "Bas", "Perkusja", "Gitara", "Pianino", "Pozostałe"):
                 page.get_by_label(f"Wycisz: B · {name}").click()
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as result:
-                page.get_by_role("button", name="Pobierz cały miks").click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
             with wave.open(str(result.value.path()), "rb") as wav:
                 first = int.from_bytes(wav.readframes(1)[:2], "little", signed=True)
                 self.assertGreater(first, 5000)
@@ -1172,8 +1206,9 @@ class FrontendTest(unittest.TestCase):
             page.get_by_role("button", name="Zapisz miks").click()
             page.get_by_text("Zapisano ustawienia miksu.").wait_for()
             self.assertEqual(set(saved[0]["tracks"]), {"vocals", "instrumental"})
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as downloaded:
-                page.get_by_role("button", name="Pobierz cały miks").click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
             with wave.open(str(downloaded.value.path())) as output:
                 self.assertEqual(output.getnframes(), 44100)
             browser.close()
@@ -1348,8 +1383,9 @@ class FrontendTest(unittest.TestCase):
             page.get_by_text("Zapisano ustawienia miksu.").wait_for()
             self.assertEqual(set(saved[0]["tracks"]), {"vocals", "bass", "drums", "guitar", "piano", "other"})
             self.assertTrue(saved[0]["tracks"]["guitar"]["mute"])
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as downloaded:
-                page.get_by_role("button", name="Pobierz cały miks").click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
             with wave.open(str(downloaded.value.path())) as output:
                 self.assertEqual(output.getnframes(), 44100)
             browser.close()
@@ -1388,11 +1424,11 @@ class FrontendTest(unittest.TestCase):
                 page.goto(os.environ.get("SONG2ME_TEST_URL", "http://127.0.0.1:5173/"),
                           wait_until="networkidle")
 
-                def focus_by_tab(locator):
+                def focus_by_tab(locator, *, reverse=False):
                     for _ in range(60):
                         if locator.evaluate("(element) => element === document.activeElement"):
                             return
-                        page.keyboard.press("Tab")
+                        page.keyboard.press("Shift+Tab" if reverse else "Tab")
                     self.fail("Nie można przejść klawiszem Tab do elementu")
 
                 def activate(locator):
@@ -1413,7 +1449,11 @@ class FrontendTest(unittest.TestCase):
                 activate(page.get_by_role("button", name="Otwórz").first)
                 mute = page.get_by_role("button", name="Wycisz: Bas")
                 mute.wait_for()
-                for button in page.locator(".track-buttons button").all():
+                mix = page.get_by_role("tab", name="Miks", exact=True)
+                expect(mix).to_have_attribute("aria-selected", "true")
+                track_buttons = page.locator(".track-buttons button")
+                expect(track_buttons).to_have_count(8)
+                for button in track_buttons.all():
                     bounds = button.bounding_box()
                     self.assertGreaterEqual(bounds["width"], 44)
                     self.assertGreaterEqual(bounds["height"], 44)
@@ -1421,20 +1461,40 @@ class FrontendTest(unittest.TestCase):
                 self.assertEqual(mute.get_attribute("aria-pressed"), "true")
                 slider = page.get_by_role("slider", name="Pozycja odtwarzania")
                 if keyboard:
-                    focus_by_tab(slider)
+                    focus_by_tab(slider, reverse=True)
                     page.keyboard.press("End")
                     for _ in range(100):
                         page.keyboard.press("ArrowLeft")
                 else:
-                    slider.fill("1")
-                activate(page.get_by_role("button", name="A 0:00"))
-                activate(page.get_by_role("button", name="↻ A–B"))
-                self.assertEqual(page.get_by_role("button", name="↻ A–B").get_attribute("aria-pressed"), "true")
-                activate(page.get_by_role("button", name="Zapisz miks"))
+                    slider.tap()
+                activate(page.get_by_role("button", name="A 0:00", exact=True))
+                loop = page.get_by_role("button", name="Pętla A–B", exact=True)
+                activate(loop)
+                self.assertEqual(loop.get_attribute("aria-pressed"), "true")
+                activate(page.get_by_role("button", name="Zapisz miks", exact=True))
                 page.get_by_text("Zapisano ustawienia miksu.").wait_for()
                 self.assertTrue(state["mix"]["tracks"]["bass"]["mute"])
+                export = page.get_by_role("tab", name="Eksport", exact=True)
+                if keyboard:
+                    focus_by_tab(mix)
+                    practice = page.get_by_role("tab", name="Próba", exact=True)
+                    page.keyboard.press("ArrowRight")
+                    expect(practice).to_be_focused()
+                    expect(mix).to_have_attribute("aria-selected", "true")
+                    page.keyboard.press("Enter")
+                    expect(practice).to_have_attribute("aria-selected", "true")
+                    for key, name in (("Home", "Miks"), ("End", "Eksport"),
+                                      ("ArrowLeft", "Nuty"), ("ArrowRight", "Eksport")):
+                        page.keyboard.press(key)
+                        expect(page.get_by_role("tab", name=name, exact=True)).to_be_focused()
+                        expect(practice).to_have_attribute("aria-selected", "true")
+                    page.keyboard.press("Space")
+                else:
+                    export.tap()
+                expect(export).to_have_attribute("aria-selected", "true")
+                expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_visible()
                 with page.expect_download() as downloaded:
-                    activate(page.get_by_role("button", name="Pobierz A–B"))
+                    activate(page.get_by_role("button", name="Pobierz A–B", exact=True))
                 with wave.open(str(downloaded.value.path())) as output:
                     self.assertGreater(output.getnframes(), 0)
                     self.assertLess(output.getnframes(), 44100 * 3)
@@ -1457,6 +1517,12 @@ class FrontendTest(unittest.TestCase):
                        lambda route: route.fulfill(body=audio.getvalue(), content_type="audio/wav"))
             page.route("**/api/projects/test/mix", lambda route: route.fulfill(status=204, body=""))
             page.goto("http://127.0.0.1:5173/", wait_until="networkidle")
+            exercises = page.get_by_role("button", name="Ćwiczenia", exact=True)
+            open_practice = page.get_by_role("button", name="Otwórz próbę", exact=True)
+            exercises.click()
+            expect(page.get_by_role("heading", name="Plan na 15 minut", exact=True)).to_be_visible()
+            expect(open_practice).to_have_count(0)
+            page.get_by_role("button", name="Studio", exact=True).click()
             page.get_by_role("button", name="Otwórz").first.click()
             page.get_by_role("button", name="Wycisz: Bas").click()
             self.assertEqual(page.get_by_role("button", name="Wycisz: Bas").get_attribute("aria-pressed"), "true")
@@ -1464,23 +1530,33 @@ class FrontendTest(unittest.TestCase):
             slider = page.get_by_role("slider", name="Pozycja odtwarzania")
             self.assertTrue(slider.get_attribute("aria-valuetext"))
             slider.fill("1")
-            page.get_by_role("button", name="A 0:00").click()
-            page.get_by_role("button", name="↻ A–B").click()
-            self.assertEqual(page.get_by_role("button", name="↻ A–B").get_attribute("aria-pressed"), "true")
+            page.get_by_role("button", name="A 0:00", exact=True).click()
+            loop = page.get_by_role("button", name="Pętla A–B", exact=True)
+            loop.click()
+            self.assertEqual(loop.get_attribute("aria-pressed"), "true")
             page.get_by_role("button", name="Zapisz miks").click()
             page.get_by_text("Zapisano ustawienia miksu.").wait_for()
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as downloaded:
-                page.get_by_role("button", name="Pobierz A–B").click()
+                page.get_by_role("button", name="Pobierz A–B", exact=True).click()
             with wave.open(str(downloaded.value.path())) as output:
                 self.assertEqual(output.getnframes(), 88200)
-            page.get_by_role("button", name="Ćwiczenia", exact=True).click()
-            self.assertTrue(page.get_by_text("Tempo bez zmiany tonacji").is_visible())
-            self.assertGreater(page.get_by_text("W planach", exact=True).count(), 0)
+            exercises.click()
+            expect(open_practice).to_be_visible()
+            for outdated in ("W planach", "Tryby ćwiczeń", "Nagraj własną partię",
+                             "Ustaw pętlę A–B i otwórz drabinkę tempa w mikserze."):
+                expect(page.get_by_text(outdated, exact=True)).to_have_count(0)
+            practice_link = page.locator(".practice-link")
+            expect(practice_link).to_contain_text("Test.wav")
             for width in (320, 390, 768, 1920):
                 page.set_viewport_size({"width": width, "height": 844})
                 self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
-                self.assertTrue(page.locator(".record-visual").evaluate("(el) => el.scrollWidth <= el.clientWidth"))
-                self.assertTrue(page.get_by_text("Tempo bez zmiany tonacji").is_visible())
+                self.assertTrue(practice_link.evaluate("(el) => el.scrollWidth <= el.clientWidth"))
+                self.assertTrue(open_practice.is_visible())
+            open_practice.click()
+            expect(page.get_by_role("tab", name="Próba", exact=True)).to_have_attribute("aria-selected", "true")
+            expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_be_visible()
+            expect(loop).to_have_attribute("aria-pressed", "true")
             page.get_by_role("button", name="Projekty", exact=True).click()
             page.set_viewport_size({"width": 320, "height": 844})
             self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)

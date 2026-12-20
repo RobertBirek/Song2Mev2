@@ -15,6 +15,8 @@ export type Buffers = Partial<Record<TrackId, AudioBuffer>>;
 type PitchCorrection = { node: StretchNode; latency: number };
 export type VocalTiming = { position: (eventTime: number) => number | null; stop: () => void };
 export type RiffGuide = Bounds & { notes: readonly RiffNote[] };
+type GuideAudio = Bounds & { buffer: AudioBuffer };
+type RiffExercise = { instrument: RiffInstrument; guide: GuideAudio };
 
 function addRiffTone(samples: Float32Array, from: number, to: number, rate: number, pitch: number) {
   const frequency = 440 * 2 ** ((pitch - 69) / 12);
@@ -55,7 +57,7 @@ export class Player {
   private analysers: AnalyserNode[] = [];
   private readonly meterData = new Float32Array(4096);
   private previewSource: AudioBufferSourceNode | null = null;
-  private riffGuide: (Bounds & { buffer: AudioBuffer }) | null = null;
+  private riffGuide: GuideAudio | null = null;
   private riffVoices = new Set<AudioBufferSourceNode>();
   private riffRehearsal: { instrument: RiffInstrument; listenUntil: number; endAt: number; lapDuration: number } | null = null;
   private origin = 0;
@@ -66,7 +68,7 @@ export class Player {
   private manualTempo = 1;
   semitones = 0;
   private practice: {
-    instrument?: RiffInstrument;
+    riff?: RiffExercise;
     settings: PracticeSettings;
     correction: PitchCorrection;
     completed: number;
@@ -140,8 +142,13 @@ export class Player {
 
   get exerciseTempo() { return this.manualTempo; }
 
+  get rehearsalInstrument() {
+    // Pausing releases the scheduled sources, but the ladder can still resume.
+    return this.practice?.riff?.instrument ?? this.riffRehearsal?.instrument;
+  }
+
   get riffRehearsalPhase() {
-    if (this.practice?.instrument) {
+    if (this.practice?.riff) {
       const progress = this.practiceProgress!;
       if (this.riffRehearsal && this.context.currentTime >= this.riffRehearsal.endAt) return 4;
       return progress.completed % this.practice.settings.repetitions;
@@ -153,8 +160,13 @@ export class Player {
     return now < rehearsal.listenUntil ? 0 : 1 + Math.floor((now - rehearsal.listenUntil) / rehearsal.lapDuration);
   }
 
-  startRiffRehearsal(mix: Mix, instrument: RiffInstrument) {
+  riffExercise(mix: Mix, instrument: RiffInstrument): RiffExercise | undefined {
     if (mix.end - mix.start < 0.05 || this.riffGuide?.start !== mix.start || this.riffGuide.end !== mix.end) return;
+    return { instrument, guide: this.riffGuide };
+  }
+
+  startRiffRehearsal(mix: Mix, instrument: RiffInstrument) {
+    if (!this.riffExercise(mix, instrument)) return;
     this.stopPractice();
     this.play(mix.start, mix, true, null, undefined, instrument);
   }
@@ -273,9 +285,9 @@ export class Player {
     if (wasPlaying) this.play(position, mix, looping);
   }
 
-  startPractice(settings: PracticeSettings, correction: PitchCorrection, mix: Mix, instrument?: RiffInstrument) {
+  startPractice(settings: PracticeSettings, correction: PitchCorrection, mix: Mix, riff?: RiffExercise) {
     this.stopPractice();
-    this.practice = { settings, correction, instrument, completed: 0, partial: false, timeline: null };
+    this.practice = { settings, correction, riff, completed: 0, partial: false, timeline: null };
     this.play(mix.start, mix, true, settings.bpm);
   }
 
@@ -307,7 +319,7 @@ export class Player {
     const timeline = this.practice ? new PracticeTimeline(mix.start, mix.end, this.origin, this.offset,
       this.practice.completed, this.practice.partial, this.practice.settings) : null;
     if (this.practice) this.practice.timeline = timeline;
-    rehearsalInstrument ??= this.practice?.instrument;
+    rehearsalInstrument ??= this.practice?.riff?.instrument;
     if (rehearsalInstrument) {
       const lapDuration = (mix.end - mix.start) / this.tempo;
       this.riffRehearsal = { instrument: rehearsalInstrument, lapDuration,
@@ -354,7 +366,8 @@ export class Player {
     });
     this.playing = true;
     this.startClicks();
-    if (this.riffGuide?.start === mix.start && this.riffGuide.end === mix.end) this.startRiffVoice();
+    const guide = this.practice?.riff?.guide ?? this.riffGuide;
+    if (guide?.start === mix.start && guide.end === mix.end) this.startRiffVoice(guide);
     return this.origin;
   }
 
@@ -477,7 +490,8 @@ export class Player {
   }
 
   setRiffGuide(guide: RiffGuide | null) {
-    this.stopRiffVoice();
+    // The running rehearsal owns its scheduled notes, even if the editor closes.
+    if (!this.riffRehearsal) this.stopRiffVoice();
     this.riffGuide = null;
     if (!guide) return;
     const { start, end, notes } = guide;
@@ -495,19 +509,18 @@ export class Player {
       for (let i = 0; i < samples.length; i++) samples[i] *= 0.35 / peak;
     }
     this.riffGuide = { start, end, buffer };
-    if (this.playing) this.startRiffVoice();
+    if (this.playing && !this.riffRehearsal) this.startRiffVoice(this.riffGuide);
   }
 
-  private startRiffVoice() {
-    const guide = this.riffGuide;
-    if (!guide || (this.loop && (this.loop[0] !== guide.start || this.loop[1] !== guide.end))) return;
+  private startRiffVoice(guide: GuideAudio) {
+    if (this.loop && (this.loop[0] !== guide.start || this.loop[1] !== guide.end)) return;
     const correction = this.practice?.correction ?? this.pitchCorrection;
     const latency = correction?.latency ?? 0;
     // All sources feed the stretch processor on its input clock, including a guide enabled mid-play.
     const at = Math.max(this.context.currentTime, this.origin - latency);
     const heardAt = at + latency;
     const timeline = this.practice?.timeline;
-    if (timeline && this.practice?.instrument) {
+    if (timeline && this.practice?.riff) {
       // Schedule each listen lap on the stretch processor's input clock, even in a hidden tab.
       for (const leg of timeline.legs) {
         if (leg.completed % this.practice.settings.repetitions || heardAt >= leg.firstFullAt) continue;

@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { IconButton } from "./IconButton";
 import type { Mix } from "./audio";
 
 type Preset = { id: string; name: string; mix: Mix };
@@ -65,11 +67,11 @@ export function MixPresets({ projectId, mix, busy, request, onSelect }: Props) {
     {!!items?.length && <ul>
       {items.map((preset) => <li key={preset.id}>
         <button type="button" disabled={disabled} onClick={() => onSelect(preset.mix)}>{preset.name}</button>
-        <button type="button" disabled={disabled} aria-label={`Usuń miks: ${preset.name}`}
+        <IconButton icon={Trash2} disabled={disabled} label={`Usuń miks: ${preset.name}`}
           onClick={() => void change(async () => {
             await request(`${path}/${preset.id}`, { method: "DELETE", headers: mutation });
             setItems((current) => current?.filter((item) => item.id !== preset.id) ?? []);
-          })}>Usuń</button>
+          })} />
       </li>)}
     </ul>}
   </details>;

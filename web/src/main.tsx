@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AudioLines, BookOpen, Download, FolderOpen, Guitar, Headphones, ListMusic, Mic, Music,
+  Plus, Presentation, Redo2, Save, Search, SkipForward, SlidersHorizontal, Trash2, Undo2, Upload, WifiOff, X } from "lucide-react";
+import { IconButton } from "./IconButton";
+import { Transport, formatTime } from "./Transport";
+import { StudioTabs, tabId, type StudioTab } from "./StudioTabs";
 import { VocalComparison, type Audition } from "./VocalComparison";
 import { createRoot } from "react-dom/client";
 import { exportPracticeWav, exportWav, Player } from "./audio";
@@ -47,6 +52,7 @@ import { useMixHistory } from "./useMixHistory";
 import { useSetlists } from "./useSetlists";
 import "./style.css";
 import "./karaoke.css";
+import "./studio.css";
 
 type SongMetadata = { title: string; artist: string; album: string; release_date: string; cover_url: string; genres: string; label: string; isrc: string; spotify_id: string; acr_id: string };
 const emptyMetadata: SongMetadata = { title: "", artist: "", album: "", release_date: "", cover_url: "", genres: "", label: "", isrc: "", spotify_id: "", acr_id: "" };
@@ -60,10 +66,6 @@ const baseStem = (id: TrackId) => id.includes("_") ? id.slice(2) as Stem : id as
 const trackLabel = (id: TrackId) => id.includes("_") ? `${id[0].toUpperCase()} · ${labels[baseStem(id)]}` : labels[baseStem(id)];
 const status = { uploaded: "Do odsłuchu", queued: "W kolejce", running: "Separacja w toku", ready: "Gotowy", failed: "Błąd" };
 const youtubeFields = ["title", "artist", "album", "release_date"] as const;
-const formatTime = (time: number) => {
-  const seconds = Math.floor(time);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-};
 
 function SeparationStatus({ progress, label }: { progress?: SeparationProgress | null; label: string }) {
   const phase = progress?.phase === "loading" ? "Ładowanie modelu"
@@ -117,6 +119,11 @@ function downloadBlob(blob: Blob, name: string) {
 
 const tempoBusy = "Ustawianie tempa…";
 const blockBusy = "Przygotowywanie ćwiczenia…";
+const metadataLookup = {
+  recognize: "Rozpoznawanie utworu…",
+  spotify: "Pobieranie danych…",
+  youtube: "Wyszukiwanie informacji z YouTube…",
+};
 const views = {
   studio: { crumb: "STUDIO", title: "Twoje studio" },
   projects: { crumb: "PROJEKTY", title: "Twoje projekty" },
@@ -160,16 +167,24 @@ function App() {
   const [spotifyLink, setSpotifyLink] = useState("");
   const [recognitionChoices, setRecognitionChoices] = useState<SongMetadata[]>([]);
   const [loadingProject, setLoadingProject] = useState<{name: string; done: number; total: number; current: string} | null>(null);
-  const [karaokeOpen, setKaraokeOpen] = useState(false);
-  const [harmonyOpen, setHarmonyOpen] = useState(false);
-  const [bookOpen, setBookOpen] = useState(false);
+  const [tab, setTab] = useState<StudioTab>("Miks");
+  const [textTool, setTextTool] = useState<"karaoke" | "book" | null>(null);
+  const [notationTool, setNotationTool] = useState<"riff" | "harmony" | null>(null);
+  const karaokeOpen = textTool === "karaoke";
+  const bookOpen = textTool === "book";
+  const harmonyOpen = notationTool === "harmony";
+  const riffOpen = notationTool === "riff";
+  const shell = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<HTMLButtonElement | null>(null);
+  const nextFocus = useRef<"play" | "refinement" | null>(null);
+  const loadingDialog = useRef<HTMLDialogElement>(null);
   const [concert, setConcert] = useState<Concert | null>(null);
   const [beats, setBeats] = useState(0);
   const [recordOpen, setRecordOpen] = useState(false);
-  const [riffOpen, setRiffOpen] = useState(false);
   const [session, setSession] = useState<{ parts: Section[]; instrument: RiffInstrument | null } | null>(null);
   const closeSession = useCallback(() => setSession(null), []);
   const [coach, setCoach] = useState<{ instrument: RiffInstrument; notes: RiffNote[]; historyKey: string } | null>(null);
+  const textVisible = tab === "Tekst" && !loadingProject && !concert && !recordOpen && !coach && !session;
   const [selectedFragment, setSelectedFragment] = useState<Fragment | null>(null);
   const [exerciseVersion, setExerciseVersion] = useState(0);
   const [restoredExercise, setRestoredExercise] = useState<(ExerciseResume & { fragment: string; version: number }) | null>(null);
@@ -204,13 +219,56 @@ function App() {
   const latestKaraoke = useRef({ words, active, mix, loop, loadingProject });
   latestKaraoke.current = { words, active, mix, loop, loadingProject };
 
+  function chooseTab(next: StudioTab) {
+    if (next === "Tekst" && !textTool) setTextTool("karaoke");
+    if (next === "Nuty" && !notationTool) setNotationTool("riff");
+    setTab(next);
+  }
+
+  function openNotation() {
+    setNotationTool("riff");
+    setTab("Nuty");
+  }
+
+  useLayoutEffect(() => {
+    shell.current?.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+    if (view === "studio" && active && !concert) document.getElementById(tabId(tab))?.focus({ preventScroll: true });
+  }, [view, active?.id, tab]);
+
+  // An audio promise may resolve before React commits the new tab. Focus
+  // the destination only after the new controls and their labels are ready.
+  useLayoutEffect(() => {
+    if (nextFocus.current === "play") {
+      document.querySelector<HTMLButtonElement>(".transport .play-button")?.focus();
+    } else if (nextFocus.current === "refinement") {
+      const section = document.getElementById("refinement");
+      (section?.querySelector<HTMLButtonElement>("button:enabled") ?? section)?.focus();
+    }
+    nextFocus.current = null;
+  }, [tab, restoredExercise]);
+
+  useLayoutEffect(() => {
+    if (recordOpen || concert || !returnTo.current) return;
+    returnTo.current.focus();
+    returnTo.current = null;
+  }, [recordOpen, concert]);
+
+  const showLoad = !!loadingProject && !concert;
+  useLayoutEffect(() => {
+    if (!showLoad) return;
+    const node = loadingDialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, [showLoad]);
+
   function saveSetlist(ids: string[]) {
     void action("Zapisywanie setlisty…", () => savedSetlists.write({ name: currentSetlist.name, project_ids: ids }, true));
   }
 
   useEffect(() => {
-    if (!karaokeOpen || view !== "studio") engine.current?.stopPreview();
-  }, [karaokeOpen, view]);
+    if (!karaokeOpen || view !== "studio" || tab !== "Tekst") engine.current?.stopPreview();
+  }, [karaokeOpen, view, tab]);
 
   useEffect(() => {
     if (view !== "studio") pendingPractice.current?.abort();
@@ -316,6 +374,15 @@ function App() {
     }
   }
 
+  // A notification can outlive the render that created it.
+  const openNotification = useEffectEvent((id: string) => {
+    if (busy || document.querySelector("dialog[open]")) return;
+    engine.current?.pause();
+    setPlaying(false);
+    setPreviewId(id);
+    setView("projects");
+  });
+
   useEffect(() => {
     const previous = previousProjects.current;
     previousProjects.current = projects;
@@ -328,12 +395,7 @@ function App() {
       notice.onclick = () => {
         window.focus();
         notice.close();
-        // A notification can outlive the render that created it.
-        if (document.querySelector("dialog[open]")) return;
-        engine.current?.pause();
-        setPlaying(false);
-        setPreviewId(project.id);
-        setView("projects");
+        openNotification(project.id);
       };
     }
 
@@ -529,8 +591,8 @@ function App() {
     setSelectedFragment(fragment);
     setRestoredExercise(previous => ({ fragment: fragment.id, instrument, version: (previous?.version ?? 0) + 1,
       guide: false, tempo, muted: [], solo: [] }));
-    setRiffOpen(true);
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".mixer-card .play-button")?.focus());
+    nextFocus.current = "play";
+    openNotation();
   }
 
   async function open(project: Project, target?: SetlistTarget | PracticeBlock | "groupA" | "all", nextConcert?: Concert) {
@@ -538,7 +600,8 @@ function App() {
     const expand = sameProject && groupAOnly && (target === "all" || typeof target === "object");
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
     if (sameProject && !expand && project.refinement?.status === active?.refinement?.status) {
-      if (target === "lyrics") setKaraokeOpen(true);
+      if (target === "lyrics") { setTextTool("karaoke"); setTab("Tekst"); }
+      if (target === "mix" || !target) setTab("Miks");
       setView("studio");
       if (typeof target === "object" && mix) await openBlock(target, mix);
       return;
@@ -599,11 +662,10 @@ function App() {
       engine.current = player;
       setLoop(false);
       setTime(0);
-      setKaraokeOpen(target === "lyrics");
-      setHarmonyOpen(false);
-      setBookOpen(false);
+      setTab(target === "lyrics" ? "Tekst" : "Miks");
+      setTextTool(target === "lyrics" ? "karaoke" : null);
+      setNotationTool(null);
       setRecordOpen(false);
-      setRiffOpen(false);
       setSession(null);
       setCoach(null);
       setSelectedFragment(null);
@@ -760,7 +822,7 @@ function App() {
       setLoop(true);
       setSelectedFragment(fragment);
       setRestoredExercise((previous) => ({ ...settings, fragment: fragment.id, version: (previous?.version ?? 0) + 1 }));
-      setRiffOpen(true);
+      openNotation();
     } finally {
       if (pendingPractice.current === resume) pendingPractice.current = null;
     }
@@ -769,6 +831,8 @@ function App() {
   async function startPractice(settings: PracticeSettings, instrument?: RiffInstrument) {
     const player = engine.current;
     if (!player || !mix || mix.end - mix.start < 0.05) return;
+    const riff = instrument && player.riffExercise(mix, instrument);
+    if (instrument && !riff) return;
     if (settings.targetPercent < settings.startPercent) {
       throw new Error("Tempo docelowe nie może być niższe od początkowego.");
     }
@@ -783,7 +847,7 @@ function App() {
         correction.node.port.close();
         return;
       }
-      player.startPractice(settings, correction, current, instrument);
+      player.startPractice(settings, correction, current, riff);
       setLoop(true);
       setPlaying(true);
       setTime(player.time);
@@ -991,6 +1055,15 @@ function App() {
   const percent = (value: number) => duration ? `${Math.max(0, Math.min(100, value / duration * 100))}%` : "0%";
   const projectList = projects.filter((project) => project.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const preview = projects.find((project) => project.id === previewId);
+  // Switching the preview invalidates late lookup results. Keep it locked during a save.
+  const canPreviewOriginal = !busy || Object.values(metadataLookup).includes(busy);
+  useLayoutEffect(() => {
+    if (view === "projects" && preview) {
+      const source = shell.current?.querySelector<HTMLElement>(".preview-original");
+      source?.focus({ preventScroll: true });
+      source?.scrollIntoView({ block: "start" });
+    }
+  }, [view, preview?.id]);
   useLayoutEffect(() => {
     metadataRequest.current++;
     setAlternativeVocals(false);
@@ -1006,14 +1079,14 @@ function App() {
     onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
     onDragLeave={() => setDragging(false)}
     onDrop={(event) => { event.preventDefault(); setDragging(false); const file = event.dataTransfer.files[0]; if (file && !busy) void action("Wysyłanie utworu…", () => upload(file)); }}>
-    <span className="upload-icon">↑</span><strong>Dodaj utwór</strong>
+    <span className="upload-icon"><Upload aria-hidden="true" size={22} /></span><strong>Dodaj utwór</strong>
     <small>Wybierz plik lub przeciągnij go tutaj</small>
     <small>MP3, WAV, FLAC, M4A · do 10 min i 100 MiB</small>
     <input type="file" accept=".mp3,.wav,.flac,.m4a" disabled={!!busy}
       onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void action("Wysyłanie utworu…", () => upload(file)); }} />
   </label>;
   const list = <ul className="projects">{projectList.map((project) => <li key={project.id} className={active?.id === project.id ? "selected" : ""}>
-    <span className="project-icon">♫</span><div className="project-copy">
+    <span className="project-icon"><Music aria-hidden="true" size={18} /></span><div className="project-copy">
       <strong title={project.name}>{project.name}</strong>
       {project.metadata?.title && <small>{[project.metadata.artist, project.metadata.title].filter(Boolean).join(" — ")}</small>}
       <small className={project.status === "failed" ? "error" : ""}><span className={`status-dot ${project.status}`} />{project.error || (project.status === "running" && project.progress ? `Separacja — przebieg ${project.progress}/3` : status[project.status as keyof typeof status] || project.status)}</small>
@@ -1030,9 +1103,17 @@ function App() {
         <SeparationStatus progress={project.refinement.progress} label="Postęp dodatkowej separacji" />
       </>}
     </div>
-    {project.status === "ready" && <button className="project-open" disabled={!!busy || active?.id === project.id} onClick={() => void action("Wczytywanie ścieżek…", () => open(project))}>{active?.id === project.id ? "Otwarto" : "Otwórz"}</button>}
-    {["uploaded", "ready", "failed"].includes(project.status) && <button className="project-open" disabled={!!busy} onClick={() => { setPreviewId(project.id); setView("projects"); }}>Oryginał</button>}
-    {project.status !== "running" && <button className="quiet" aria-label={`Usuń ${project.name}`} disabled={!!busy} onClick={() => void action("Usuwanie…", () => remove(project))}>×</button>}
+    {project.status === "ready" && (active?.id === project.id
+      ? <button className="project-open" onClick={() => setView("studio")}>Wróć do Studia</button>
+      : <IconButton className="project-open" label="Otwórz" hint={`Otwórz w Studiu: ${project.name}`} icon={AudioLines}
+          disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open(project))}>Otwórz</IconButton>)}
+    {["uploaded", "ready", "failed"].includes(project.status) && <IconButton className="project-open" icon={Headphones}
+      label="Oryginał" hint="Odsłuch, separacja i informacje o utworze" disabled={!!busy} onClick={() => {
+        if (view === "projects" && previewId === project.id) shell.current?.querySelector<HTMLElement>(".preview-original")?.focus();
+        setPreviewId(project.id); setView("projects");
+      }}>Oryginał</IconButton>}
+    {project.status !== "running" && <IconButton className="quiet danger" label={`Usuń ${project.name}`} icon={Trash2}
+      disabled={!!busy} onClick={() => void action("Usuwanie…", () => remove(project))} />}
   </li>)}</ul>;
   const readyProjects = projects.filter(({ status }) => status === "ready");
   const projectsById = new Map(projects.map((project) => [project.id, project]));
@@ -1124,12 +1205,22 @@ function App() {
     void action("Wczytywanie ścieżek…", () => open(project, target));
   }
 
-  return <div className="app-shell">
+  const showTransport = !!(active && mix && engine.current && view !== "projects");
+  return <div className={showTransport ? "workspace with-player" : "workspace"}>
+    {showTransport && active && mix && <Transport title={active.name} mix={mix} time={time} duration={duration}
+      playing={playing} loop={loop} disabled={!playing && busy === tempoBusy} toggle={toggle} seek={seek}
+      mark={markBoundary} repeat={() => updateLoop(!loop, mix)} volume={master => updateLevels({ ...mix, master })}
+      beginDrag={history.beginDrag} endDrag={history.endDrag} />}
+    <div className="app-shell" ref={shell}>
     {pendingExport && <div className="export-progress">
       <span>{busy}</span>
       <button onClick={() => pendingExport.abort()}>Anuluj eksport</button>
     </div>}
-    {loadingProject && <div className="loading-backdrop">
+    {showLoad && loadingProject && <dialog className="loading-backdrop" ref={loadingDialog}
+      aria-label="Wczytywanie projektu" onCancel={event => {
+        event.preventDefault();
+        pendingLoad.current?.controller.abort();
+      }}>
       <section className="loading-card" role="status" aria-live="polite">
         <span className="loading-spinner" aria-hidden="true" />
         <h2>Wczytywanie projektu</h2>
@@ -1140,22 +1231,25 @@ function App() {
         <small>Większe pliki mogą wczytywać się dłużej. Nie zamykaj karty.</small>
         <button type="button" onClick={() => pendingLoad.current?.controller.abort()}>Anuluj wczytywanie</button>
       </section>
-    </div>}
+    </dialog>}
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark">∿</span><span>song<span className="brand-accent">2</span>me<small>TWOJE STUDIO ĆWICZEŃ</small></span></div>
       <div className="sidebar-label">PRZESTRZEŃ ROBOCZA</div>
       <nav aria-label="Nawigacja główna" className="navigation">
-        <button aria-current={view === "studio" ? "page" : undefined} onClick={() => setView("studio")}><span aria-hidden="true">▦</span> Studio</button>
-         <button aria-current={view === "projects" ? "page" : undefined} onClick={() => { engine.current?.pause(); setPlaying(false); setView("projects"); }}><span aria-hidden="true">▤</span> Projekty <small aria-hidden="true">{projects.length}</small></button>
-         <button aria-current={view === "setlist" ? "page" : undefined} onClick={() => setView("setlist")}><span aria-hidden="true">♫</span> Setlista</button>
-        <button aria-current={view === "practice" ? "page" : undefined} onClick={() => setView("practice")}><span aria-hidden="true">◈</span> Ćwiczenia</button>
-        <button onClick={() => location.assign("/offline.html")}><span aria-hidden="true">↓</span> Offline</button>
+        <button aria-current={view === "studio" ? "page" : undefined} onClick={() => setView("studio")}><SlidersHorizontal aria-hidden="true" /> Studio</button>
+        <button aria-current={view === "projects" ? "page" : undefined} onClick={() => { engine.current?.pause(); setPlaying(false); setView("projects"); }}><FolderOpen aria-hidden="true" /> Projekty <small aria-hidden="true">{projects.length}</small></button>
+        <button aria-current={view === "setlist" ? "page" : undefined} onClick={() => setView("setlist")}><ListMusic aria-hidden="true" /> Setlista</button>
+        <button aria-current={view === "practice" ? "page" : undefined} onClick={() => setView("practice")}><Guitar aria-hidden="true" /> Ćwiczenia</button>
+        <button onClick={() => location.assign("/offline.html")}><WifiOff aria-hidden="true" /> Offline</button>
       </nav>
       <div className="side-bottom"><span className="online-dot" /> Prywatne studio <small>Twoja muzyka, Twoje tempo.</small></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div><span className="breadcrumbs">SONG2ME <span>/</span> {views[view].crumb}</span><h1>{views[view].title}</h1></div>
-        <button className="top-add" onClick={() => { engine.current?.pause(); setPlaying(false); setView("projects"); }}>＋ <span>Dodaj utwór</span></button></header>
+      {!(view === "studio" && active) && <header className="topbar">
+        <div><span className="breadcrumbs">SONG2ME <span>/</span> {views[view].crumb}</span><h1>{views[view].title}</h1></div>
+        {view !== "projects" && <IconButton className="top-add" icon={Plus} label="Dodaj utwór" disabled={!!busy}
+          onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(null); setView("projects"); }}><span>Dodaj utwór</span></IconButton>}
+      </header>}
       {failedCleanups.length > 0 && <p role="alert" className="error">
         Nie udało się usunąć lokalnych nagrań. Zamknij pozostałe karty Song2Me i spróbuj ponownie.{" "}
         <button disabled={!!busy} onClick={() => void action("Usuwanie…", async () => {
@@ -1177,38 +1271,84 @@ function App() {
         }}>Odrzuć szkice z tej karty</button>
       </div>)}
       {view === "studio" && <section className="studio-view">
-        <div className="studio-heading"><div><div className="section-kicker"><span className="online-dot" /> MIKSER ŚCIEŻEK</div><h2>{active ? active.name.replace(/\.[^.]+$/, "") : "Miejsce na Twoją muzykę"}</h2><p>{active ? "Dostosuj ścieżki i ćwicz we własnym rytmie." : "Dodaj utwór, rozdziel ścieżki i przygotuj własny podkład."}</p></div>
-          {active && <div className="save-state"><span className={dirty ? "unsaved-dot" : "online-dot"} />{dirty ? "Niezapisane zmiany" : active.mix ? "Ustawienia zapisane" : "Ustawienia domyślne"}</div>}</div>
         {!active || !mix || !engine.current ? <div className="empty-studio">
           <div className="empty-art" aria-hidden="true"><span>♪</span><i /><i /><i /><i /><i /><i /><i /><i /><i /></div>
-          <h3>Wszystko zaczyna się od utworu</h3><p>Wybierz gotowy projekt lub dodaj własny plik. Przygotujemy ścieżki do Twojej następnej próby.</p>
+          <h2>Wszystko zaczyna się od utworu</h2><p>Wybierz gotowy projekt lub dodaj własny plik. Przygotujemy ścieżki do Twojej następnej próby.</p>
           <button className="primary" onClick={() => setView("projects")}>Przejdź do projektów <span>→</span></button>
           {projects.some((project) => project.status === "ready") && <div className="quick-projects"><div className="section-label">GOTOWE DO ODTWORZENIA</div>{list}</div>}
         </div> : <>
+          <header className="project-header">
+            <div>
+              <h1 title={active.name}>{active.name.replace(/\.[^.]+$/, "")}</h1>
+              <div className="save-state"><span className={dirty ? "unsaved-dot" : "online-dot"} />
+                {dirty ? "Niezapisane zmiany" : active.mix ? "Ustawienia zapisane" : "Ustawienia domyślne"}
+              </div>
+            </div>
+            <div className="project-actions">
+              <IconButton icon={Save} label="Zapisz miks" disabled={!!busy}
+                onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</IconButton>
+              <IconButton icon={Mic} label="Nagraj partię" disabled={!!busy || groupAOnly || !!engine.current.practiceProgress} onClick={event => {
+                returnTo.current = event.currentTarget;
+                engine.current?.pause();
+                setPlaying(false);
+                setRecordOpen(true);
+              }}><span>Nagraj partię</span></IconButton>
+              <IconButton icon={Presentation} label="Tryb sceniczny" disabled={!!busy || !!engine.current.practiceProgress}
+                onClick={event => { returnTo.current = event.currentTarget; enterStage(); }}><span>Tryb sceniczny</span></IconButton>
+              <IconButton icon={X} label="Zamknij projekt" disabled={!!busy} onClick={() => {
+                if (dirty && !window.confirm("Miks ma niezapisane zmiany. Zamknąć projekt bez zapisu miksu?")) return;
+                closeProject();
+                setMessage("");
+              }} />
+            </div>
+          </header>
+          <StudioTabs tab={tab} select={chooseTab} />
+          {busy === blockBusy && <div className="comparison-load">
+            <span>{busy}</span>
+            <button type="button" onClick={() => pendingPractice.current?.abort()}>Anuluj przygotowanie ćwiczenia</button>
+          </div>}
+          <div id="studio-tools" role="tabpanel" aria-labelledby={tabId(tab)} tabIndex={0}>
+          <div hidden={tab !== "Miks"}>
           <div className="mixer-card" onPointerDownCapture={(event) => {
             if (event.target instanceof HTMLInputElement && event.target.type === "range") {
               event.target.setPointerCapture(event.pointerId);
               history.beginDrag();
             }
           }} onLostPointerCapture={history.endDrag} onPointerCancel={history.endDrag} onPointerUpCapture={history.endDrag}>
-            <div className="mixer-top"><div><span className="section-label">AKTYWNY PROJEKT</span><strong>{active.name}</strong></div><div className="mixer-meta"><span>{projectStems.length} ŚCIEŻKI</span>{active.model === "demucs_6s" && <span>HTDemucs 6s</span>}<span>WAV · 44.1 kHz</span><button onClick={() => { engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects"); }}>Oryginał</button></div></div>
-            {busy === blockBusy && <div className="comparison-load">
-              <span>{busy}</span>
-              <button type="button" onClick={() => pendingPractice.current?.abort()}>Anuluj przygotowanie ćwiczenia</button>
-            </div>}
+            <div className="mixer-top">
+              <div className="mix-monitor">
+                <IconButton label="Cofnij zmianę miksu" icon={Undo2} disabled={!history.canUndo || !!busy} onClick={() => stepMix(-1)} />
+                <IconButton label="Ponów zmianę miksu" icon={Redo2} disabled={!history.canRedo || !!busy} onClick={() => stepMix(1)} />
+                <StereoMeter player={engine.current} playing={playing} />
+                <span>0 dBFS</span>
+              </div>
+              <div className="mixer-meta">
+                <span>ŚCIEŻKI: {projectStems.length}</span>{active.model === "demucs_6s" && <span>HTDemucs 6s</span>}<span>WAV · 44.1 kHz</span>
+                <IconButton icon={Headphones} label="Oryginał" hint="Odsłuchaj oryginalny utwór" disabled={!canPreviewOriginal} onClick={() => {
+                  engine.current?.pause(); setPlaying(false); setPreviewId(active.id); setView("projects");
+                }}>Oryginał</IconButton>
+              </div>
+            </div>
             {groupAOnly ? <div className="comparison-load">
               <span>Grupa A · 4 z 16 ścieżek. Do nagrywania i ćwiczeń z gitarą wczytaj pozostałe grupy
                 (około {Math.ceil(duration * 44100 * 8 * 12 / 1024 ** 2)} MiB).</span>
               <button disabled={!!busy || !!engine.current.practiceProgress}
                 onClick={() => void action("Wczytywanie grup B i C…", () => open(active, "all"))}>Wczytaj grupy B i C</button>
-            </div> : active.stem_count === 16 && <div aria-label="Grupy porównania">
+            </div> : active.stem_count === 16 && <div role="group" className="stem-groups" aria-label="Grupy porównania">
               {(["a", "b", "c"] as Group[]).map((g) => <div key={g}>{groupNames[g]}</div>)}
               <p>Łącz ścieżki z różnych grup przyciskami M i S.</p>
             </div>}
             <div className="timeline-header"><span>ŚCIEŻKI / GŁOŚNOŚĆ</span><div className="timeline-ruler"><span>0:00</span><span>{formatTime(duration / 4)}</span><span>{formatTime(duration / 2)}</span><span>{formatTime(duration * 3 / 4)}</span><span>{formatTime(duration)}</span></div></div>
             <div className="tracks">{projectStems.map((stem, index) => <div className={`track ${mix.tracks[stem]!.mute ? "is-muted" : ""}`} key={stem}>
               <div className="track-controls"><div className="track-name"><span className="track-number">{String(index + 1).padStart(2, "0")}</span><span className="track-color" style={{ background: colors[baseStem(stem)] }} /><label htmlFor={`gain-${stem}`}>{trackLabel(stem)}</label></div>
-                <div className="track-buttons"><button aria-pressed={mix.tracks[stem]!.mute} aria-label={`Wycisz: ${trackLabel(stem)}`} onClick={() => trackChange(stem, { mute: !mix.tracks[stem]!.mute })}>M</button><button aria-pressed={mix.tracks[stem]!.solo} aria-label={`Solo: ${trackLabel(stem)}`} onClick={() => trackChange(stem, { solo: !mix.tracks[stem]!.solo })}>S</button></div>
+                <div className="track-buttons">
+                  <IconButton aria-pressed={mix.tracks[stem]!.mute} label={`Wycisz: ${trackLabel(stem)}`}
+                    hint={`${mix.tracks[stem]!.mute ? "Włącz" : "Wycisz"}: ${trackLabel(stem)}`}
+                    onClick={() => trackChange(stem, { mute: !mix.tracks[stem]!.mute })}>M</IconButton>
+                  <IconButton aria-pressed={mix.tracks[stem]!.solo} label={`Solo: ${trackLabel(stem)}`}
+                    hint={`${mix.tracks[stem]!.solo ? "Wyłącz solo" : "Odsłuchaj osobno"}: ${trackLabel(stem)}`}
+                    onClick={() => trackChange(stem, { solo: !mix.tracks[stem]!.solo })}>S</IconButton>
+                </div>
                 <div className="gain"><input id={`gain-${stem}`} type="range" min="0" max="1" step="0.01" value={mix.tracks[stem]!.gain} aria-valuetext={`${Math.round(mix.tracks[stem]!.gain * 100)} procent`} onChange={(event) => trackChange(stem, { gain: Number(event.target.value) })} /><output>{Math.round(mix.tracks[stem]!.gain * 100)}%</output></div>
                 <div className="pan-control">
                   <span>L</span>
@@ -1216,42 +1356,22 @@ function App() {
                     value={mix.tracks[stem]!.pan ?? 0} aria-valuetext={panLabel(mix.tracks[stem]!.pan)}
                     onChange={(event) => trackChange(stem, { pan: Number(event.target.value) })} />
                   <span>P</span>
-                  <button type="button" aria-label={`Wyśrodkuj panoramę: ${trackLabel(stem)}`} title="Wyśrodkuj panoramę"
+                  <IconButton label={`Wyśrodkuj panoramę: ${trackLabel(stem)} · ${panLabel(mix.tracks[stem]!.pan)}`}
                     disabled={!mix.tracks[stem]!.pan} onClick={() => trackChange(stem, { pan: 0 })}>
                     {panLabel(mix.tracks[stem]!.pan)}
-                  </button>
+                  </IconButton>
                 </div></div>
               <div className="wave-area" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); seek(Math.max(0, Math.min(duration, (event.clientX - rect.left) / rect.width * duration))); }}>
                 {rhythm.grid && <BeatGrid rhythm={rhythm} duration={duration} />}
                 <div className="loop-region" style={{ left: percent(mix.start), width: percent(mix.end - mix.start), opacity: loop ? 1 : 0.35 }} />
                 <Waveform buffer={engine.current!.buffers[stem]!} color={colors[baseStem(stem)]} /><div className="playhead" style={{ left: percent(time) }} />
               </div></div>)}</div>
-            <div className="mix-monitor">
-              <button type="button" aria-label="Cofnij zmianę miksu" disabled={!history.canUndo || !!busy} onClick={() => stepMix(-1)}>↶ Cofnij</button>
-              <button type="button" aria-label="Ponów zmianę miksu" disabled={!history.canRedo || !!busy} onClick={() => stepMix(1)}>↷ Ponów</button>
-              <StereoMeter player={engine.current} playing={playing} />
-              <span>0 dBFS</span>
-            </div>
-            <div className="master-level">
-              <label htmlFor="master-gain">Głośność miksu</label>
-              <input id="master-gain" type="range" min="0" max="1" step="0.01" value={mix.master ?? 1}
-                aria-valuetext={`${Math.round((mix.master ?? 1) * 100)} procent`}
-                onChange={(event) => updateLevels({ ...mix, master: Number(event.target.value) })} />
-              <output htmlFor="master-gain">{Math.round((mix.master ?? 1) * 100)}%</output>
-              <button type="button" aria-label="Przywróć głośność miksu" disabled={(mix.master ?? 1) === 1}
-                onClick={() => updateLevels({ ...mix, master: 1 })}>↺ 100%</button>
-            </div>
             <MixEffectsPanel key={`effects-${active.id}`} mix={mix} stems={projectStems} label={trackLabel} busy={!!busy}
               onEq={(id, eq) => trackChange(id, { eq })}
               onLimit={enabled => void action("Ustawianie limitera…", () => changeLimiter(enabled))} />
-            <div className="transport"><button className="play-button" disabled={!playing && busy === tempoBusy} onClick={toggle} aria-label={playing ? "Pauza" : "Odtwórz"}>{playing ? "Ⅱ" : "▶"}</button><div className="time-display"><strong>{formatTime(time)}</strong><span> / {formatTime(duration)}</span></div>
-              <input aria-label="Pozycja odtwarzania" aria-valuetext={`${formatTime(time)} z ${formatTime(duration)}`} type="range" min="0" max={duration} step="0.01" value={time} onChange={(event) => seek(Number(event.target.value))} />
-              <div className="loop"><span className="loop-label">PĘTLA</span>
-                <button onClick={() => markBoundary("start")}>A <strong>{formatTime(mix.start)}</strong></button>
-                <button onClick={() => markBoundary("end")}>B <strong>{formatTime(mix.end)}</strong></button>
-                <button aria-pressed={loop} disabled={mix.end - mix.start < 0.05} onClick={() => updateLoop(!loop, mix)}>↻ <span>A–B</span></button>
-              </div></div>
-           </div>
+          </div>
+          </div>
+          <div hidden={tab !== "Próba"}>
            <div className="practice-tempo">
              <label htmlFor="practice-tempo">Tempo ćwiczeń</label>
               <select id="practice-tempo" value={engine.current.practiceProgress ? "" : engine.current.tempo}
@@ -1275,6 +1395,20 @@ function App() {
                 {Array.from({ length: 13 }, (_, index) => index - 6).map((value) =>
                   <option value={value} key={value}>{value === 0 ? "0 (oryginalna)" : `${value > 0 ? "+" : ""}${value}`}</option>)}
               </select> półtonów</label>
+            </div>
+            <RhythmPanel key={`rhythm-${active.id}`} player={engine.current} time={time} rhythm={rhythm} onChange={changeRhythm} />
+            <PracticePanel key={`practice-${active.id}`} disabled={!!busy || mix.end - mix.start < 0.05}
+              progress={engine.current.practiceProgress} stop={stopPractice}
+              start={(settings) => void action(tempoBusy, () => startPractice(settings))} />
+          </div>
+          <div hidden={tab !== "Eksport"} className="export-tools">
+            <div className="actions">
+              <IconButton label="Pobierz cały miks" icon={Download} className="primary" disabled={!!busy}
+                onClick={() => runExport("Eksport WAV…", signal => download(signal, false))}>Pobierz cały miks</IconButton>
+              <IconButton label="Pobierz A–B" icon={Download} disabled={!!busy || mix.end - mix.start < 0.05}
+                onClick={() => runExport("Eksport fragmentu…", signal => download(signal, true))}>Pobierz A–B</IconButton>
+            </div>
+            <div className="practice-tempo">
               <label><input type="checkbox" checked={practiceExport} disabled={!!busy}
                 onChange={(event) => setPracticeExport(event.target.checked)} /> Eksportuj z tempem i tonacją odsłuchu</label>
               {practiceExport && <small>Zmiana tempa lub tonacji przy eksporcie WAV wymaga dodatkowej pamięci. Przy długim utworze możesz pobrać fragment A–B.</small>}
@@ -1284,20 +1418,12 @@ function App() {
               <small>{practiceExport ? "WAV: stałe tempo z chwili rozpoczęcia eksportu, bez metronomu i przewodnika nutowego." :
                 "Eksport WAV zachowuje oryginalne tempo i tonację"}</small>
             </div>
-            <RhythmPanel key={`rhythm-${active.id}`} player={engine.current} time={time} rhythm={rhythm} onChange={changeRhythm} />
-            <PracticePanel key={`practice-${active.id}`} disabled={!!busy || mix.end - mix.start < 0.05}
-              progress={engine.current.practiceProgress} stop={stopPractice}
-              start={(settings) => void action(tempoBusy, () => startPractice(settings))} />
-           <div className="under-mixer"><div className="tip"><span>✦</span><p><strong>Skup się na swojej partii</strong><br />Wycisz ścieżkę przyciskiem M lub odsłuchaj ją osobno przez S.</p></div>
-            <div className="actions"><button disabled={!!busy} onClick={() => void action("Zapisywanie…", saveMix)}>Zapisz miks</button>
-              <button disabled={!!busy || mix.end - mix.start < 0.05} onClick={() => runExport("Eksport fragmentu…", signal => download(signal, true))}>Pobierz A–B</button>
-              <button className="primary" disabled={!!busy} onClick={() => runExport("Eksport WAV…", signal => download(signal, false))}>↓ Pobierz cały miks</button></div></div>
             <details className="stem-downloads">
               <summary>Pobierz osobne ścieżki · {downloadStems.length} WAV</summary>
               <p>Pełne ścieżki stereo 44,1 kHz po separacji. Zachowują oryginalne tempo, tonację i poziomy sprzed miksowania.</p>
               <div>
                 <a className="stem-archive" href={`/api/projects/${active.id}/stems.zip?layout=${downloadStems.length}`}
-                  download={`${active.name.replace(/\.[^.]+$/, "")}-sciezki.zip`}>↓ Wszystkie w ZIP</a>
+                  download={`${active.name.replace(/\.[^.]+$/, "")}-sciezki.zip`}><Download aria-hidden="true" size={18} /> Wszystkie w ZIP</a>
                 {downloadStems.map((stem) => <a key={stem} href={`/api/projects/${active.id}/stems/${stem}?layout=${downloadStems.length}`}
                   download={`${active.name.replace(/\.[^.]+$/, "")}-${stem}.wav`} aria-label={`Pobierz WAV · ${trackLabel(stem)}`}>
                   <span style={{ background: colors[baseStem(stem)] }} />{trackLabel(stem)}
@@ -1305,13 +1431,15 @@ function App() {
               </div>
             </details>
             <div className="offline-save">
-              <button disabled={!!busy} onClick={() => runExport("Zapisywanie na urządzeniu…", signal => download(signal, false, true))}>Zapisz do ćwiczeń offline</button>
+              <IconButton icon={WifiOff} label="Zapisz do ćwiczeń offline" disabled={!!busy} onClick={() => runExport("Zapisywanie na urządzeniu…", signal => download(signal, false, true))}>Zapisz do ćwiczeń offline</IconButton>
               <small>Zapisuje cały miks, tempo, tonację, tekst i A–B w tej przeglądarce. Zastępuje poprzednią kopię utworu. Dostęp bez logowania na tym urządzeniu.</small>
             </div>
+          </div>
+          <div hidden={tab !== "Miks"}>
           {active.stem_count === 4 && (() => {
             const latest = projects.find((project) => project.id === active.id) ?? active;
             const state = latest.refinement?.status ?? "none";
-             return <div id="refinement">
+             return <div id="refinement" tabIndex={-1}>
               {(state === "none" || state === "failed") && <button disabled={!!busy} onClick={() => void action("Dodawanie do kolejki…", async () => {
                 await request(`/api/projects/${active.id}/refinement`, { method: "POST", headers: mutation });
                 setProjects((items) => items.map((item) => item.id === active.id ? { ...item, refinement: { status: "queued", error: null } } : item));
@@ -1325,26 +1453,19 @@ function App() {
               {state === "ready" && active.refinement?.status !== "ready" && <button disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open(latest))}>Wczytaj gitarę i pianino</button>}
             </div>;
           })()}
-           {setlistPosition >= 0 && <div className="setlist-controls">
-             <span>Setlista: {setlistPosition + 1} / {setlistProjects.length}</span>
-             {nextProject ? <>
-               <span>Kolejny utwór: {nextProject.name}</span>
-               <button type="button" disabled={!!busy} onClick={() => openFromSetlist(nextProject.id)}>Następny</button>
-             </> : <span>Ostatni utwór</span>}
-           </div>}
-            <button type="button" onClick={() => setHarmonyOpen(!harmonyOpen)} aria-expanded={harmonyOpen}>Tonacja i akordy</button>
-             <button type="button" onClick={() => setBookOpen(!bookOpen)} aria-expanded={bookOpen}>Śpiewnik</button>
-             <button type="button" disabled={!!busy || !!engine.current.practiceProgress} onClick={enterStage}>Tryb sceniczny</button>
-             <button type="button" disabled={!!busy || groupAOnly || !!engine.current.practiceProgress} onClick={() => {
-               engine.current?.pause();
-               setPlaying(false);
-               setRecordOpen(true);
-             }}>Nagraj partię</button>
-             <button disabled={!!busy} onClick={() => {
-               if (dirty && !window.confirm("Miks ma niezapisane zmiany. Zamknąć projekt bez zapisu miksu?")) return;
-               closeProject();
-               setMessage("");
-             }}>Zamknij projekt</button>
+          </div>
+          {tab === "Tekst" && <div className="tool-selector">
+            <IconButton icon={Mic} label="Karaoke" onClick={() => setTextTool(karaokeOpen ? null : "karaoke")} aria-expanded={karaokeOpen}>Karaoke</IconButton>
+            <IconButton icon={BookOpen} label="Śpiewnik" onClick={() => setTextTool(bookOpen ? null : "book")} aria-expanded={bookOpen}>Śpiewnik</IconButton>
+          </div>}
+          {tab === "Nuty" && <div className="tool-selector">
+            <IconButton icon={Guitar} label="Nuty i tabulatura" aria-expanded={riffOpen} onClick={() => {
+              if (riffOpen) setRestoredExercise(null);
+              setNotationTool(riffOpen ? null : "riff");
+            }}>Nuty i tabulatura</IconButton>
+            <IconButton icon={Music} label="Tonacja i akordy" aria-expanded={harmonyOpen}
+              onClick={() => setNotationTool(harmonyOpen ? null : "harmony")}>Tonacja i akordy</IconButton>
+          </div>}
              {recordOpen && context.current && <RecordingPanel key={`record-${active.id}`} project={active.id} deleted={activeDeleted} context={context.current}
                 onDeleted={projectDeleted} buffers={engine.current.buffers} mix={mix} duration={duration} tempo={engine.current.tempo}
                 practice={async ({ start, end }, take) => {
@@ -1355,8 +1476,9 @@ function App() {
                     return;
                   }
                   player.semitones = take.semitones;
-                  player.setTempo(take.tempo, correction, mix, false);
-                  updateLoop(true, { ...mix, start, end }, start);
+                   player.setTempo(take.tempo, correction, mix, false);
+                   updateLoop(true, { ...mix, start, end }, start);
+                   chooseTab("Próba");
                 }}
                semitones={engine.current.semitones} loop={loop} close={() => setRecordOpen(false)} download={downloadBlob} />}
              {(harmonyOpen || bookOpen || concert) && <HarmonyPanel key={`harmony-${active.id}`} projectId={active.id} buffers={engine.current.buffers} edits={harmony}
@@ -1381,10 +1503,10 @@ function App() {
                    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
                  },
                } : undefined}
-               editorOpen={harmonyOpen} book={bookOpen ? {
+               editorOpen={harmonyOpen && tab === "Nuty"} book={bookOpen ? {
+                  visible: textVisible,
                   tempo: engine.current.tempo, rhythm, guitarTrack: riffBuffer(engine.current.buffers, "guitar"),
                   title: active.name.replace(/\.[^.]+$/, ""), words, playing, toggle, download: downloadBlob,
-                  recordingOpen: recordOpen || !!concert || !!coach || !!session,
                   disabled: !playing && busy === tempoBusy,
                   listen: position => {
                     const player = engine.current!;
@@ -1396,8 +1518,9 @@ function App() {
                   },
                } : undefined}
                duration={duration} time={time} semitones={engine.current.semitones} seek={seek} request={request} />}
-            <button type="button" onClick={() => setKaraokeOpen(!karaokeOpen)} aria-expanded={karaokeOpen}>Karaoke</button>
+           <div hidden={tab !== "Tekst"}>
            {karaokeOpen && <KaraokePanel key={`karaoke-${active.id}`} projectId={active.id} words={words} edits={lyrics} onSaved={lyricsSaved} request={request}
+              visible={textVisible}
               vocals={engine.current.buffers.vocals ?? engine.current.buffers.a_vocals}
              duration={duration} startVocalTiming={() => {
                const player = engine.current;
@@ -1417,6 +1540,8 @@ function App() {
              audienceWindow.current = popup;
              setChannelId(id);
           }} />}
+           </div>
+           <div hidden={tab !== "Miks"}>
             <MixPresets key={`mix-${active.id}`} projectId={active.id} mix={mix} busy={!!busy} request={request}
               onSelect={(saved) => {
                 if (Object.keys(saved.tracks).some((track) => !projectStems.includes(track as TrackId))) {
@@ -1438,6 +1563,8 @@ function App() {
                   });
                 });
               }} />
+           </div>
+           <div hidden={tab !== "Próba"}>
              {session && context.current && <SongPractice key={`session-${active.id}`} {...session} projectId={active.id}
                title={active.name} context={context.current} buffers={engine.current.buffers} mix={mix} words={words}
                bpm={rhythm.bpm} tempo={engine.current.tempo} semitones={engine.current.semitones}
@@ -1490,10 +1617,8 @@ function App() {
                 setSelectedFragment(fragment);
                 updateLoop(true, { ...mix, start: fragment.start, end: fragment.end }, fragment.start);
               }} />
-              <button type="button" aria-expanded={riffOpen} onClick={() => {
-                if (riffOpen) setRestoredExercise(null);
-                setRiffOpen(!riffOpen);
-              }}>Nuty i tabulatura</button>
+           </div>
+           <div hidden={tab !== "Nuty"}>
              {coach && context.current && view === "studio" && <RiffCoach {...coach} context={context.current}
                buffers={engine.current.buffers} mix={mix} tempo={engine.current.tempo} semitones={engine.current.semitones}
                close={() => setCoach(null)} />}
@@ -1502,7 +1627,10 @@ function App() {
                   ? selectedFragment.id : null;
                 const restored = restoredExercise?.fragment === fragmentId ? restoredExercise : null;
                 return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}-${restored?.version ?? 0}`}
-                  projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
+                  projectId={active.id} fragmentId={fragmentId} showRefinement={active.stem_count === 4 ? () => {
+                    nextFocus.current = "refinement";
+                    chooseTab("Miks");
+                  } : undefined}
                   bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
                   duration={duration} draftRange={draftSelection?.start === mix.start && draftSelection.end === mix.end
                     ? draftSelection : undefined}
@@ -1513,7 +1641,8 @@ function App() {
                     setDraftSelection(range);
                     if (next !== mix) updateLoop(loop, next, start);
                   }}
-                  exercisePlaying={playing} exerciseTempo={engine.current!.exerciseTempo} exerciseTracks={mix.tracks}
+                  visible={tab === "Nuty"} exercisePlaying={playing}
+                  exerciseTempo={engine.current!.exerciseTempo} exerciseTracks={mix.tracks}
                   restoredExercise={restored} rememberExercise={rememberExercise}
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}
                    setGuide={setRiffGuide}
@@ -1532,6 +1661,7 @@ function App() {
                      setPlaying(false);
                      setCoach({ instrument, notes, historyKey: resultKey(active.id, fragmentId, instrument, mix.start, mix.end) });
                    }}
+                   rehearsalInstrument={engine.current!.rehearsalInstrument}
                    rehearsalPhase={engine.current!.riffRehearsalPhase}
                    ladderTempo={engine.current!.practiceProgress?.tempo}
                    startRehearsal={(instrument, ladder) => {
@@ -1558,6 +1688,16 @@ function App() {
                    setTime(player.time);
                  }} />;
              })()}
+           </div>
+          </div>
+          {setlistPosition >= 0 && <div className="setlist-controls">
+            <span>Setlista: {setlistPosition + 1} / {setlistProjects.length}</span>
+            {nextProject ? <>
+              <span>Kolejny utwór: {nextProject.name}</span>
+              <IconButton icon={SkipForward} label="Następny" disabled={!!busy}
+                onClick={() => openFromSetlist(nextProject.id)}>Następny</IconButton>
+            </> : <span>Ostatni utwór</span>}
+          </div>}
         </>}
        </section>}
        {view === "setlist" && (savedSetlists.error
@@ -1571,7 +1711,7 @@ function App() {
            available={readyProjects.filter(({ id }) => !setlist.includes(id))} onChange={saveSetlist}
            onOpen={openFromSetlist} onExport={downloadSetlist} />
         : <p role="status">Wczytywanie projektów…</p>)}
-      {view === "projects" && <section className="projects-view"><div className="page-intro"><span className="section-kicker">TWOJA BIBLIOTEKA</span><h2>Każda próba zaczyna się tutaj.</h2><p>Dodaj utwór, a przygotujemy ścieżki do Twojego miksu.</p></div>
+      {view === "projects" && <section className="projects-view">
           {draftLibrary && <MissingProjectDrafts {...draftLibrary} download={downloadBlob} />}
           <div className="library-grid"><div>{uploadControl}
             <form className="upload-note" onSubmit={(event) => {
@@ -1584,11 +1724,17 @@ function App() {
               <p>Jeden film do 10 minut. Link trafia do Samplecut, a MP3 zapisuje się w bibliotece.</p>
             </form>
             <div role="status" className="feedback">{busy || message}</div>{error && <p role="alert" className="error">{error}</p>}
-          {preview && <section className="preview-original"><span className="section-label">ORYGINALNY UTWÓR</span><h3>{preview.name}</h3>
+          {preview && <section className="preview-original" tabIndex={-1} aria-label="Oryginalny utwór">
+            <div className="source-heading"><span className="section-label">ORYGINALNY UTWÓR</span>
+              <IconButton label="Zamknij podgląd" icon={X} disabled={!!busy} onClick={() => {
+                setPreviewId(null);
+                shell.current?.querySelector<HTMLInputElement>(".search input")?.focus();
+              }} /></div><h2>{preview.name}</h2>
               <audio key={preview.id} ref={originalPlayer} controls preload="metadata" src={`/api/projects/${preview.id}/original`}>Twoja przeglądarka nie obsługuje odtwarzania tego pliku.</audio>
               {/\.mp3$/i.test(preview.name) && <a href={`/api/projects/${preview.id}/original`} download={preview.name}>Pobierz MP3</a>}
             <p>Jeśli przeglądarka nie odtwarza tego formatu, spróbuj pliku MP3 lub WAV.</p>
-            <fieldset><legend>Informacje o utworze</legend>
+            <details key={preview.id} className="metadata"><summary>Informacje o utworze</summary>
+            <fieldset aria-label="Dane utworu">
               {preview.has_cover && <img src={`/api/projects/${preview.id}/cover`} alt="Okładka albumu z pliku" style={{ maxWidth: 160, maxHeight: 160 }} />}
               {/^https:\/\/(?:i\.scdn\.co|[a-z0-9-]+\.mzstatic\.com)\//i.test(metadata.cover_url) && <div>
                 <img src={metadata.cover_url} alt="Okładka z serwisu muzycznego" referrerPolicy="no-referrer" style={{ maxWidth: 160, maxHeight: 160 }} />
@@ -1598,14 +1744,14 @@ function App() {
                  <label key={field}>{label}<input value={metadata[field]} disabled={!!busy} maxLength={field === "release_date" || field === "isrc" ? 64 : 255} onChange={(event) => setMetadata({ ...metadata, [field]: event.target.value })} /></label>)}
                <form onSubmit={(event) => {
                  event.preventDefault();
-                 if (!busy && youtubeLink.trim()) void metadataAction("Wyszukiwanie informacji z YouTube…", current => fillFromYouTube(preview, current));
+                 if (!busy && youtubeLink.trim()) void metadataAction(metadataLookup.youtube, current => fillFromYouTube(preview, current));
                }}>
                  <label>Link z YouTube<input type="url" required maxLength={2048} value={youtubeLink}
                    placeholder="https://youtu.be/…" onChange={(event) => setYoutubeLink(event.target.value)} /></label>
                  <button type="submit" disabled={!!busy || !youtubeLink.trim()}>Uzupełnij z linku YouTube</button>
                </form>
                <small>Zapisuje znalezione informacje w pustych polach. Do wyszukiwania używa linku i tekstu.</small>
-              <button disabled={!!busy} onClick={() => void metadataAction("Rozpoznawanie utworu…", async current => {
+              <button disabled={!!busy} onClick={() => void metadataAction(metadataLookup.recognize, async current => {
                 const found = await (await request(`/api/projects/${preview.id}/recognize`, { method: "POST", headers: mutation })).json() as SongMetadata | { candidates: SongMetadata[] };
                 if (!current()) return;
                 if ("candidates" in found) {
@@ -1619,7 +1765,7 @@ function App() {
               })}>Rozpoznaj utwór</button>
               <small>Rozpoznanie wyśle do ACRCloud do trzech 10-sekundowych fragmentów nagrania; każde zapytanie może zużyć limit usługi.</small>
               <label>Link Spotify<input type="url" maxLength={2048} value={spotifyLink} onChange={(event) => setSpotifyLink(event.target.value)} placeholder="https://open.spotify.com/track/…" /></label>
-              <button type="button" disabled={!!busy || !spotifyLink.trim()} onClick={() => void metadataAction("Pobieranie danych…", async current => {
+              <button type="button" disabled={!!busy || !spotifyLink.trim()} onClick={() => void metadataAction(metadataLookup.spotify, async current => {
                 const found = await (await request(`/api/projects/${preview.id}/metadata-from-spotify`, {
                   method: "POST", headers: { ...mutation, "Content-Type": "application/json" },
                   body: JSON.stringify({ url: spotifyLink.trim() }),
@@ -1643,7 +1789,7 @@ function App() {
                 await refresh();
                 if (current()) setMessage("Zapisano informacje o utworze.");
               })}>Zapisz informacje</button>
-            </fieldset>
+            </fieldset></details>
             {preview.model === "audition" && ["queued", "running"].includes(preview.status) &&
               <p role="status">{preview.status === "queued" ? "Porównanie wokalu czeka w kolejce." : "Trwa przygotowanie dwóch próbek wokalu…"}</p>}
             {["uploaded", "failed"].includes(preview.status) && <>
@@ -1669,31 +1815,34 @@ function App() {
               })}>Rozdziel ścieżki</button></>}
             {preview.status === "ready" && <button disabled={!!busy} onClick={() => void action("Wczytywanie ścieżek…", () => open(preview))}>Otwórz mikser</button>}
           </section>}
-          <div className="upload-note"><strong>Twoje pliki są prywatne</strong><p>Przetwarzanie odbywa się na Twoim serwerze. W danej chwili rozdzielany jest jeden utwór.</p></div>
-          <div className="upload-note"><strong>Powiadomienia o separacji</strong>
-            <p>Otrzymasz alert o wyniku, gdy ta karta jest otwarta w tle.</p>
+          <div className="upload-note library-notifications">
+            <p>Serwer rozdziela jeden utwór naraz. Możesz włączyć powiadomienia o wyniku, gdy karta jest w tle.</p>
             <button type="button" onClick={() => void toggleNotifications()}>
               {notificationsEnabled ? "Wyłącz powiadomienia" : "Włącz powiadomienia"}
             </button>
             {notificationFeedback && <p role="status">{notificationFeedback}</p>}
           </div></div>
-          <div className="library-card"><div className="library-heading"><div><span className="section-label">BIBLIOTEKA</span><h3>Ostatnie projekty <span>{projects.length}</span></h3></div><label className="search"><span>⌕</span><input aria-label="Szukaj projektów" placeholder="Szukaj utworu" value={search} onChange={(event) => setSearch(event.target.value)} /></label></div>
+          <div className="library-card"><div className="library-heading"><div><h2>Biblioteka <span>{projects.length}</span></h2></div><label className="search"><Search size={17} aria-hidden="true" /><input aria-label="Szukaj projektów" placeholder="Szukaj utworu" value={search} onChange={(event) => setSearch(event.target.value)} /></label></div>
           {projectList.length ? list : <div className="library-empty">{projects.length ? "Nie znaleziono pasujących projektów." : "Nie masz jeszcze żadnych projektów. Dodaj pierwszy utwór."}</div>}</div></div></section>}
-       {view === "practice" && <section className="practice-view"><div className="page-intro"><span className="section-kicker">ĆWICZ PO SWOJEMU</span><h2>Więcej miejsca na Twój rozwój.</h2><p>Przygotuj podkład z własnych akordów albo otwórz utwór w mikserze i przećwicz wybraną partię.</p></div>
+       {view === "practice" && <section className="practice-view">
+         {active && <div className="practice-link">
+           <div><strong>{active.name}</strong><p>Ustaw tempo, włącz metronom lub wybierz fragment utworu.</p></div>
+           <IconButton label="Otwórz próbę" icon={Headphones} onClick={() => { chooseTab("Próba"); setView("studio"); }}>Otwórz próbę</IconButton>
+         </div>}
          <DailyPractice projects={projects} request={request} start={block => {
            const project = projectsById.get(block.project);
            if (project && !busy) void action("Wczytywanie ćwiczenia…", () => open(project, block));
          }} />
          <BackingPanel download={downloadBlob} />
-         <div className="preview-grid"><article className="preview-card feature-preview"><div className="preview-visual tempo-visual"><span>60%</span><strong>75%</strong><span>90%</span></div><h3>Tempo bez zmiany tonacji</h3><p>Ustaw pętlę A–B i otwórz drabinkę tempa w mikserze.</p></article>
-           <article className="preview-card"><div className="preview-visual marker-visual"><span>0:42 — 1:08 <strong>Refren</strong></span><span>1:34 — 1:48 <strong>Przejście</strong></span></div><h3>Zapisane pętle i markery</h3><p>Zachowuj fragmenty i wracaj do nich podczas kolejnej próby.</p></article>
-          <article className="preview-card"><span className="preview-badge">W planach</span><div className="preview-visual modes-visual"><span>♪<small>Bas</small></span><span>♬<small>Wokal</small></span><span>◉<small>Perkusja</small></span></div><h3>Tryby ćwiczeń</h3><p>Ćwicz bas, zaśpiewaj z podkładem lub zagraj z perkusją.</p></article>
-          <article className="preview-card"><span className="preview-badge">W planach</span><div className="preview-visual record-visual"><span>●</span><i>▂▃▅▆▃▂▅▇▅▃▂▅▆▃▂▅</i><small>PRZYKŁAD</small></div><h3>Nagraj własną partię</h3><p>Porównaj swoją grę lub śpiew z oryginalną ścieżką.</p></article>
-           <article className="preview-card"><div className="preview-visual lyrics-visual"><span>Am &nbsp;&nbsp;&nbsp; F &nbsp;&nbsp;&nbsp; C &nbsp;&nbsp;&nbsp; G</span><i>Tekst zsynchronizowany z muzyką</i><i>Akordy zawsze pod ręką</i></div><h3>Tekst i akordy</h3><p>Śledź tekst oraz akordy razem z odtwarzanym utworem.</p></article></div>
       </section>}
-      {view !== "projects" && <div className="global-feedback"><p role="status" className="feedback">{busy || message}</p>{error && <p role="alert" className="error">{error}</p>}</div>}
       <footer className="footer"><span>SONG2ME <span> / </span> TWOJA PRZESTRZEŃ DO ĆWICZEŃ</span><span>Stworzone z myślą o muzyce ♫</span></footer>
     </main>
+    </div>
+    {view !== "projects" && !concert && !pendingExport && !loadingProject && !!(busy || message || error) &&
+      <div className="global-feedback">
+        {error ? <p role="alert" className="error">{error}</p> : <p role="status" className="feedback">{busy || message}</p>}
+        {!busy && <IconButton label="Zamknij komunikat" icon={X} onClick={() => { setError(""); setMessage(""); }} />}
+      </div>}
   </div>;
 }
 

@@ -90,6 +90,7 @@ class GuitarCoachTest(unittest.TestCase):
         expect(self.dialog).to_have_count(0, timeout=15000)
         expect(self.page.locator(".loop button").last).to_have_attribute("aria-pressed", "true")
         self.assertTrue(2 <= float(self.page.get_by_label("Pozycja odtwarzania").input_value()) < 3.5)
+        self.page.get_by_role("tab", name="Próba", exact=True).click()
         expect(self.page.get_by_label("Tempo ćwiczeń", exact=True)).to_have_value("0.75")
         expect(self.page.get_by_label("Transpozycja odsłuchu", exact=True)).to_have_value("2")
 

@@ -60,6 +60,7 @@ class RecordingTest(unittest.TestCase):
     def test_offline_practice(self):
         p = self.page
         self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("tab", name="Eksport", exact=True).click()
         save = p.get_by_role("button", name="Zapisz do ćwiczeń offline")
         self.assertTrue(save.is_visible())
         save.click()
@@ -509,6 +510,7 @@ class RecordingTest(unittest.TestCase):
         p = self.page
         self.studio()
         self.panel.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("tab", name="Eksport", exact=True).click()
         p.get_by_role("button", name="Zapisz do ćwiczeń offline").click()
         expect(p.get_by_role("status").filter(has_text="Miks zapisany")).to_be_visible(timeout=20000)
         p.get_by_role("button", name="Projekty", exact=True).click()
@@ -774,6 +776,7 @@ class RecordingTest(unittest.TestCase):
             ["Głos", "vocals", .75, 1, 0, 440, 0], ["Rytm", "vocals", 2.5, .75, 0, 330, 0],
         ])
         d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("tab", name="Próba", exact=True).click()
         p.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
         p.evaluate("""() => {
           const key = "song2me-studio:test", studio = JSON.parse(localStorage.getItem(key));
@@ -828,6 +831,8 @@ class RecordingTest(unittest.TestCase):
             expect(s.get_by_role("alert")).to_be_visible()
             expect(export).to_be_disabled()
             self.assertEqual(p.evaluate("localStorage.getItem('song2me-studio:test')"), saved)
+        s.get_by_role("button", name="Usuń z miksu: Głos").hover()
+        expect(d.get_by_role("tooltip")).to_be_visible()
         end.press("Escape")
         expect(end).to_have_value("1.45")
         expect(export).to_be_enabled()
@@ -1195,6 +1200,7 @@ class RecordingTest(unittest.TestCase):
     def test_studio_recall_transposed_slow_session(self):
         p, d = self.page, self.panel
         d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("tab", name="Próba", exact=True).click()
         p.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
         p.get_by_label("Transpozycja odsłuchu", exact=True).select_option("2")
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
@@ -1217,8 +1223,12 @@ class RecordingTest(unittest.TestCase):
         s.get_by_role("button", name="Odsłuchaj miks").click()
         stop = s.get_by_role("button", name="Zatrzymaj miks")
         expect(stop).to_be_visible(timeout=20000)
-        expect(self.start).to_be_disabled()
-        stop.click()
+        # During playback the persistent control replaces Record with Stop.
+        expect(self.start).to_have_count(0)
+        footer_stop = d.get_by_role("button", name="Zatrzymaj odtwarzanie miksu")
+        expect(footer_stop).to_be_in_viewport(ratio=1)
+        footer_stop.click()
+        expect(self.start).to_be_enabled()
         self.assertEqual(p.evaluate("mics.length"), 0)
         s.get_by_role("button", name="Dograj do miksu").click()
         expect(d.get_by_role("button", name="Zapisz podejście")).to_be_enabled(timeout=30000)
@@ -1430,6 +1440,7 @@ class RecordingTest(unittest.TestCase):
         self.start.click()
         p.wait_for_function("document.querySelector('dialog progress')?.value > 0.4")
         stop = self.panel.get_by_role("button", name="Zakończ nagrywanie")
+        expect(stop).to_be_in_viewport(ratio=1)
         stop.click()
         expect(self.panel.get_by_role("button", name="Pobierz nagranie WAV")).to_be_enabled()
         self.assertEqual(p.evaluate("mics[0].readyState"), "ended")
@@ -1543,6 +1554,7 @@ class RecordingTest(unittest.TestCase):
     def test_slow_take_switch_accounts_for_correction_latency(self):
         p, d = self.page, self.panel
         d.get_by_role("button", name="Zamknij nagrywanie").click()
+        p.get_by_role("tab", name="Próba", exact=True).click()
         p.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
         d.get_by_label("Zakres nagrania").select_option("fragment")

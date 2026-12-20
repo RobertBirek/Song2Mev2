@@ -10,13 +10,13 @@ import { Strumming } from "./Strumming";
 import type { Rhythm } from "./beat";
 
 export type SongbookControls = {
+  visible: boolean;
   tempo: number;
   guitarTrack?: AudioBuffer;
   rhythm: Rhythm;
   words: LyricWord[];
   title: string;
   playing: boolean;
-  recordingOpen: boolean;
   disabled: boolean;
   toggle: () => void;
   listen: (position: number) => void;
@@ -46,7 +46,7 @@ const Lines = memo(function Lines({ sheet, seek, edit }: { sheet: Sheet; seek: P
   </div>);
 });
 
-export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, recordingOpen, disabled, download, timing, listen, guitarTrack, rhythm, tempo }: Props) {
+export function Songbook({ title, words, changes, semitones, time, seek, toggle, playing, disabled, download, timing, listen, guitarTrack, rhythm, tempo, visible }: Props) {
   const [editing, setEditing] = useState(false);
   const [guitar, setGuitar] = useState(true);
   const [fret, setFret] = useState(0);
@@ -73,8 +73,8 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
     } finally { setExporting(false); }
   }
 
-  return <section className="songbook" aria-label="Śpiewnik">
-    <header><h3>{title}</h3>
+  return <section className="songbook" aria-label="Śpiewnik" hidden={!visible}>
+    <header><h2>{title}</h2>
       <button type="button" disabled={exporting || !sheet.cells.length} onClick={exportPdf}>
         {exporting ? "Tworzenie PDF…" : "Pobierz PDF"}</button></header>
     {error && <p role="alert">{error}</p>}
@@ -97,7 +97,7 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
         timing.pick(-1); setEditing(!editing);
       }}>Dopasuj akordy</button>}
     </div>
-    {guitar && !recordingOpen && !editing && <LiveChords markers={sheet.markers} time={time} playing={playing} tempo={tempo} />}
+    {visible && guitar && !editing && <LiveChords markers={sheet.markers} time={time} playing={playing} tempo={tempo} />}
     {guitar && suggestion !== null && <p>Propozycja: {suggestion ? `kapodaster na ${suggestion}. progu` : "bez kapodastra"}.
       {" "}Dobór włączy łatwiejsze chwyty i zachowa tonację odsłuchu.</p>}
     {!words.length && <p>Dodaj tekst i czasy słów w panelu „Karaoke”.</p>}
@@ -120,7 +120,7 @@ export function Songbook({ title, words, changes, semitones, time, seek, toggle,
       {timing.error && <span role="alert">{timing.error}</span>}
       {timing.message && <span role="status">{timing.message}</span>}
     </section>}
-    <FollowSheet {...{ sheet, seek, time, current, next }} follow={follow && !editing} edit={editing ? timing : undefined} />
+    <FollowSheet {...{ sheet, seek, time, current, next }} follow={visible && follow && !editing} edit={editing ? timing : undefined} />
     {!editing && <small>Kliknij słowo lub akord, aby przejść do tego miejsca. Przejście poza A–B wyłączy pętlę.{guitar && " × pomiń strunę · ○ pusta struna."}
       {capo > 0 && " Chwyty i progi liczone od kapodastra."}</small>}
   </section>;

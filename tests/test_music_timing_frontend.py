@@ -45,9 +45,16 @@ class MusicTimingTest(unittest.TestCase):
         self.page.goto("http://127.0.0.1:5173/")
         self.page.get_by_role("button", name="Otwórz", exact=True).click()
 
+    def select_tab(self, name):
+        self.page.get_by_role("tab", name=name, exact=True).click()
+
+    def open_songbook(self):
+        self.select_tab("Tekst")
+        self.page.get_by_role("button", name="Śpiewnik", exact=True).click()
+
     def test_vocal_boundaries(self):
         p = self.page
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        self.select_tab("Tekst")
         p.get_by_role("button", name="Dopasuj do wokalu").click(timeout=3000)
         start = p.get_by_label("Początek 1", exact=True)
         expect(start).to_have_value("0.87")
@@ -72,7 +79,7 @@ class MusicTimingTest(unittest.TestCase):
         self.assertEqual(self.puts[0]["words"][0]["text"], "Jeszcze")
         self.events.clear()
         self.open()
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        self.select_tab("Tekst")
         p.get_by_role("button", name="Dopasuj do wokalu").click()
         expect(p.get_by_text("Brak pewnych zmian czasu.")).to_be_visible()
 
@@ -82,7 +89,7 @@ class MusicTimingTest(unittest.TestCase):
         self.events["vocals"] = [(w["start"] + .6, w["end"] + .6, 8500) for w in self.words]
         self.open()
         p = self.page
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        self.select_tab("Tekst")
         propose = p.get_by_role("button", name="Dopasuj do wokalu")
         propose.click()
         expect(p.get_by_text("Przesunięcie tekstu o 600 ms później.")).to_be_visible()
@@ -102,7 +109,7 @@ class MusicTimingTest(unittest.TestCase):
                       for i, start in enumerate([.25, 1.26, 2.73])]
         self.events["vocals"] = [(w["start"] + .6, w["end"] + .6, 8500) for w in self.words]
         self.open()
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        self.select_tab("Tekst")
         p.get_by_role("button", name="Dopasuj do wokalu").click()
         expect(p.get_by_label("Propozycje czasów").locator("option")).to_have_count(3)
         p.evaluate("""() => {
@@ -121,14 +128,14 @@ class MusicTimingTest(unittest.TestCase):
         self.events["vocals"] = [(1, 1.5, lambda t: 6000 * min(1, t / .1))]
         self.open()
         p = self.page
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        self.select_tab("Tekst")
         p.get_by_role("button", name="Dopasuj do wokalu").click()
         p.get_by_role("button", name="Zastosuj czasy słów").click(timeout=3000)
         self.assertAlmostEqual(float(p.get_by_label("Początek 1", exact=True).input_value()), 1, delta=.03)
 
     def test_guitar_pattern(self):
         p = self.page
-        p.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.open_songbook()
         p.get_by_role("button", name="Rozpoznaj bicie").click(timeout=3000)
         grid = p.get_by_role("region", name="Bicie gitarowe")
         beats = grid.get_by_role("button")
@@ -153,6 +160,7 @@ class MusicTimingTest(unittest.TestCase):
 
     def test_strumming_follows_tempo_change_and_truncated_bar(self):
         p = self.page
+        self.select_tab("Próba")
         p.get_by_text("Rytm i metronom", exact=True).click()
         p.get_by_label("BPM utworu", exact=True).fill("100")
         playhead = p.get_by_label("Pozycja odtwarzania", exact=True)
@@ -161,7 +169,7 @@ class MusicTimingTest(unittest.TestCase):
         tempo = p.get_by_label("Tempo zmiany 1 (BPM)")
         tempo.fill("120")
         tempo.blur()
-        p.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.open_songbook()
         p.get_by_role("button", name="Rozpoznaj bicie").click()
         grid = p.get_by_role("region", name="Bicie gitarowe")
         slots = grid.get_by_role("button")
@@ -186,25 +194,34 @@ class MusicTimingTest(unittest.TestCase):
 
     def test_strumming_edits_reset_on_tempo_map_changes_only(self):
         p = self.page
+        self.select_tab("Próba")
         p.get_by_text("Rytm i metronom", exact=True).click()
-        p.get_by_role("button", name="Śpiewnik", exact=True).click()
+        self.open_songbook()
         p.get_by_role("button", name="Rozpoznaj bicie").click()
         first = p.get_by_role("region", name="Bicie gitarowe").get_by_role("button").first
         reset = p.get_by_role("button", name="Przywróć wykryte bicie")
         first.click()
+        self.select_tab("Próba")
         p.get_by_label("Metronom", exact=True).check()
+        self.select_tab("Tekst")
         expect(reset).to_be_enabled()
         p.get_by_label("Pozycja odtwarzania", exact=True).fill("1")
+        self.select_tab("Próba")
         p.get_by_role("button", name="Dodaj zmianę w miejscu odtwarzania").click()
+        self.select_tab("Tekst")
         expect(reset).to_be_disabled()
         for label, value in (("Tempo zmiany 1 (BPM)", "100"), ("Czas zmiany 1 (s)", "0.9")):
             first.click()
             expect(reset).to_be_enabled()
+            self.select_tab("Próba")
             field = p.get_by_label(label)
             field.fill(value)
             field.blur()
+            self.select_tab("Tekst")
             expect(reset).to_be_disabled()
         first.click()
+        self.select_tab("Próba")
         p.get_by_role("button", name="Usuń zmianę tempa 1").click()
+        self.select_tab("Tekst")
         expect(reset).to_be_disabled()
         expect(first).to_contain_text("–")

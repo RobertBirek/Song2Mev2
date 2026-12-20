@@ -234,8 +234,11 @@ class MixerTest(unittest.TestCase):
         page.evaluate("""() => {
             window.OfflineAudioContext = class { constructor() { throw Error("full render"); } };
         }""")
-        page.get_by_text("Pobierz cały miks", exact=False).click()
-        page.get_by_text("Pobierz cały miks", exact=False).click(trial=True)
+        export = page.get_by_role("tab", name="Eksport", exact=True)
+        download = page.get_by_role("button", name="Pobierz cały miks", exact=True)
+        export.click()
+        download.click()
+        download.click(trial=True)
         self.assertFalse(page.get_by_text("full render", exact=True).is_visible())
         data = io.BytesIO()
         with wave.open(data, "wb") as target:
@@ -248,8 +251,9 @@ class MixerTest(unittest.TestCase):
         master = page.get_by_role("slider", name="Głośność miksu")
         self.assertEqual(master.input_value(), "1")
         master.fill("0.5")
+        export.click()
         with page.expect_download() as downloaded:
-            page.get_by_text("Pobierz cały miks", exact=False).click()
+            download.click()
         with wave.open(str(downloaded.value.path())) as output:
             self.assertEqual(output.getnframes(), 44101)
             self.assertEqual(output.readframes(44101), struct.pack("<hh", 8192, -4096) * 44101)
@@ -268,14 +272,16 @@ class MixerTest(unittest.TestCase):
         page.get_by_role("button", name="Projekty", exact=True).click()
         page.locator(".projects li").filter(has_text="two.wav").get_by_text("Otwórz", exact=True).click()
         page.get_by_label("Solo: Wokal").click()
+        page.get_by_role("tab", name="Eksport", exact=True).click()
+        download = page.get_by_role("button", name="Pobierz cały miks", exact=True)
         with page.expect_download() as downloaded:
-            page.get_by_text("Pobierz cały miks", exact=False).click()
+            download.click()
         with wave.open(str(downloaded.value.path())) as output:
             self.assertEqual(struct.unpack("<hh", output.readframes(1)), (32767, -32768))
             self.assertEqual(struct.unpack("<hh", output.readframes(1)), (22000, -22000))
         page.get_by_label("Wyrównaj głośność pobieranego miksu WAV").check()
         with page.expect_download() as normalized:
-            page.get_by_text("Pobierz cały miks", exact=False).click()
+            download.click()
         with wave.open(str(normalized.value.path())) as output:
             left, right = struct.unpack("<hh", output.readframes(1))
             amplitude = 32768 * 10 ** (-18 / 20) / ((1 + (22000 / 32768) ** 2) / 2) ** 0.5
@@ -291,11 +297,12 @@ class MixerTest(unittest.TestCase):
         page = self.page
         pending = []
         page.route("**/api/projects/one/mix", lambda route: pending.append(route))
+        save = page.get_by_role("button", name="Zapisz miks", exact=True)
         with page.expect_request("**/api/projects/one/mix"):
-            page.get_by_text("Zapisz miks", exact=True).click()
+            save.click()
         page.locator("#gain-vocals").fill("0.7")
         pending[0].fulfill(status=204)
-        page.get_by_text("Zapisz miks", exact=True).click(trial=True)
+        save.click(trial=True)
         self.assertIn("Niezapisane zmiany", page.locator(".save-state").inner_text())
 
     def test_mix_history_respects_save_and_discards_redo_after_edit(self):
@@ -303,7 +310,7 @@ class MixerTest(unittest.TestCase):
         undo = page.get_by_role("button", name="Cofnij zmianę miksu")
         redo = page.get_by_role("button", name="Ponów zmianę miksu")
         self.assertTrue(undo.is_visible())
-        page.get_by_text("Zapisz miks", exact=True).click()
+        page.get_by_role("button", name="Zapisz miks", exact=True).click()
         page.get_by_text("Zapisano ustawienia miksu.").wait_for()
         page.locator("#master-gain").fill("0.3")
         undo.click()
@@ -338,13 +345,16 @@ class MixerTest(unittest.TestCase):
         self.assertEqual(band.input_value(), "0")
         page.get_by_role("button", name="Cofnij zmianę miksu").click()
         self.assertEqual(band.input_value(), "6")
-        page.get_by_role("button", name="A–B", exact=False).filter(has_text="↻").click()
+        page.get_by_role("button", name="Pętla A–B", exact=True).click()
 
         def verify(left_db, peak):
+            expect(page.get_by_role("meter")).to_have_count(2)
             page.wait_for_function("""db => [...document.querySelectorAll('[role=meter]')].every((e, i) =>
                 Math.abs(parseFloat(e.getAttribute('aria-valuetext')) - (db - i * 6.02)) < 0.2)""", arg=left_db)
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as downloaded:
-                page.get_by_text("Pobierz cały miks", exact=False).click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
+            page.get_by_role("tab", name="Miks", exact=True).click()
             with wave.open(str(downloaded.value.path())) as output:
                 frames = list(struct.iter_unpack("<hh", output.readframes(output.getnframes())))
             self.assertEqual(len(frames), 132300)
@@ -377,7 +387,7 @@ class MixerTest(unittest.TestCase):
         pan = page.get_by_role("slider", name="Panorama: Wokal")
         self.assertTrue(pan.is_visible())
         pan.fill("-1")
-        page.get_by_role("button", name="A–B", exact=False).filter(has_text="↻").click()
+        page.get_by_role("button", name="Pętla A–B", exact=True).click()
         page.get_by_role("button", name="Odtwórz", exact=True).click()
         for side, sign in (("L", "-1"), ("P", "1")):
             pan.fill(sign)
@@ -385,11 +395,14 @@ class MixerTest(unittest.TestCase):
                 const [l, r] = [...document.querySelectorAll('[role=meter]')].map(e => Number(e.ariaValueNow));
                 return side === 'L' ? l > -16 && r <= -60 : r > -16 && l <= -60;
             }""", arg=side)
+            page.get_by_role("tab", name="Eksport", exact=True).click()
             with page.expect_download() as downloaded:
-                page.get_by_text("Pobierz cały miks", exact=False).click()
+                page.get_by_role("button", name="Pobierz cały miks", exact=True).click()
+            page.get_by_role("tab", name="Miks", exact=True).click()
             with wave.open(str(downloaded.value.path())) as output:
                 self.assertEqual(struct.unpack("<hh", output.readframes(1)), (6144, 0) if side == "L" else (0, 6144))
         page.get_by_role("button", name="Pauza", exact=True).click()
+        expect(page.get_by_role("meter")).to_have_count(2)
         page.wait_for_function("() => [...document.querySelectorAll('[role=meter]')].every(e => e.ariaValueNow === '-60')")
 
     def test_refinement_reuses_only_unchanged_audio(self):

@@ -1,4 +1,6 @@
 import { memo, useState } from "react";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { IconButton } from "./IconButton";
 import { gridFor, positions } from "./riffs";
 import type { Bounds, RiffInstrument, RiffNote, RiffRhythmSettings, RhythmCorrection } from "./riffs";
 import { riffMusicXml } from "./riffMusicXml";
@@ -100,10 +102,10 @@ export const RiffRhythm = memo(function RiffRhythm({ notes, bounds, instrument, 
               <th scope="row">{number} / {Number.isFinite(note.pitch) ? note.pitch : "—"}</th>
               <td>{note.time.toFixed(3)}</td>
               <td>{positionLabel(timing.start, settings)}{" "}
-                <button type="button" aria-label={`Przesuń nutę ${number} wcześniej`} disabled={timing.start <= grid.first}
-                  onClick={() => adjust(number - 1, { ...timing, start: timing.start - 1 })}>←</button>{" "}
-                <button type="button" aria-label={`Przesuń nutę ${number} później`} disabled={timing.start + timing.length >= grid.last}
-                  onClick={() => adjust(number - 1, { ...timing, start: timing.start + 1 })}>→</button>
+                <IconButton icon={ArrowLeft} label={`Przesuń nutę ${number} wcześniej`} disabled={timing.start <= grid.first}
+                  onClick={() => adjust(number - 1, { ...timing, start: timing.start - 1 })} />{" "}
+                <IconButton icon={ArrowRight} label={`Przesuń nutę ${number} później`} disabled={timing.start + timing.length >= grid.last}
+                  onClick={() => adjust(number - 1, { ...timing, start: timing.start + 1 })} />
               </td>
               <td>{snapped.toFixed(3)}</td>
               <td><input aria-label={`Długość na siatce nuty ${number}`} type="number" step="1" min="1"

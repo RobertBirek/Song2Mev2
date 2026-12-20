@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { IconButton } from "./IconButton";
 import { SectionsPanel } from "./SectionsPanel";
 import type { Buffers } from "./audio";
 import type { Rhythm } from "./beat";
@@ -107,13 +109,13 @@ export function SavedFragments({ projectId, buffers, rhythm, onSection, startSes
           <span>{formatTime(fragment.start)}–{formatTime(fragment.end)}</span>
           {exercise && <button type="button" aria-label={`Wznów ćwiczenie: ${fragment.name}`}
             disabled={busy || resumeBusy || !valid(fragment)} onClick={() => onResume(fragment, exercise)}>Wznów ćwiczenie</button>}
-          <button type="button" disabled={busy} aria-label={`Usuń fragment: ${fragment.name}`}
+          <IconButton icon={Trash2} disabled={busy} label={`Usuń fragment: ${fragment.name}`}
             onClick={() => void change(async () => {
               await request(`${path}/${fragment.id}`, { method: "DELETE", headers: mutation });
               removeExercise(projectId, fragment.id);
               setFragments((items) => items?.filter((item) => item.id !== fragment.id) ?? []);
               if (mounted.current) onDeleted?.(fragment.id);
-            })}>Usuń</button>
+            })} />
         </li>;
       })}
     </ul>}

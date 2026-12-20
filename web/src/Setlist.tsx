@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ArrowDown, ArrowUp, ListMinus, Copy, Pencil } from "lucide-react";
+import { IconButton } from "./IconButton";
 
 type ProjectChoice = { id: string; name: string };
 type Entry = ProjectChoice & { status: string | null; mixSaved: boolean; lyricsSaved: boolean };
@@ -60,8 +62,8 @@ export function Setlist({ lists, current, onSelect, onSaveList, available, entri
         <label>Nazwa setlisty <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
         <button disabled={busy || !name.trim()}>Utwórz pustą</button>
         {current.id && <>
-          <button type="button" disabled={busy || !name.trim()} onClick={() => onSaveList(name.trim(), "copy")}>Kopiuj setlistę</button>
-          <button type="button" disabled={busy || !name.trim()} onClick={() => onSaveList(name.trim(), "rename")}>Zmień nazwę</button>
+          <IconButton label="Kopiuj setlistę" icon={Copy} disabled={busy || !name.trim()} onClick={() => onSaveList(name.trim(), "copy")}>Kopiuj setlistę</IconButton>
+          <IconButton label="Zmień nazwę" icon={Pencil} disabled={busy || !name.trim()} onClick={() => onSaveList(name.trim(), "rename")}>Zmień nazwę</IconButton>
         </>}
       </form>
       <form className="setlist-controls" onSubmit={(event) => {
@@ -84,12 +86,10 @@ export function Setlist({ lists, current, onSelect, onSaveList, available, entri
             {status === "ready" ? <button type="button" aria-current={id === activeId ? "true" : undefined}
               disabled={busy} onClick={() => onOpen(id)}>{name}</button> : <strong>{name}</strong>}
             <div className="setlist-controls">
-              <button type="button" disabled={busy || index === 0} aria-label={`Przenieś ${name} wyżej`}
-                onClick={() => move(index, -1)}>↑</button>
-              <button type="button" disabled={busy || index === entries.length - 1} aria-label={`Przenieś ${name} niżej`}
-                onClick={() => move(index, 1)}>↓</button>
-              <button type="button" disabled={busy} aria-label={`Usuń ${name} z setlisty`}
-                onClick={() => onChange(ids.filter((item) => item !== id))}>Usuń</button>
+              <IconButton icon={ArrowUp} disabled={busy || index === 0} label={`Przenieś ${name} wyżej`} onClick={() => move(index, -1)} />
+              <IconButton icon={ArrowDown} disabled={busy || index === entries.length - 1} label={`Przenieś ${name} niżej`} onClick={() => move(index, 1)} />
+              <IconButton icon={ListMinus} disabled={busy} label={`Usuń ${name} z setlisty`}
+                onClick={() => onChange(ids.filter((item) => item !== id))} />
             </div>
             <div className="setlist-checks">
               <span className={status === "ready" ? "setlist-ok" : "setlist-missing"}>

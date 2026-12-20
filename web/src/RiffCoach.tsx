@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Trash2, X } from "lucide-react";
+import { IconButton } from "./IconButton";
 import type { Buffers, Mix } from "./audio";
 import type { RiffInstrument, RiffNote } from "./riffs";
 import type { Attack } from "./riffCoach.worker";
@@ -38,6 +40,7 @@ export function RiffCoach({ context, buffers, mix, tempo: manual, semitones, ins
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
+    node.focus();
     const hide = () => {
       if (document.hidden) {
         session.current?.abort();
@@ -142,7 +145,7 @@ export function RiffCoach({ context, buffers, mix, tempo: manual, semitones, ins
   }
 
   return <dialog ref={dialog} className="recording" aria-labelledby="riff-coach-title" onCancel={close}>
-    <header><h2 id="riff-coach-title">Trener riffu</h2><button onClick={close}>Zamknij</button></header>
+    <header><h2 id="riff-coach-title">Trener riffu</h2><IconButton icon={X} label="Zamknij trenera riffu" onClick={close} /></header>
     <p>{instrument === "bass" ? "Bas" : "Gitara"} · {Math.round(tempo * 100)}% · {duration.toFixed(1)} s</p>
     <p>Załóż słuchawki i zagraj pojedyncze nuty od A do B. Wyciszymy Twoją partię.
       Mikrofon działa tylko podczas próby. Nagranie analizujemy lokalnie i nie zapisujemy go.</p>
@@ -190,13 +193,13 @@ export function RiffCoach({ context, buffers, mix, tempo: manual, semitones, ins
         {history.length ? <>
           <ol>{history.map(row => <li key={row.id}>{new Date(row.date).toLocaleString("pl-PL")} · {Math.round(row.tempo * 100)}%
             {row.semitones !== 0 && ` · transpozycja: ${row.semitones}`} · wysokość {row.pitch}/{row.total} · rytm {row.rhythm}/{row.total}</li>)}</ol>
-          <button onClick={() => {
+          <IconButton icon={Trash2} label="Wyczyść historię" onClick={() => {
             try {
               localStorage.removeItem(historyKey);
               setHistory([]);
               setStorageError(false);
             } catch { setStorageError(true); }
-          }}>Wyczyść historię</button>
+          }}>Wyczyść historię</IconButton>
         </> : <p>Brak zapisanych wyników.</p>}
       </details>
       {storageError && <p role="alert">Nie udało się zaktualizować lokalnej historii.</p>}

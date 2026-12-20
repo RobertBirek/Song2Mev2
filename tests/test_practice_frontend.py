@@ -30,6 +30,7 @@ class PracticeTest(unittest.TestCase):
                 body=audio.getvalue(), content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_text("Drabinka tempa", exact=True).click()
             page.get_by_role("button", name="Rozpocznij ćwiczenie").click()
             page.wait_for_function("typeof window.resumeAudioInit === 'function'")
@@ -90,6 +91,7 @@ class PracticeTest(unittest.TestCase):
                 body=audio.getvalue(), content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_text("Drabinka tempa", exact=True).click()
             expect(page.get_by_role("button", name="Rozpocznij ćwiczenie")).to_be_visible(timeout=2000)
             page.evaluate("""() => {

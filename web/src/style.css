@@ -132,7 +132,7 @@
 .riff-editor > button { margin: 0 6px 6px 0; }
 .riff-table { overflow-x: auto; margin-block: 8px; }
 .riff-table table { border-collapse: collapse; }
-.riff-table caption { text-align: left; color: var(--muted); padding-bottom: 6px; }
+.riff-table caption { text-align: left; color: #465e73; padding-bottom: 6px; }
 .riff-table th, .riff-table td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; }
 .riff-table td:last-child { white-space: nowrap; }
 .riff-follow {
@@ -205,25 +205,23 @@
 .audition button { margin: 4px 6px 4px 0; min-height: 44px; }
 .audition button[aria-pressed=true] { color: #101522; background: var(--teal); }
 
-.mixer-card button, .mixer-card input[type=range], .studio-view > .practice-tempo select { min-height: 44px; }
 .mixer-card .track-controls { row-gap: 2px; padding-block: 8px; }
 .mixer-card input[type=range] { margin-block: 0; }
-@media (max-width: 700px) {
-  .mixer-card .track { grid-template-columns: min(48%, 200px) minmax(0, 1fr); }
-  .mixer-card .timeline-header { grid-template-columns: min(48%, 200px) minmax(0, 1fr); padding-inline: 0; }
+.mixer-card .timeline-header { padding-inline: 0; }
+.mixer-card .timeline-header > span { padding-left: 20px; }
+@media (max-width: 1050px) {
   .mixer-card .timeline-header > span { padding-left: 10px; }
+}
+@media (min-width: 701px) and (max-width: 1050px) {
+  .mixer-card .track, .mixer-card .timeline-header { grid-template-columns: 205px minmax(0, 1fr); }
+  .mixer-card .track-number { display: none; }
+  .mixer-card .track-controls { padding-inline: 10px; }
+  .mixer-card .track-name { gap: 4px; }
+}
+@media (max-width: 700px) {
+  .mixer-card .track, .mixer-card .timeline-header { grid-template-columns: min(48%, 200px) minmax(0, 1fr); }
   .mixer-card .track-controls { min-width: 0; }
   .mixer-card .gain { gap: 4px; }
   .mixer-card .gain input { flex: 1; min-width: 0; margin: 0; }
   .mixer-card .track-buttons { gap: 8px; }
-  .mixer-card .transport { padding: 8px; gap: 6px; background: var(--panel); border-top: 1px solid var(--line); }
-  .mixer-card .transport > input { order: 0; flex: 1; min-width: 60px; }
-  .mixer-card .loop { width: 100%; justify-content: center; }
-  .mixer-card .loop button { min-height: 44px; }
-  .mixer-card .loop-label { display: none; }
-}
-@media (max-width: 700px) and (min-height: 520px) {
-  .mixer-card { overflow: clip; }
-  .mixer-card .transport { position: sticky; bottom: 0; z-index: 4; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
-  .mixer-card :is(input, button) { scroll-margin-bottom: 125px; }
 }

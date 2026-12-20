@@ -34,7 +34,7 @@ class StageTest(unittest.TestCase):
         p = self.page
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
-        p.get_by_role("button", name="Śpiewnik", exact=True).wait_for()
+        p.get_by_role("tab", name="Miks", exact=True).wait_for()
         button = p.get_by_role("button", name="Tryb sceniczny", exact=True)
         self.assertTrue(button.is_visible())
         button.click()

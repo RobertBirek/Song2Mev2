@@ -66,9 +66,10 @@ class RiffRhythmTest(unittest.TestCase):
             page.route("**/api/projects/test/fragments/riff/riffs/bass", riffs)
             page.goto("http://127.0.0.1:5173/")
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_text("Zapisane fragmenty", exact=True).click()
             page.get_by_role("button", name="Fragment próbny", exact=True).click()
-            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_role("tab", name="Nuty", exact=True).click()
             expect(page.get_by_label("Czas nuty 2", exact=True)).to_have_value("1.87")
             follow = page.get_by_role("group", name="Nuty podczas odtwarzania", exact=True)
             table = page.get_by_role("table", name="Tabulatura · struna 1 jest najwyższa")
@@ -92,7 +93,9 @@ class RiffRhythmTest(unittest.TestCase):
             expect(neck.locator('[data-next="3:7"]')).to_be_visible()
             for key in ("PageUp", "ArrowRight", "ArrowRight"):
                 seek.press(key)
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
+            page.get_by_role("tab", name="Nuty", exact=True).click()
             page.get_by_role("button", name="Odtwórz", exact=True).click()
             page.wait_for_function(
                 """() => Number(document.querySelector('[aria-label="Pozycja odtwarzania"]').value) < 1.2"""
@@ -198,9 +201,10 @@ class RiffRhythmTest(unittest.TestCase):
             })
             page.reload()
             page.get_by_role("button", name="Otwórz", exact=True).first.click()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_text("Zapisane fragmenty", exact=True).click()
             page.get_by_role("button", name="Fragment próbny", exact=True).click()
-            page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+            page.get_by_role("tab", name="Nuty", exact=True).click()
             page.get_by_text("Siatka rytmiczna", exact=True).click()
             expect(length).to_have_value("1")
             expect(page.get_by_label("Początek pierwszego taktu", exact=True)).to_have_value("1.25")

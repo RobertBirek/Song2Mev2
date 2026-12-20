@@ -4,6 +4,8 @@ import type { LyricWord } from "./KaraokePanel";
 import { FollowSheet } from "./Songbook";
 import { arrange, currentIndex } from "./songbook";
 import "./stage.css";
+import { Maximize, Minus, Pause, Play, Plus, SkipBack, SkipForward, RotateCcw, X } from "lucide-react";
+import { IconButton } from "./IconButton";
 
 const tempos = [1, 0.9, 0.75, 0.6];
 const keys = Array.from({ length: 13 }, (_, i) => i - 6);
@@ -75,6 +77,7 @@ export function Stage({ concert, title, project, words, playing, position, previ
     if (!dialog.current?.open || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.target instanceof HTMLElement) {
       if (e.target.isContentEditable || e.target.closest("input, select, textarea")) return;
+      if (e.target.closest(".stage-next") && ["ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(e.key)) return;
       if (e.target.closest("button") && (e.key === " " || e.key === "Enter")) {
         if (e.repeat) e.preventDefault();
         return;
@@ -112,8 +115,8 @@ export function Stage({ concert, title, project, words, playing, position, previ
     <header>
       <h2>{position && <small>{position} · </small>}{title}</h2>
       <button aria-pressed={simple} disabled={!!busy} onClick={() => change({ simple: !simple })}>Widok uproszczony</button>
-      <button onClick={fullscreen}>Pełny ekran</button>
-      <button disabled={!!busy} onClick={exit}>Wyjdź</button>
+      <IconButton icon={Maximize} label="Pełny ekran" onClick={fullscreen} />
+      <IconButton icon={X} label="Wyjdź" hint="Wyjdź ze sceny" disabled={!!busy} onClick={exit} />
     </header>
     {!simple && <div className="stage-options">
       <label>Tempo <select aria-label="Tempo" value={tempo} disabled={playing || !!busy}
@@ -125,8 +128,8 @@ export function Stage({ concert, title, project, words, playing, position, previ
       <label>Kapodaster <select aria-label="Kapodaster" value={capo} disabled={!!busy}
         onChange={e => change({ capo: Number(e.target.value) })}>
         {frets.map(n => <option key={n} value={n}>{n || "Brak"}</option>)}</select></label>
-      <button aria-label="Zmniejsz tekst" disabled={size <= 20 || !!busy} onClick={() => change({ size: size - 4 })}>A−</button>
-      <button aria-label="Powiększ tekst" disabled={size >= 72 || !!busy} onClick={() => change({ size: size + 4 })}>A+</button>
+      <IconButton icon={Minus} label="Zmniejsz tekst" disabled={size <= 20 || !!busy} onClick={() => change({ size: size - 4 })} />
+      <IconButton icon={Plus} label="Powiększ tekst" disabled={size >= 72 || !!busy} onClick={() => change({ size: size + 4 })} />
       <label><input type="checkbox" checked={follow} disabled={!!busy} onChange={e => change({ follow: e.target.checked })} />Przewijanie</label>
       <label><input type="checkbox" checked={count} disabled={!!busy || playing} onChange={e => change({ count: e.target.checked })} />Odliczanie</label>
       {position && <label><input type="checkbox" checked={auto} disabled={!!busy} onChange={e => change({ auto: e.target.checked })} />Automatycznie dalej</label>}
@@ -146,14 +149,15 @@ export function Stage({ concert, title, project, words, playing, position, previ
           size={size} seek={seek} />}
     <footer>
       {position && <div className="stage-next" aria-live="polite">
-        {next ? <>Dalej: <strong>{next}</strong></> : "Ostatni utwór"}
+        {next ? <>Dalej: <strong tabIndex={0} title={next}>{next}</strong></> : "Ostatni utwór"}
       </div>}
       <div className="stage-transport">
-        <button className="primary" disabled={!!busy || !ready} onClick={toggle}>{playing ? "Pauza" : "Graj"}</button>
-        <button disabled={!!busy} onClick={() => seek(0)}>Od początku</button>
+        <IconButton icon={playing ? Pause : Play} label={playing ? "Pauza" : "Graj"} className="primary"
+          disabled={!!busy || !ready} onClick={toggle}>{playing ? "Pauza" : "Graj"}</IconButton>
+        <IconButton icon={RotateCcw} label="Od początku" disabled={!!busy} onClick={() => seek(0)}>Od początku</IconButton>
         {position && <>
-          <button disabled={!previous || !!busy} onClick={() => move(-1, playing)}>Poprzedni</button>
-          <button disabled={!next || !!busy} onClick={() => move(1, playing)}>Następny</button>
+          <IconButton icon={SkipBack} label="Poprzedni" disabled={!previous || !!busy} onClick={() => move(-1, playing)}>Poprzedni</IconButton>
+          <IconButton icon={SkipForward} label="Następny" disabled={!next || !!busy} onClick={() => move(1, playing)}>Następny</IconButton>
         </>}
       </div>
       {!simple && <small>Spacja: graj / pauza{position && " · Page Up / Down lub strzałki: utwór"}</small>}

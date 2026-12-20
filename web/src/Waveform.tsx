@@ -8,10 +8,13 @@ export function Waveform({ buffer, color }: Props) {
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
+    let drawnWidth = 0, drawnHeight = 0, drawnRatio = 0;
     const draw = () => {
-      const width = Math.max(1, Math.round(canvas.clientWidth));
-      const height = Math.max(1, Math.round(canvas.clientHeight));
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
       const ratio = window.devicePixelRatio || 1;
+      // Display:none reports zero, but keeps the canvas bitmap for the next visit.
+      if (!width || !height || (width === drawnWidth && height === drawnHeight && ratio === drawnRatio)) return;
       canvas.width = width * ratio;
       canvas.height = height * ratio;
       const context = canvas.getContext("2d");
@@ -33,6 +36,9 @@ export function Waveform({ buffer, color }: Props) {
         context.lineTo(x + 0.5, height / 2 + amplitude);
       }
       context.stroke();
+      drawnWidth = width;
+      drawnHeight = height;
+      drawnRatio = ratio;
     };
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);

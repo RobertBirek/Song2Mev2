@@ -34,7 +34,7 @@ function Pattern({ levels, time, rhythm, duration, close }: {
     <div>
       <button type="button" disabled={!edits.size} onClick={() => setEdits(new Map())}>Przywróć wykryte bicie</button>
       <button type="button" onClick={close}>Ukryj bicie</button></div>
-    <section aria-label="Bicie gitarowe" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+    <section aria-label="Bicie gitarowe" data-beats={beats}>
       <strong>{bar >= 0 ? `Takt ${bar + 1}` : `Przedtakt ${-bar}`} · {beats}/4 · {bpm} BPM</strong>
       {slots.map(({ i, available, stroke }, n) => {
         const beat = Math.floor(n / 2) + 1;

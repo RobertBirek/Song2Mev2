@@ -41,6 +41,9 @@ class BeatTest(unittest.TestCase):
         page.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         page.get_by_role("button", name="Otwórz", exact=True).first.click()
         page.get_by_label("Solo: Wokal").click()
+        self.mix = page.get_by_role("tab", name="Miks", exact=True)
+        self.practice = page.get_by_role("tab", name="Próba", exact=True)
+        self.practice.click()
 
     def test_snap_bar(self):
         page = self.page
@@ -76,6 +79,7 @@ class BeatTest(unittest.TestCase):
         seek(1.6)
         a.click()
         self.assertAlmostEqual(bounds()[0], 1.6, places=2)
+        self.mix.click()
         page.get_by_label("Cofnij zmianę miksu").click()
         self.assertEqual(bounds(), [1.75, 8])
 
@@ -87,7 +91,9 @@ class BeatTest(unittest.TestCase):
         page.get_by_role("button", name="Wykryj BPM").click()
         expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("100", timeout=10000)
         self.assertAlmostEqual(float(page.get_by_label("Początek taktu (s)").input_value()), 0.1, delta=0.015)
+        self.mix.click()
         self.assertEqual(page.locator(".beat-grid").count(), 4)
+        self.practice.click()
         page.get_by_role("button", name="Podwój BPM").click()
         expect(page.get_by_label("BPM utworu", exact=True)).to_have_value("200")
         expect(page.get_by_role("button", name="Podwój BPM")).to_be_disabled()
@@ -119,6 +125,7 @@ class BeatTest(unittest.TestCase):
         page = self.page
         page.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
         page.get_by_label("Transpozycja odsłuchu", exact=True).select_option("2")
+        page.get_by_role("tab", name="Eksport", exact=True).click()
         option = page.get_by_label("Eksportuj z tempem i tonacją odsłuchu")
         self.assertTrue(option.is_visible())
         option.check()
@@ -193,6 +200,7 @@ class BeatTest(unittest.TestCase):
         }]))
         page.reload(wait_until="domcontentloaded")
         page.get_by_role("button", name="Otwórz", exact=True).first.click()
+        self.practice.click()
         page.get_by_text("Rytm i metronom", exact=True).click()
         expect(page.get_by_label("Metronom", exact=True)).to_be_checked()
         expect(at).to_have_value("12")
@@ -221,10 +229,11 @@ class BeatTest(unittest.TestCase):
         expect(tempo).to_have_value("135")
         page.get_by_role("button", name="Usuń zmianę tempa 1").click()
         expect(tempo).to_have_count(0)
-        page.get_by_label("Cofnij zmianę miksu").click()
-        expect(tempo).to_have_value("135")
-        page.get_by_label("Cofnij zmianę miksu").click()
-        expect(tempo).to_have_value("120")
+        for expected in ("135", "120"):
+            self.mix.click()
+            page.get_by_label("Cofnij zmianę miksu").click()
+            self.practice.click()
+            expect(tempo).to_have_value(expected)
 
     def detect(self, data, size):
         page = self.page
@@ -236,5 +245,6 @@ class BeatTest(unittest.TestCase):
             body=(data if route.request.url.endswith("/drums") else silent).getvalue(), content_type="audio/wav"))
         page.reload(wait_until="domcontentloaded")
         page.get_by_role("button", name="Otwórz", exact=True).first.click()
+        self.practice.click()
         page.get_by_text("Rytm i metronom", exact=True).click()
         page.get_by_role("button", name="Wykryj BPM").click()

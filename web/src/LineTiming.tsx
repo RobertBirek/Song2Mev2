@@ -3,6 +3,7 @@ import type { VocalTiming } from "./audio";
 import type { LyricWord } from "./KaraokePanel";
 
 type Props = {
+  visible: boolean;
   words: LyricWord[];
   duration: number;
   startVocal: () => VocalTiming;
@@ -10,7 +11,7 @@ type Props = {
 };
 type Take = { words: LyricWord[]; lines: LyricWord[][]; clock: VocalTiming; marks: number[] };
 
-export function LineTiming({ words, duration, startVocal, onApply }: Props) {
+export function LineTiming({ visible, words, duration, startVocal, onApply }: Props) {
   const active = useRef<Take | null>(null);
   const [recorded, setRecorded] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -89,21 +90,28 @@ export function LineTiming({ words, duration, startVocal, onApply }: Props) {
   }
 
   const onSpace = useEffectEvent((event: KeyboardEvent) => {
-    if (!active.current || event.key !== " " || event.repeat || event.isComposing || event.altKey || event.ctrlKey ||
-        event.metaKey || event.target instanceof Element && event.target.closest("input, textarea, select, button, a, [contenteditable]")) return;
+    if (!active.current || event.key !== " " || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
+        event.metaKey || event.shiftKey || document.querySelector("dialog[open]") ||
+        event.target instanceof Element && event.target.closest("input, textarea, select, button, a, summary, [contenteditable]")) return;
     if (active.current.marks.length === active.current.lines.length) return;
     event.preventDefault();
-    record(event.timeStamp);
+    if (!event.repeat) record(event.timeStamp);
   });
 
   useEffect(() => {
+    if (!visible) {
+      // An unfinished take depends on the running clock. Finished marks can still be applied.
+      const take = active.current;
+      if (take && take.marks.length < take.lines.length) cancel();
+      return;
+    }
     const keydown = (event: KeyboardEvent) => onSpace(event);
-    window.addEventListener("keydown", keydown);
+    document.addEventListener("keydown", keydown);
     return () => {
-      window.removeEventListener("keydown", keydown);
+      document.removeEventListener("keydown", keydown);
       active.current?.clock.stop();
     };
-  }, []);
+  }, [visible]);
 
   const take = active.current;
   const line = recorded === null ? undefined : take?.lines[recorded];

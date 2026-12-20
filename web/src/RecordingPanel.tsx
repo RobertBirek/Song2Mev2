@@ -8,6 +8,8 @@ import { MultitrackPanel } from "./MultitrackPanel";
 import { calibrate, calibration, forgetCalibration, capture, compareTake, takeWav, type Settings, type Take } from "./takes";
 import { listTakes, readTake, saveTake, deleteTake, projectWasDeleted, ProjectDeletedError, type TakeKey } from "./takeStorage";
 import "./recording.css";
+import { Mic, Square, Trash2, X } from "lucide-react";
+import { IconButton } from "./IconButton";
 
 type Props = {
   project: string; deleted: boolean; context: AudioContext; buffers: Buffers; mix: Mix;
@@ -301,7 +303,8 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
   return <dialog ref={dialog} className="recording" aria-labelledby="record-heading"
     onCancel={e => { e.preventDefault(); dismiss(); }}>
     <header><h2 id="record-heading">Nagraj partię</h2>
-      <button disabled={phase === "saving"} aria-label="Zamknij nagrywanie" onClick={dismiss}>×</button></header>
+      <IconButton icon={X} disabled={phase === "saving"} label="Zamknij nagrywanie" onClick={dismiss} /></header>
+    <div className="take-content">
     {deleted ? <>
       <p role="alert">Projekt usunięto w innej karcie. Możesz jeszcze pobrać niezapisane podejście jako WAV.</p>
       {unsaved && take && <div className="take-row">
@@ -345,22 +348,13 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
     </div>
     <p>{part === "guitar" && !hasGuitar ? "Gitara jest częścią podkładu. Aby wyciszyć ją osobno, najpierw wydziel gitarę."
       : `Na czas nagrania wyciszymy partię: ${labels[part]}.`}</p>
-    {phase === "preparing" ? <div className="take-row"><span role="status">Przygotowywanie dźwięku…</span>
-      <button onClick={reset}>Anuluj</button></div> : phase === "recording" ?
-      <div className="take-row">
-        <button className="take-record" disabled={seconds < 0.05} onClick={() => stop.current()}>Zakończ nagrywanie</button>
-        <strong>{clock(seconds)}</strong>
-        <meter aria-label="Poziom mikrofonu" min={0} max={1} value={peak} />
-        <progress aria-label="Postęp nagrania" max={recordLength} value={seconds} />
-      </div> : <button className="take-record" disabled={busy} onClick={() => record()}>Rozpocznij nagrywanie</button>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {take && phase !== "recording" && <section>
       <h3>{labels[take.part]} · od {clock(take.start)} · {(take.samples.length / context.sampleRate).toFixed(1)} s</h3>
       <p>Tempo {Math.round(take.tempo * 100)}% · {take.semitones} półtonów · {take.calibrated ? "zmierzona" : "szacowana"} kompensacja {Math.round(take.latency * 1000)} ms</p>
       <div className="take-row">
-        {phase === "playing" ? <button className="primary" onClick={reset}>Zatrzymaj odsłuch</button>
-          : <button className="primary" disabled={busy} onClick={listen}>Odsłuchaj podejście</button>}
+        {phase !== "playing" && <button className="primary" disabled={busy} onClick={listen}>Odsłuchaj podejście</button>}
         {[false, true].map(reference => <button key={String(reference)} disabled={phase !== "playing"}
           aria-pressed={original === reference} onClick={() => {
             setOriginal(reference);
@@ -413,7 +407,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
               end: item.start + item.samples.length * item.tempo / context.sampleRate,
               gain: item.gain, pan: 0, mute: false, tone: 0, reverb: 0, compress: false }] });
           })}>Dodaj do miksu</button>
-        <button disabled={busy || stale} aria-label={`Usuń podejście: ${key[2]}`} onClick={() => {
+        <IconButton icon={Trash2} disabled={busy || stale} label={`Usuń podejście: ${key[2]}`} onClick={() => {
           if (window.confirm(`Usunąć podejście „${key[2]}” z tego urządzenia?`)) void fileAction(async () => {
             if (!currentStudio()) return;
             await deleteTake(key);
@@ -425,7 +419,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
             refresh();
             setSaved(await listTakes(project));
           });
-        }}>Usuń</button>
+        }} />
       </div>)}</section>}
     {stale && <p role="alert">Montaż zmieniono w innej karcie. Zamknij i ponownie otwórz panel nagrywania, aby wczytać aktualny miks.</p>}
     {saveFailed && <div role="alert" className="take-row">
@@ -439,5 +433,21 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
       solo={solo} preview={lane => playMix(false, lane)} stop={reset} exportMix={() => playMix(true)} record={() => record(true)} />}
     <ScoreHistory project={project} revision={revision} />
     </>}
+    </div>
+    {!deleted && <footer className="take-controls">
+      {phase === "preparing" ? <>
+        <span role="status">Przygotowywanie dźwięku…</span>
+        <button onClick={reset}>Anuluj</button>
+      </> : phase === "recording" ? <>
+        <IconButton icon={Square} className="take-record" label="Zakończ nagrywanie"
+          disabled={seconds < 0.05} onClick={() => stop.current()}>Zakończ nagrywanie</IconButton>
+        <strong>{clock(seconds)}</strong>
+        <meter aria-label="Poziom mikrofonu" min={0} max={1} value={peak} />
+        <progress aria-label="Postęp nagrania" max={recordLength} value={seconds} />
+      </> : phase === "playing" ? <IconButton icon={Square} className="primary" label="Zatrzymaj odsłuch" onClick={reset}>Zatrzymaj odsłuch</IconButton>
+        : phase === "mixing" ? <IconButton icon={Square} className="primary" label="Zatrzymaj odtwarzanie miksu" onClick={reset}>Zatrzymaj odtwarzanie miksu</IconButton>
+        : <IconButton icon={Mic} className="take-record" label="Rozpocznij nagrywanie" disabled={busy}
+            onClick={() => record()}>Rozpocznij nagrywanie</IconButton>}
+    </footer>}
   </dialog>;
 }

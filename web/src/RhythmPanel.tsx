@@ -1,4 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
+import { IconButton } from "./IconButton";
 import type { Player } from "./audio";
 import { beatTimes, detectBeat, detectTempoMap, tempoAt, type Rhythm, type TempoChange } from "./beat";
 
@@ -77,10 +79,10 @@ export function RhythmPanel({ player, time, rhythm, onChange }: Props) {
           setMessage("");
           if (target.validity.valid && target.value) onChange({ ...rhythm, bpm: target.valueAsNumber });
         }} onBlur={() => setBpm(String(rhythm.bpm))} /></label>
-      <button type="button" disabled={Math.min(...rates) < 60} onClick={() => scaleTempo(.5)}
-        aria-label="Podziel BPM przez dwa">½ BPM</button>
-      <button type="button" disabled={Math.max(...rates) > 150} onClick={() => scaleTempo(2)}
-        aria-label="Podwój BPM">2× BPM</button>
+      <IconButton disabled={Math.min(...rates) < 60} onClick={() => scaleTempo(.5)}
+        label="½ BPM · Podziel BPM przez dwa" hint="Podziel BPM przez dwa">½ BPM</IconButton>
+      <IconButton disabled={Math.max(...rates) > 150} onClick={() => scaleTempo(2)}
+        label="2× BPM · Podwój BPM" hint="Podwój BPM">2× BPM</IconButton>
       <label>Metrum utworu <select value={rhythm.beats} onChange={(e) => onChange({ ...rhythm, beats: Number(e.target.value) })}>
         {[2, 3, 4].map((n) => <option key={n} value={n}>{n}/4</option>)}
       </select></label>
@@ -119,7 +121,7 @@ export function RhythmPanel({ player, time, rhythm, onChange }: Props) {
               if (target.valueAsNumber !== change.bpm && (!target.validity.valid || !target.value ||
                 !edit(i, { ...change, bpm: target.valueAsNumber }))) target.value = String(change.bpm);
             }} /></label>
-          <button type="button" aria-label={`Usuń zmianę tempa ${i + 1}`} onClick={() => edit(i)}>Usuń</button>
+          <IconButton icon={Trash2} label={`Usuń zmianę tempa ${i + 1}`} onClick={() => edit(i)} />
         </li>)}</ol>}
     </div>
   </details>;

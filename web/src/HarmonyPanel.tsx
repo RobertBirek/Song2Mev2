@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MapPin, Trash2 } from "lucide-react";
+import { IconButton } from "./IconButton";
 import type { Buffers, TrackId } from "./audio";
 import { chordNames, guitarShape, editableChords, transpose } from "./harmony";
 import { Songbook, type SongbookControls } from "./Songbook";
@@ -211,12 +213,12 @@ export function HarmonyPanel({ projectId, edits, buffers, duration, time, semito
   return <>
     {stage && <Stage {...stage} changes={changes} ready={!!draft || !!error} error={stage.error || error}
       time={time} duration={duration} seek={seek} />}
-    {book && !editorOpen && recovery}
+    {book?.visible && recovery}
     {book && (draft ? <Songbook {...book} changes={changes} time={time} semitones={semitones} seek={seek}
       timing={timing} />
-      : <p role="status">{error || "Wczytywanie śpiewnika…"}</p>)}
+      : book.visible && <p role="status">{error || "Wczytywanie śpiewnika…"}</p>)}
     {editorOpen && <section className="karaoke-panel" aria-label="Tonacja i akordy">
-    <h3>Tonacja i akordy</h3>
+    <h2>Tonacja i akordy</h2>
     {recovery}
     <p>Analiza jest propozycją. „—” oznacza brak rozpoznanego akordu. Chwyty są podane jako progi od najgrubszej do najcieńszej struny; × oznacza strunę pomijaną.</p>
     <div className="karaoke-actions">
@@ -251,7 +253,7 @@ export function HarmonyPanel({ projectId, edits, buffers, duration, time, semito
     {!!changes.length && <details open>
       <summary>Znaczniki akordów ({changes.length})</summary>
       <div className="karaoke-editor">{changes.map((item, index) => <div className="karaoke-word-timing" key={index}>
-        <button aria-label={`Przejdź do akordu ${index + 1}`} disabled={busy || item.time < 0 || item.time >= duration} onClick={() => seek(item.time)}>▶</button>
+        <IconButton icon={MapPin} label={`Przejdź do akordu ${index + 1}`} disabled={busy || item.time < 0 || item.time >= duration} onClick={() => seek(item.time)} />
         <label>Czas <input type="number" step="0.01" min="0" max={duration} aria-label={`Czas akordu ${index + 1}`}
           value={item.time} disabled={busy} onChange={(event) => change(index, { time: Number(event.target.value) })} /></label>
         <label>Akord <select aria-label={`Akord ${index + 1}`} value={item.chord} disabled={busy}
@@ -259,8 +261,8 @@ export function HarmonyPanel({ projectId, edits, buffers, duration, time, semito
           <option value="">—</option>{editableChords.map((name) => <option key={name}>{name}</option>)}
          </select></label>
          {semitones !== 0 && <span>Odsłuch: {transpose(item.chord, semitones) || "—"}</span>}
-        <button aria-label={`Usuń akord ${index + 1}`} disabled={busy}
-          onClick={() => draft && setDraft({ ...draft, changes: changes.filter((_, i) => i !== index) })}>Usuń</button>
+        <IconButton icon={Trash2} label={`Usuń akord ${index + 1}`} disabled={busy}
+          onClick={() => draft && setDraft({ ...draft, changes: changes.filter((_, i) => i !== index) })} />
       </div>)}</div>
     </details>}
     </section>}

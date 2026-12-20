@@ -131,13 +131,15 @@ def check_browser(page, root, source, model, image, mix, refs):
     result["load_s"] = round(time.monotonic() - start, 3)
     assert page.locator("canvas.waveform").count() == 4
     button("Odtwórz").click()
-    page.wait_for_function("""() => document.querySelector('.transport input').valueAsNumber > 0.3""")
+    page.wait_for_function("""() => document.querySelector('[aria-label="Pozycja odtwarzania"]').valueAsNumber > 0.3""")
     button("Pauza").click()
+    page.get_by_role("tab", name="Eksport", exact=True).click()
     started = time.monotonic()
     with page.expect_download() as download:
-        page.get_by_role("button", name="Pobierz cały miks").click()
+        button("Pobierz cały miks").click()
     np.testing.assert_array_equal(read(download.value.path(), None), mix)
     result["export_and_check_s"] = round(time.monotonic() - started, 3)
+    page.get_by_role("tab", name="Miks", exact=True).click()
     button("Wycisz: Wokal").click()
     slider = page.get_by_label("Pozycja odtwarzania", exact=True)
     slider.fill("48")
@@ -148,6 +150,7 @@ def check_browser(page, root, source, model, image, mix, refs):
     page.get_by_text("Zapisano ustawienia miksu.").wait_for()
     saved = json.loads(store.find(project)["mix"])
     assert saved["tracks"]["vocals"]["mute"] and (saved["start"], saved["end"]) == (48, 60)
+    page.get_by_role("tab", name="Eksport", exact=True).click()
     with page.expect_download() as excerpt:
         button("Pobierz A–B").click()
     expected = mix[48 * RATE:60 * RATE] - read(folder / "vocals.wav", 12, 48)

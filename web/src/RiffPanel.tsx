@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Headphones, MapPin, Trash2, AudioLines } from "lucide-react";
+import { IconButton } from "./IconButton";
 import {
   appendWindow, exportRiffMidi, gridFor, hasOverlappingPitch, positions, riffDraftKey, riffSamples,
   soundingEnds, stringConflict, suggestPositions, validRiffNote,
@@ -26,7 +28,7 @@ type Props = {
   learning?: LearningTransport;
   projectId: string;
   fragmentId: string | null;
-  canRefine: boolean;
+  showRefinement?: () => void;
   bounds: Bounds;
   duration: number;
   draftRange?: RiffSelection;
@@ -40,9 +42,11 @@ type Props = {
   readPlayhead: () => number;
   setGuide: (guide: RiffGuide | null) => void;
   openCoach?: (instrument: RiffInstrument, notes: RiffNote[]) => void;
+  rehearsalInstrument?: RiffInstrument;
   rehearsalPhase: number | null;
   ladderTempo?: number;
   startRehearsal: (instrument: RiffInstrument, ladder?: boolean) => void;
+  visible: boolean;
   exercisePlaying: boolean;
   exerciseTempo: number;
   exerciseTracks: Mix["tracks"];
@@ -54,16 +58,20 @@ type Props = {
 };
 
 export function RiffPanel(props: Props) {
-  const [full, setFull] = useState(false);
+  const rehearsing = props.rehearsalInstrument !== undefined;
+  const [fullSelected, setFull] = useState(false);
+  const full = !rehearsing && fullSelected;
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
-  const [instrument, setInstrument] = useState<RiffInstrument>(() => {
+  const [selected, setInstrument] = useState<RiffInstrument>(() => {
+    if (props.rehearsalInstrument) return props.rehearsalInstrument;
     const preferred = props.restoredExercise?.instrument ?? props.draftRange?.editing ?? props.draftRange?.instrument;
     if (preferred === "bass" && bass) return "bass";
     return guitar ? "guitar" : "bass";
   });
+  const instrument = props.rehearsalInstrument ?? selected;
   const [restoreGuide, setRestoreGuide] = useState(
-    props.restoredExercise?.instrument === instrument && props.restoredExercise.guide,
+    rehearsing || (props.restoredExercise?.instrument === instrument && props.restoredExercise.guide),
   );
   const buffer = instrument === "guitar" ? guitar : bass;
   // A local source selects only the draft namespace. Only fragmentId enables
@@ -71,7 +79,7 @@ export function RiffPanel(props: Props) {
   const source = props.fragmentId ?? (props.draftRange?.instrument === instrument ? props.draftRange.source : null);
   const localId = riffDraftKey(props.projectId, props.bounds, instrument, full ? "full" : source);
   return <section className="karaoke-panel riff-panel" aria-label="Nuty i tabulatura">
-    <label>Instrument <select value={instrument} onChange={(event) => {
+    <label>Instrument <select disabled={rehearsing} value={instrument} onChange={(event) => {
       setRestoreGuide(false);
       const next = event.target.value as RiffInstrument;
       setInstrument(next);
@@ -80,12 +88,12 @@ export function RiffPanel(props: Props) {
       <option value="guitar" disabled={!guitar}>Gitara</option>
       <option value="bass" disabled={!bass}>Bas</option>
     </select></label>
-    <label>Zakres tabulatury <select value={full ? "full" : "fragment"}
+    <label>Zakres tabulatury <select disabled={rehearsing} value={full ? "full" : "fragment"}
       onChange={event => setFull(event.target.value === "full")}>
       <option value="fragment">Fragment A–B</option>
       <option value="full">Cały utwór</option>
     </select></label>
-    <DraftRanges key={`ranges-${localId}`} projectId={props.projectId} duration={props.duration}
+    {!rehearsing && <DraftRanges key={`ranges-${localId}`} projectId={props.projectId} duration={props.duration}
       drafts={props.drafts} buffers={props.buffers}
       current={props.fragmentId ? "" : localId}
       selectDraftRange={range => {
@@ -93,9 +101,12 @@ export function RiffPanel(props: Props) {
         setRestoreGuide(false);
         setInstrument(range.instrument);
         props.selectDraftRange(range);
-      }} />
+      }} />}
     {!guitar && <p>Do analizy gitary potrzebna jest osobna ścieżka.{" "}
-      {props.canRefine && <a href="#refinement">Przejdź do wydzielania gitary</a>}</p>}
+      {props.showRefinement && <a href="#refinement" onClick={event => {
+        event.preventDefault();
+        props.showRefinement?.();
+      }}>Przejdź do wydzielania gitary</a>}</p>}
     {buffer && <RiffEditor key={localId} {...props} full={full} source={source}
       bounds={full ? { start: 0, end: buffer.duration } : props.bounds}
       fragmentId={full ? null : props.fragmentId}
@@ -127,7 +138,7 @@ function DraftRanges({ projectId, duration, drafts, current, buffers, selectDraf
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
-  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning, full, source }:
+  visible, restoredExercise, rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning, full, source }:
   Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean; full: boolean; source: string | null }) {
   const { start, end } = bounds;
   const fragment = full ? "full" : source;
@@ -137,7 +148,9 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   const [draft, setDraft] = useState<RiffDraft>(() => drafts.get(draftKey)?.value ?? { notes: [] });
   const { notes, rhythm } = draft;
   const [comparedNote, setComparedNote] = useState<RiffNote | null>(null);
-  const [guideEnabled, setGuideEnabled] = useState(restoreGuide);
+  const [guideSelected, setGuideEnabled] = useState(restoreGuide);
+  const rehearsing = rehearsalPhase !== null;
+  const guideEnabled = rehearsing || guideSelected;
   const [learn, setLearn] = useState(false);
   const [busy, setBusy] = useState(false);
   const path = full ? `/api/projects/${projectId}/tabs/${instrument}` :
@@ -155,7 +168,9 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   const [message, setMessage] = useState("");
   const workerRef = useRef<Worker | null>(null);
   const active = useRef(false);
-  const hasPracticed = useRef(false);
+  // The daily plan starts playback before mounting the editor.
+  const wasPlaying = useRef(exercisePlaying);
+  const hasPracticed = useRef(exercisePlaying && visible && restoredExercise?.instrument === instrument);
   const rangeValid = full || (bounds.end - bounds.start >= 0.05 && bounds.end - bounds.start <= 30.000001);
   const invalid = useMemo(() => notes.find(note => !validRiffNote(note, { start, end }, instrument)
     || note.duration > 30), [notes, start, end, instrument]);
@@ -202,7 +217,10 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   }, [guideEnabled, hasGuide, setGuide, start, end, timeline]);
 
   useEffect(() => {
-    if (exercisePlaying && looping) hasPracticed.current = true;
+    // Opening the tab during playback must not replace the last exercise.
+    const startedHere = visible && exercisePlaying && !wasPlaying.current;
+    wasPlaying.current = exercisePlaying;
+    if (looping && (startedHere || rehearsing)) hasPracticed.current = true;
     if (!fragmentId || readState !== "ready" || !rangeValid || !looping || !hasPracticed.current) return;
     const tracks = Object.entries(exerciseTracks);
     rememberExercise(projectId, fragmentId, {
@@ -212,7 +230,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       solo: tracks.filter(([, track]) => track?.solo).map(([id]) => id),
       guide: guideEnabled && hasGuide,
     });
-  }, [exercisePlaying, exerciseTempo, exerciseTracks, fragmentId, guideEnabled, hasGuide,
+  }, [visible, exercisePlaying, rehearsing, exerciseTempo, exerciseTracks, fragmentId, guideEnabled, hasGuide,
     instrument, readState, looping, projectId, rangeValid, rememberExercise]);
 
   useEffect(() => {
@@ -365,7 +383,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
     {!rangeValid && <p>Zaznacz fragment A–B o długości do 30 sekund.</p>}
     {!full && !fragmentId && (source
       ? <p>To lokalny zakres A–B ze szkicu fragmentu {source.slice(0, 8)}. Wybranie lub zapisanie innego fragmentu nie przeniesie do niego nut.</p>
-      : <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w sekcji „Zapisane fragmenty”.</p>)}
+      : <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w zakładce „Próba” w sekcji „Zapisane fragmenty”.</p>)}
     {progress > 0 && <div>
       <progress value={progress - 1} max={Math.ceil(end / 24)} aria-label="Postęp analizy" />
       <span> Odcinek {progress} z {Math.ceil(end / 24)} </span>
@@ -405,7 +423,8 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         <strong>Teraz: {current ? full ? sounding.map(fingeringLabel).join(" / ") : fingeringLabel(current) : "pauza"}</strong>
         <span>{wraps ? "Po powrocie do A" : "Następna"}: {next ? fingeringLabel(next) : "—"}</span>
         <Fretboard instrument={instrument} highest={highest} current={current} sounding={full ? sounding : undefined} next={next} />
-        {!full && <label><input type="checkbox" checked={guideEnabled} onChange={(event) => setGuideEnabled(event.target.checked)} />
+        {!full && <label><input type="checkbox" checked={guideEnabled} disabled={rehearsalPhase !== null}
+          onChange={(event) => setGuideEnabled(event.target.checked)} />
           Odtwarzaj nuty z tabulatury</label>}
         {guideEnabled && <small>Aby ćwiczyć z samą tabulaturą i podkładem, wycisz oryginalną partię przyciskiem M.</small>}
         {looping && guideEnabled && <div>
@@ -464,19 +483,19 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
                 if (fret >= 0 && fret <= 24) update(index, { fret, pitch: note.pitch + fret - note.fret! });
               }} /></td>
             <td>
-              <button type="button" aria-label={`Przejdź do nuty ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
-                onClick={() => seek(note.time, full)}>Przejdź</button>
-              <button type="button" aria-label={`Odsłuchaj nutę ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
-                onClick={() => listen(instrument, note)}>Odsłuchaj</button>
-              <button type="button" aria-label={`Porównaj wysokość nuty ${number}`} aria-expanded={comparedNote === note}
+              <IconButton icon={MapPin} label={`Przejdź do nuty ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
+                onClick={() => seek(note.time, full)} />
+              <IconButton icon={Headphones} label={`Odsłuchaj nutę ${number}`} disabled={!validRiffNote(note, bounds, instrument)}
+                onClick={() => listen(instrument, note)} />
+              <IconButton icon={AudioLines} label={`Porównaj wysokość nuty ${number}`} aria-expanded={comparedNote === note}
                 disabled={!validRiffNote(note, bounds, instrument)}
-                onClick={() => setComparedNote(comparedNote === note ? null : note)}>Porównaj</button>
-              <button type="button" aria-label={`Usuń nutę ${number}`}
+                onClick={() => setComparedNote(comparedNote === note ? null : note)}>Porównaj</IconButton>
+              <IconButton icon={Trash2} label={`Usuń nutę ${number}`}
                 onClick={() => {
                   edit({ notes: notes.filter((_, i) => i !== index),
                     rhythm: rhythm && { ...rhythm, corrections: rhythm.corrections.filter((_, i) => i !== index) } });
                   setMessage("");
-                }}>Usuń</button>
+                }} />
             </td>
           </tr>
             {comparedNote === note && <PitchComparison note={note} number={number} instrument={instrument}

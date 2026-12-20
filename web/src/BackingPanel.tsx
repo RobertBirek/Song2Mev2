@@ -48,7 +48,7 @@ export function BackingPanel({ download }: Props) {
   }
 
   return <section className="preview-card">
-    <h3>Zagraj moje akordy</h3>
+    <h2>Zagraj moje akordy</h2>
     <p>Wpisz po jednym akordzie na takt. Song2Me przygotuje ścieżki akordów i basu w zadanym tempie.
       Plik MIDI otworzysz w odtwarzaczu lub edytorze muzycznym.</p>
     <form className="practice-tempo" onSubmit={(event) => {

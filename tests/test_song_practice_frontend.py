@@ -28,6 +28,7 @@ class SongPracticeTest(unittest.TestCase):
             page.route("**/stems/*", lambda r: r.fulfill(body=audio([2000, 8500, 2000]), content_type="audio/wav"))
             page.goto("http://127.0.0.1:5173/")
             page.get_by_role("button", name="Otwórz", exact=True).click()
+            page.get_by_role("tab", name="Próba", exact=True).click()
             page.get_by_text("Części utworu", exact=True).click()
             page.get_by_role("button", name="Rozpoznaj części").click()
             start = page.get_by_role("button", name="Ćwicz cały utwór")
@@ -81,6 +82,7 @@ class PracticeTabsTest(unittest.TestCase):
         }))
         page.goto("http://127.0.0.1:5173/")
         page.get_by_role("button", name="Otwórz", exact=True).click()
+        page.get_by_role("tab", name="Próba", exact=True).click()
         page.get_by_text("Części utworu", exact=True).click()
         page.get_by_role("button", name="Rozpoznaj części").click()
         self.start = page.get_by_role("button", name="Ćwicz cały utwór")
@@ -195,11 +197,12 @@ class PracticeTabsTest(unittest.TestCase):
         ]}))
         page.get_by_text("Zapisane fragmenty", exact=True).click()
         page.get_by_role("button", name="Solo", exact=True).click()
-        page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
         for mode in ("A–B", "song"):
             if mode == "A–B":
+                page.get_by_role("tab", name="Nuty", exact=True).click()
                 page.get_by_role("button", name="Tryb nauki", exact=True).click()
             else:
+                page.get_by_role("tab", name="Próba", exact=True).click()
                 self.start_paused("guitar")
             with self.subTest(mode=mode):
                 slider = self.view.get_by_label("Pozycja w ćwiczeniu")
@@ -277,16 +280,19 @@ class PracticeTabsTest(unittest.TestCase):
             return out.stream;
           };
         }""")
-        page.get_by_role("button", name="Śpiewnik", exact=True).click()
-        page.get_by_role("button", name="Nuty i tabulatura", exact=True).click()
+        page.get_by_role("tab", name="Nuty", exact=True).click()
         page.get_by_role("button", name="Dodaj nutę").click()
         coach = page.get_by_role("button", name="Trener riffu", exact=True)
+        text = page.get_by_role("tab", name="Tekst", exact=True)
+        text.click()
+        page.get_by_role("button", name="Śpiewnik", exact=True).click()
         for source in ("stroik", "trenera akordów"):
-            for button, name in ((coach, "Trener riffu"), (self.start, "Tryb nauki")):
+            for tab, button, name in (("Nuty", coach, "Trener riffu"), ("Próba", self.start, "Tryb nauki")):
                 with self.subTest(source=source, dialog=name):
                     enable = page.get_by_role("button", name=f"Włącz {source}", exact=True)
                     enable.click()
                     page.wait_for_function("window.streams.at(-1)?.getTracks().every(t => t.readyState === 'live')")
+                    page.get_by_role("tab", name=tab, exact=True).click()
                     button.click()
                     dialog = page.get_by_role("dialog", name=name)
                     expect(dialog).to_be_visible()
@@ -296,6 +302,7 @@ class PracticeTabsTest(unittest.TestCase):
                     finally:
                         page.keyboard.press("Escape")
                         expect(dialog).to_have_count(0)
+                        text.click()
                         # Clean up a still-live stream if the regression returns.
                         stop = page.get_by_role("button", name=f"Wyłącz {source}", exact=True)
                         if stop.is_visible():

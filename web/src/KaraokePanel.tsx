@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { VocalTiming } from "./audio";
 import { LineTiming } from "./LineTiming";
+import { Headphones, MonitorPlay, Save } from "lucide-react";
+import { IconButton } from "./IconButton";
 import { alignVocals } from "./musicTiming";
 import { DraftNotice } from "./DraftNotice";
 import type { ProjectDraft } from "./useProjectDrafts";
@@ -8,6 +10,7 @@ import type { ProjectDraft } from "./useProjectDrafts";
 export type LyricWord = { text: string; start: number; end: number; line: number };
 type Job = { status: string; error: string | null; result: { words: LyricWord[] } | null };
 type Props = {
+  visible: boolean;
   vocals?: AudioBuffer;
   projectId: string;
   words: LyricWord[];
@@ -59,12 +62,12 @@ const WordRows = memo(function WordRows({ words, offset, different, edit, listen
       <label>Początek<input aria-label={`Początek ${index + 1}`} type="number" step="0.01" min="0" value={word.start} onChange={(event) => edit(index, { start: Number(event.target.value) })} /></label>
       <label>Koniec<input aria-label={`Koniec ${index + 1}`} type="number" step="0.01" min="0" value={word.end} onChange={(event) => edit(index, { end: Number(event.target.value) })} /></label>
       <label>Wers<input aria-label={`Wers ${index + 1}`} type="number" step="1" min="0" value={word.line} onChange={(event) => edit(index, { line: Number(event.target.value) })} /></label>
-      <button type="button" aria-label={`Odsłuchaj słowo ${index + 1}`} onClick={() => listen(index)}>Odsłuchaj</button>
+      <IconButton icon={Headphones} label={`Odsłuchaj słowo ${index + 1}`} onClick={() => listen(index)} />
     </div>;
   })}</div>;
 });
 
-export function KaraokePanel({ projectId, words, edits, onSaved, duration, previewVocal, startVocalTiming, openDisplay, request, vocals }: Props) {
+export function KaraokePanel({ projectId, words, edits, onSaved, duration, previewVocal, startVocalTiming, openDisplay, request, vocals, visible }: Props) {
   const [proposal, setProposal] = useState<{ source: LyricWord[]; adjusted: LyricWord[]; offset: number } | null>(null);
   const adjusted = proposal?.source === words ? proposal.adjusted : null;
   const corrections = useMemo(() => adjusted?.flatMap((word, i) => word === words[i] ? [] : [i]) ?? [], [adjusted, words]);
@@ -88,6 +91,7 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
   const comparison = useMemo(() => compareWords(words, referenceWords), [words, referenceWords]);
 
   useEffect(() => {
+    if (!visible) return;
     let active = true;
     const fetchJob = async () => {
       try {
@@ -100,7 +104,7 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
     void fetchJob();
     const timer = window.setInterval(() => void fetchJob(), 3000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [projectId, request]);
+  }, [projectId, request, visible]);
 
   async function run(task: () => Promise<void>) {
     setBusy(true); setError(""); setMessage(""); setConfirmed(null);
@@ -145,8 +149,8 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
 
   return <section className="karaoke-panel" aria-label="Panel karaoke">
     <div className="karaoke-header">
-      <div><span className="section-label">TEKST I EKRAN PUBLICZNOŚCI</span><h3>Karaoke</h3></div>
-      <button type="button" className="primary" onClick={openDisplay}>Otwórz ekran karaoke</button>
+      <div><span className="section-label">TEKST I EKRAN PUBLICZNOŚCI</span><h2>Karaoke</h2></div>
+      <IconButton icon={MonitorPlay} label="Otwórz ekran karaoke" className="primary" onClick={openDisplay}>Otwórz ekran karaoke</IconButton>
     </div>
     <DraftNotice {...edits.recovery} disabled={busy} restore={draft => {
       edits.recovery.restore(draft);
@@ -164,13 +168,13 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
         if (edits.recovery.current && !window.confirm("Zastąpić bieżący szkic tekstu i jego lokalną kopię propozycją transkrypcji?")) return;
         setWords(job.result!.words); showPage(0); setMessage("Wczytano propozycję. Sprawdź ją przed zapisaniem.");
       }}>Wczytaj propozycję</button>}
-      <button type="button" disabled={busy || !words.length} onClick={() => void run(async () => {
+      <IconButton icon={Save} label="Zapisz tekst" disabled={busy || !words.length} onClick={() => void run(async () => {
         await edits.save(words, async () => {
           await request(`/api/projects/${projectId}/lyrics`, { method: "PUT", headers: { ...mutation, "Content-Type": "application/json" }, body: JSON.stringify({ words }) });
           onSaved(projectId, words);
         });
         setConfirmed(words);
-      })}>Zapisz tekst</button>
+      })}>Zapisz tekst</IconButton>
       {words.length > 0 && <a href={`/api/projects/${projectId}/lyrics.lrc`} download>Pobierz zapisany Enhanced LRC</a>}
     </div>
     {(job?.status === "queued" || job?.status === "running") && <p role="status">{job.status === "queued" ? "Tekst czeka w kolejce." : "Trwa transkrypcja wokalu."}</p>}
@@ -207,7 +211,7 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
         <button onClick={() => setProposal(null)}>Odrzuć propozycje</button>
       </> : <span role="status">Brak pewnych zmian czasu.</span>)}
     </div>}
-    {!!words.length && <LineTiming words={words} duration={duration} startVocal={startVocalTiming}
+    {!!words.length && <LineTiming visible={visible} words={words} duration={duration} startVocal={startVocalTiming}
       onApply={(adjusted) => {
         setWords(adjusted);
         setMessage("Zastosowano czasy wersów. Sprawdź tekst i zapisz zmiany.");

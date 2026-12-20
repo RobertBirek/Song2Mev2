@@ -37,7 +37,8 @@ class LargeProjectTest(unittest.TestCase):
             for i in range(5000)]}
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        text = p.get_by_role("tab", name="Tekst", exact=True)
+        text.click()
         rows = p.locator(".karaoke-word-row")
         rows.first.wait_for(timeout=30000)
         self.assertEqual(rows.count(), 50)
@@ -46,6 +47,11 @@ class LargeProjectTest(unittest.TestCase):
         last = p.get_by_label("Słowo 5000", exact=True)
         expect(last).to_have_value("raz4999")
         last.fill("Koniec")
+        p.get_by_role("tab", name="Miks", exact=True).click()
+        expect(last).to_be_hidden()
+        text.click()
+        expect(last).to_be_visible()
+        expect(last).to_have_value("Koniec")
         with p.expect_request("**/api/projects/one/lyrics") as put:
             p.get_by_role("button", name="Zapisz tekst", exact=True).click()
         words = put.value.post_data_json["words"]
@@ -56,7 +62,7 @@ class LargeProjectTest(unittest.TestCase):
         self.song["lyrics"] = {"words": [{"line": 0, "text": "Dawne", "start": 0, "end": 1}]}
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
-        p.get_by_role("button", name="Karaoke", exact=True).click()
+        p.get_by_role("tab", name="Tekst", exact=True).click()
         field = p.get_by_label("Słowo 1", exact=True)
         expect(field).to_have_value("Dawne")
         for value, expected in [("Pierwsza zmiana", "Pierwsza zmiana"), ("Druga zmiana", "Szkic")]:
@@ -107,6 +113,7 @@ class LargeProjectTest(unittest.TestCase):
                     return copy.scrollWidth <= copy.clientWidth && (rect.right <= other.left || rect.bottom <= other.top);
                 }"""))
         load.click()
+        p.get_by_role("tab", name="Eksport", exact=True).click()
         p.get_by_label("Eksportuj z tempem i tonacją odsłuchu").check()
         expect(p.get_by_text("dodatkowej pamięci", exact=False)).to_be_visible(timeout=2000)
 
@@ -117,12 +124,16 @@ class LargeProjectTest(unittest.TestCase):
         p.get_by_role("button", name="Otwórz tylko A", exact=True).first.click(timeout=4000)
         p.locator("#gain-a_vocals").fill("0.4")
         self.assertEqual(self.requests, [(f"a_{stem}", "16") for stem in ("vocals", "bass", "drums", "other")])
-        expect(p.locator(".stem-archive")).to_have_attribute("href", "/api/projects/one/stems.zip?layout=16")
+        p.get_by_role("tab", name="Eksport", exact=True).click()
+        p.get_by_text("Pobierz osobne ścieżki", exact=False).click()
+        archive = p.get_by_role("link", name="Wszystkie w ZIP", exact=True)
+        expect(archive).to_have_attribute("href", "/api/projects/one/stems.zip?layout=16")
         with p.expect_request("**/api/projects/one/mix") as put:
             p.get_by_role("button", name="Zapisz miks").click()
         tracks = put.value.post_data_json["tracks"]
         self.assertEqual(len(tracks), 16)
         self.assertTrue(tracks["b_guitar"]["mute"])
+        p.get_by_role("tab", name="Miks", exact=True).click()
         p.get_by_role("button", name="Wczytaj grupy B i C").click()
         expect(p.locator("#gain-c_other")).to_be_visible()
         self.assertEqual(len(self.requests), 16)
@@ -169,28 +180,35 @@ class LargeProjectTest(unittest.TestCase):
         pending = []
         p.route("**/api/projects/one/lyrics", lambda r: pending.append(r), times=1)
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+        text = p.get_by_role("tab", name="Tekst", exact=True)
+        mix = p.get_by_role("tab", name="Miks", exact=True)
         karaoke = p.get_by_role("button", name="Karaoke", exact=True)
         field = p.get_by_label("Słowo 1", exact=True)
         save = p.get_by_role("button", name="Zapisz tekst", exact=True)
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
-        karaoke.click()
+        text.click()
         field.fill("Zapisane")
         with p.expect_request("**/api/projects/one/lyrics"):
             save.click()
         field.fill("Nowsza wersja")
         karaoke.click()
+        expect(field).to_have_count(0)
         karaoke.click()
+        expect(field).to_have_value("Nowsza wersja")
         expect(save).to_be_disabled()
         p.get_by_role("button", name="Projekty", exact=True).click()
+        expect(field).to_have_count(0)
         p.get_by_role("button", name="Otwórz", exact=True).click()
-        karaoke.click()
+        expect(mix).to_have_attribute("aria-selected", "true")
+        text.click()
         expect(field).to_have_value("two")
         with p.expect_response("**/api/projects/one/lyrics"):
             pending.pop().fulfill(status=204)
         expect(field).to_have_value("two")
         p.get_by_role("button", name="Projekty", exact=True).click()
         p.get_by_role("button", name="Otwórz", exact=True).click()
-        karaoke.click()
+        expect(mix).to_have_attribute("aria-selected", "true")
+        text.click()
         expect(field).to_have_value("Nowsza wersja")
         expect(save).to_be_enabled()
         expect(p.get_by_text("Niezapisane zmiany tekstu.", exact=True)).to_be_visible()
@@ -218,6 +236,7 @@ class LargeProjectTest(unittest.TestCase):
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         p.get_by_role("button", name="Otwórz", exact=True).first.click()
         p.locator("#gain-vocals").wait_for()
+        p.get_by_role("tab", name="Eksport", exact=True).click()
         # Force a yield between each block and stop at the first opportunity.
         p.evaluate("""() => {
             let clock = 0;
@@ -233,7 +252,7 @@ class LargeProjectTest(unittest.TestCase):
             window.downloads = 0;
             HTMLAnchorElement.prototype.click = () => window.downloads++;
         }""")
-        p.get_by_text("Pobierz cały miks", exact=False).click()
+        p.get_by_role("button", name="Pobierz cały miks", exact=True).click()
         expect(p.get_by_text("Anulowano eksport.", exact=True)).to_be_visible(timeout=3000)
         self.assertEqual(p.evaluate("window.downloads"), 0)
         self.assertLess(p.evaluate("window.blocks"), 12)

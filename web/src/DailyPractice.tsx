@@ -84,7 +84,7 @@ export function DailyPractice({ projects, request, start }: Props) {
     return () => controller.abort();
   }, [ready, request, resultsVersion]);
   return <section className="daily" aria-label="Plan na 15 minut">
-    <h3>Plan na 15 minut</h3>
+    <h2>Plan na 15 minut</h2>
     {incomplete && <p>Nie udało się pobrać części fragmentów.</p>}
     {!blocks ? <p>Wczytywanie prób…</p> : !blocks.length ?
       <p>Wybierz zapisany fragment w studiu i nagraj próbę w panelu „Trener riffu”. Plan korzysta z wyników w tej przeglądarce.</p>
@@ -95,7 +95,7 @@ export function DailyPractice({ projects, request, start }: Props) {
           const last = block.results[0];
           return <article key={`${block.project}:${block.fragment.id}:${block.instrument}`} data-seconds={block.seconds}>
             <small>{block.title} · {block.instrument === "bass" ? "Bas" : "Gitara"}</small>
-            <h4>{block.fragment.name} · {Math.floor(block.seconds / 60)} min {block.seconds % 60 ? "30 s" : ""}</h4>
+            <h3>{block.fragment.name} · {Math.floor(block.seconds / 60)} min {block.seconds % 60 ? "30 s" : ""}</h3>
             <Trend results={block.results} />
             <strong>{last.pitch < last.rhythm ? "Popracuj nad wysokością dźwięków. Zagraj każdą nutę osobno."
               : last.rhythm < last.pitch ? "Popracuj nad rytmem. Wystukaj wejścia przed zagraniem partii."

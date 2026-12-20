@@ -10,7 +10,14 @@
 .recording button{max-width:100%;overflow-wrap:anywhere}
 .recording input,.recording select{max-width:100%;background:#121927;border:1px solid var(--line);color:inherit;padding:8px;border-radius:6px;accent-color:var(--teal)}
 .recording .take-record{color:#ffb4ad;border-color:#a65760}
-.recording .take-record::before{content:"";display:inline-block;width:10px;height:10px;background:#fa867e;border-radius:50%;margin-right:8px}
+.recording[open]{overflow:auto;overscroll-behavior:contain}
+.recording[open]:has(> .take-content){display:flex;flex-direction:column;overflow:hidden;padding-block:10px}
+.recording .take-content{overflow:auto;overscroll-behavior:contain;padding:5px;scroll-padding-block:8px}
+.recording header,.recording .take-controls{flex:none}
+.recording .take-controls{border-top:1px solid var(--line);display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;padding-top:8px}
+.recording .take-controls meter{flex:1;min-width:40px}
+.recording .take-controls progress{height:8px}
+.recording .take-record:not(.icon-button)::before{content:"";display:inline-block;width:10px;height:10px;background:#fa867e;border-radius:50%;margin-right:8px}
 .recording [aria-pressed=true]{border-color:var(--teal);color:var(--teal);opacity:1}
 .recording [role=alert]{color:#ffb4ad}
 .recording progress{width:100%;accent-color:var(--teal)}

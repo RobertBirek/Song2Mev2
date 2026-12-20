@@ -56,3 +56,18 @@ dialog.stage {
   .stage-transport {width:100%;grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
   .stage[data-simple=true] .stage-transport button {min-height:60px}
 }
+@media(max-height:550px) and (orientation:landscape) {
+  dialog.stage[open] {gap:4px;padding:6px 12px}
+  .stage header {flex-wrap:nowrap}
+  .stage header button {flex:none}
+  .stage h2 {flex:1}
+  .stage-options {flex-wrap:nowrap;overflow-x:auto;gap:8px;scroll-padding:6px}
+  .stage-options label {flex:none;flex-wrap:nowrap}
+  .stage .sheet-lines {min-height:0}
+  .stage .stage-next {font-size:.86rem}
+  .stage-next strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stage footer {padding-top:4px;gap:4px}
+  .stage-transport {width:100%;grid-auto-flow:column;grid-template-columns:none;gap:5px}
+  .stage[data-simple=true] .stage-transport button {font-size:.9rem;min-height:48px}
+  .stage > p {margin:0;overflow:auto}
+}
