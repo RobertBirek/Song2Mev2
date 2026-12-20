@@ -33,7 +33,10 @@ def open_delayed_loop(page, *, playing=False, previous_project=False):
       ]));
       const addModule = AudioWorklet.prototype.addModule;
       AudioWorklet.prototype.addModule = async function(...args) {
-        await new Promise(resolve => window.resumeAudioInit = resolve);
+        await new Promise((resolve, reject) => {
+          window.resumeAudioInit = resolve;
+          window.failAudioInit = () => reject(new Error("Błąd modułu tempa"));
+        });
         return addModule.apply(this, args);
       };
     """)
@@ -174,6 +177,26 @@ class DailyPracticeTest(unittest.TestCase):
             expect(title).to_be_visible()
             expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_enabled()
             expect(page.get_by_role("button", name="↻ A–B")).to_have_attribute("aria-pressed", "false")
+            browser.close()
+
+    def test_tempo_failure_is_shown_only_for_an_active_exercise(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for cancelled in (False, True):
+                with self.subTest(cancelled=cancelled):
+                    page = browser.new_page()
+                    open_delayed_loop(page)
+                    if cancelled:
+                        page.get_by_role("button", name="Anuluj przygotowanie ćwiczenia").click()
+                    page.evaluate("window.failAudioInit()")
+                    expect(page.get_by_label("Tempo ćwiczeń", exact=True)).to_be_enabled()
+                    expect(page.get_by_role("button", name="Odtwórz", exact=True)).to_be_enabled()
+                    alert = page.get_by_role("alert")
+                    if cancelled:
+                        expect(alert).to_have_count(0)
+                    else:
+                        expect(alert).to_contain_text("Błąd modułu tempa")
+                    page.close()
             browser.close()
 
     def test_leaving_during_tempo_preparation_cancels_loop_start(self):

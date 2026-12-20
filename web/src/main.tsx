@@ -470,9 +470,15 @@ function App() {
     pendingPractice.current = start;
     setBusy(blockBusy);
     start.signal.onabort = () => setBusy("Anulowanie ćwiczenia…");
-    const correction = await player.prepareTempo(tempo, semitones).finally(() => {
+    let correction;
+    try {
+      correction = await player.prepareTempo(tempo, semitones);
+    } catch (problem) {
+      if (start.signal.aborted || engine.current !== player) return;
+      throw problem;
+    } finally {
       if (pendingPractice.current === start) pendingPractice.current = null;
-    });
+    }
     if (start.signal.aborted || engine.current !== player) {
       correction?.node.port.close();
       return;
