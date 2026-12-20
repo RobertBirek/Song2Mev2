@@ -18,8 +18,14 @@
 .multitrack legend,.multitrack summary{max-width:100%;overflow-wrap:anywhere}
 .multitrack legend{color:var(--teal);font-weight:600;padding:0 6px}
 .multitrack summary{cursor:pointer;padding:8px 0;font-size:.88rem}
-.lane-time{position:relative;height:7px;background:#30394a;border-radius:4px;overflow:hidden}
+.lane-time{position:relative;height:9px;background:var(--line);border-radius:4px;overflow:hidden}
 .lane-time i{position:absolute;height:100%;background:var(--teal)}
+.lane-time i:first-child{opacity:.28}
+.lane-cut{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:10px;align-items:end;margin-top:12px}
+.recording .lane-cut label{gap:4px}
+.lane-cut input{min-width:0;width:100%;font-variant-numeric:tabular-nums;min-height:42px}
+.recording .lane-cut input[aria-invalid=true]{border-color:#ffb4ad}
+@media(max-width:520px){.lane-cut{grid-template-columns:repeat(2,minmax(0,1fr))}.lane-cut button{grid-column:1/-1}}
 .lane-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px 24px}
 .lane-controls label{justify-content:space-between}
 .lane-controls input{width:100%;margin:0}

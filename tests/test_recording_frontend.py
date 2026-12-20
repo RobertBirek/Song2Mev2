@@ -82,28 +82,30 @@ class RecordingTest(unittest.TestCase):
         p.reload()
         expect(p.locator("audio")).to_have_count(0)
 
-    def studio(self):
+    def studio(self, takes=None):
         p = self.page
         self.panel.get_by_label("Zamknij nagrywanie").click()
-        p.evaluate("""() => new Promise((resolve,reject) => {
+        takes = takes or [
+            ["Głos", "vocals", 1, 1, 0, 440, 100], ["Rytm", "guitar", 2, .75, 2, 330*2**(2/12), 0],
+        ]
+        p.evaluate("""takes => new Promise((resolve,reject) => {
           const req=indexedDB.open('song2me-takes');
           req.onerror=()=>reject(req.error);
           req.onsuccess=()=>{
             const db=req.result, tx=db.transaction('takes','readwrite');
-            for(const [name,part,start,tempo,semitones,hz,shift] of [
-              ['Głos','vocals',1,1,0,440,100], ['Rytm','guitar',2,0.75,2,330*2**(2/12),0]
-            ]){
-              const samples=Float32Array.from({length:44100/tempo},(_,i)=>0.22*Math.sin(2*Math.PI*hz*i/44100));
+            for(const [name,part,start,tempo,semitones,hz,shift,level=.22,spike] of takes){
+              const samples=Float32Array.from({length:44100/tempo},(_,i)=>level*Math.sin(2*Math.PI*hz*i/44100));
+              if (spike !== undefined) samples[spike] = .98;
               tx.objectStore('takes').add({name,part,start,end:start+1,tempo,semitones,samples,shift,gain:1,latency:0},
                 ['test',name,name]);
             }
             tx.oncomplete=()=>{db.close();resolve()};tx.onabort=reject;
           }
-        })""")
+        })""", takes)
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
         d = self.panel
         d.get_by_role("button", name="Głos", exact=True).wait_for()
-        for name in ["Głos", "Rytm"]:
+        for name, *_ in takes:
             add = d.get_by_role("button", name=f"Dodaj do miksu: {name}")
             self.assertTrue(add.is_visible())
             add.click()
@@ -534,6 +536,312 @@ class RecordingTest(unittest.TestCase):
             n = output.getnframes()
             pcm = struct.unpack(f"<{2*n}h", output.readframes(n))
         return pcm[::2], pcm[1::2]
+
+    def split_takes(self, takes):
+        studio = self.studio(takes)
+        self.panel.get_by_label("Zakres nagrania").select_option("fragment")
+        studio.get_by_label("Dodaj podkład").uncheck()
+        studio.get_by_label("Panorama: Głos").fill("-1")
+        studio.get_by_label("Panorama: Rytm").fill("1")
+        return studio
+
+    def test_studio_cuts_shifted_takes_in_song_time_and_resets_after_reload(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 137], ["Rytm", "vocals", 1, 1, 0, 330, -73],
+        ])
+        before = self.export_studio(s)
+        self.assertEqual(len(before[0]), 88200)
+        self.assertFalse(any(before[0][:6042]))
+        self.assertFalse(any(before[1][40881:]))
+        s.get_by_label("Początek (s): Głos").fill("1.25")
+        s.get_by_label("Koniec (s): Głos").fill("1.5")
+        s.get_by_label("Początek (s): Rytm").fill("1.5")
+        s.get_by_label("Koniec (s): Rytm").fill("1.85")
+        s.get_by_label("Koniec (s): Rytm").press("Enter")
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        after = self.export_studio(s)
+        expect(s.get_by_text("0:01,25 – 0:01,5", exact=True)).to_be_visible()
+        for raw, cut, start, end in [(before[0], after[0], 11025, 22050), (before[1], after[1], 22050, 37485)]:
+            self.assertGreater(max(raw[:start]), 6000)
+            self.assertGreater(max(raw[end:]), 6000)
+            self.assertFalse(any(cut[:start]))
+            self.assertFalse(any(cut[end:]))
+            self.assertGreater(max(cut[start:end]), 6000)
+            self.assertLessEqual(max(abs(x-y) for x, y in zip(cut[start:end], raw[start:end])), 1)
+        for name in ["Głos", "Rytm"]:
+            s.get_by_role("button", name=f"Cofnij cięcie: {name}").click()
+        self.assertTrue(self.export_studio(s) == before)
+
+    def test_studio_intersects_saved_cuts_with_ab_and_stretches_preview_export_and_overdub(self):
+        p, d = self.page, self.panel
+        s = self.split_takes([
+            ["Głos", "vocals", .75, 1, 0, 440, 0], ["Rytm", "vocals", 2.5, .75, 0, 330, 0],
+        ])
+        d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_label("Tempo ćwiczeń", exact=True).select_option("0.75")
+        p.evaluate("""() => {
+          const key = "song2me-studio:test", studio = JSON.parse(localStorage.getItem(key));
+          studio.lanes[0].trim = {start: .9, end: 1.375};
+          studio.lanes[1].trim = {start: 2.625, end: 3.25};
+          localStorage.setItem(key, JSON.stringify(studio));
+          window.guides = [];
+          const start = AudioBufferSourceNode.prototype.start;
+          AudioBufferSourceNode.prototype.start = function(at, offset, ...args) {
+            if (this.context === audio) {
+              const peak = (ch, a, b) => this.buffer.getChannelData(ch)
+                .subarray(offset*44100+a, offset*44100+b).reduce((m,x) => Math.max(m, Math.abs(x)), 0);
+              guides.push([peak(0, 6000, 12000), peak(0, 22051, 117600),
+                           peak(1, 0, 95549), peak(1, 100000, 110000)]);
+            }
+            return start.call(this, at, offset, ...args);
+          };
+        }""")
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        d.get_by_label("Zakres nagrania").select_option("fragment")
+        left, right = self.export_studio(s)
+        self.assertEqual(len(left), 117600)
+        self.assertGreater(max(left[6000:12000]), 3000)
+        self.assertFalse(any(left[22051:]))
+        self.assertFalse(any(right[:95549]))
+        self.assertGreater(max(right[100000:110000]), 3000)
+        s.get_by_role("button", name="Odsłuchaj miks").click()
+        s.get_by_role("button", name="Zatrzymaj miks").click()
+        s.get_by_role("button", name="Dograj do miksu").click()
+        expect(d.get_by_role("button", name="Zapisz podejście")).to_be_enabled(timeout=20000)
+        guides = p.evaluate("guides")
+        self.assertEqual(len(guides), 2)
+        for first, gap_left, gap_right, last in guides:
+            self.assertGreater(min(first, last), .09)
+            self.assertLess(max(gap_left, gap_right), .00001)
+
+    def test_studio_invalid_edit_does_not_replace_a_valid_cut_or_affect_another_take(self):
+        p, d, s = self.page, self.panel, self.studio()
+        end = s.get_by_label("Koniec (s): Głos")
+        end.fill("1.45")
+        end.press("Tab")
+        saved = p.evaluate("localStorage.getItem('song2me-studio:test')")
+        export = s.get_by_role("button", name="Pobierz wykonanie WAV")
+        # "2" on its own would unintentionally restore the original end.
+        end.select_text()
+        end.press_sequentially("20")
+        expect(export).to_be_disabled()
+        self.assertEqual(p.evaluate("localStorage.getItem('song2me-studio:test')"), saved)
+        for value in ["", "1", "0.5", "2.1", "1.99999"]:
+            end.fill(value)
+            expect(s.get_by_role("alert")).to_be_visible()
+            expect(export).to_be_disabled()
+            self.assertEqual(p.evaluate("localStorage.getItem('song2me-studio:test')"), saved)
+        end.press("Escape")
+        expect(end).to_have_value("1.45")
+        expect(export).to_be_enabled()
+        end.fill("0")
+        d.get_by_label("Zamknij nagrywanie").click()
+        p.get_by_role("button", name="Nagraj partię", exact=True).click()
+        expect(end).to_have_value("1.45")
+        expect(export).to_be_enabled()
+        s.get_by_label("Początek (s): Głos").fill("1.45")
+        expect(export).to_be_disabled()
+        s.get_by_label("Początek (s): Głos").fill("1.1")
+        s.get_by_label("Początek (s): Głos").press("Enter")
+        expect(export).to_be_enabled()
+        expect(s.get_by_label("Koniec (s): Rytm")).to_have_value("3")
+        p.set_viewport_size({"width": 320, "height": 720})
+        self.assertTrue(d.evaluate("el => el.scrollWidth <= el.clientWidth"))
+
+    def test_studio_opens_legacy_mix_and_protects_bad_cuts_without_overwriting_raw_audio(self):
+        p, d, s = self.page, self.panel, self.studio()
+        d.get_by_label("Zamknij nagrywanie").click()
+        archived = p.evaluate("""() => {
+          const lane = (name, part, start, pan) => ({key: ["test", name, name], part, start, end: start+1,
+            gain: .5, pan, mute: false, tone: 2, reverb: 0, compress: false});
+          const mix = {lanes: [lane("Głos", "vocals", 1, -1), lane("Rytm", "guitar", 2, 1)],
+            includeBacking: false, timeline: {start: 1, end: 3, tempo: 1, semitones: 0}};
+          localStorage.setItem("song2me-studio:test", JSON.stringify(mix));
+          return mix;
+        }""")
+        record = p.get_by_role("button", name="Nagraj partię", exact=True)
+        record.click()
+        left, right = self.export_studio(s)
+        self.assertEqual(len(left), 88200)
+        self.assertAlmostEqual(max(left[6000:20000]), 3600, delta=100)
+        self.assertGreater(max(right[60000:75000]), 1500)
+        expect(s.get_by_label("Początek (s): Głos")).to_have_value("1")
+        expect(s.get_by_label("Koniec (s): Głos")).to_have_value("2")
+        d.get_by_label("Zamknij nagrywanie").click()
+        archived["lanes"][0]["trim"] = {"start": 1.8, "end": 1.1}
+        p.evaluate("mix => localStorage.setItem('song2me-studio:test', JSON.stringify(mix))", archived)
+        record.click()
+        expect(s.get_by_label("Wycisz: Głos")).to_be_checked()
+        expect(s.get_by_label("Wycisz: Rytm")).not_to_be_checked()
+        left, right = self.export_studio(s)
+        self.assertFalse(any(left))
+        self.assertGreater(max(right[60000:75000]), 1500)
+        self.assertEqual(p.evaluate("JSON.parse(localStorage.getItem('song2me-studio:test'))"), archived)
+
+    def test_studio_damaged_cuts_block_solo_across_edits_until_explicit_recovery(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0], ["Rytm", "guitar", 2, 1, 0, 330, 0],
+            ["Rezerwa", "vocals", 1, 1, 0, 550, 0],
+        ])
+        s.get_by_label("Wycisz: Rezerwa").check()
+        p.evaluate("""() => {
+          const key = "song2me-studio:test", studio = JSON.parse(localStorage.getItem(key));
+          studio.lanes[0].trim = {start: 1.8, end: 1.1};
+          studio.lanes[2].trim = null;
+          localStorage.setItem(key, JSON.stringify(studio));
+        }""")
+        for attempt in range(2):
+            p.reload(wait_until="domcontentloaded")
+            self.open()
+            for name in ["Głos", "Rezerwa"]:
+                expect(s.get_by_role("button", name=f"Solo: {name}")).to_be_disabled()
+                expect(s.get_by_label(f"Wycisz: {name}")).to_be_disabled()
+            if attempt == 0:
+                # Re-saving another lane must not turn a bad cut into an untrimmed take.
+                s.get_by_label("Głośność: Rytm").fill("0.5")
+        left, right = self.export_studio(s)
+        self.assertFalse(any(left))
+        self.assertAlmostEqual(max(right), 3604, delta=2)
+        for name in ["Głos", "Rezerwa"]:
+            s.get_by_role("button", name=f"Przywróć całe nagranie: {name}").click()
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        expect(s.get_by_role("button", name="Solo: Głos")).to_be_enabled()
+        expect(s.get_by_role("button", name="Solo: Rezerwa")).to_be_enabled()
+        expect(s.get_by_label("Wycisz: Głos")).not_to_be_checked()
+        expect(s.get_by_label("Wycisz: Rezerwa")).to_be_checked()
+        left, right = self.export_studio(s)
+        self.assertAlmostEqual(max(left), 7209, delta=2)
+        self.assertAlmostEqual(max(right), 3604, delta=2)
+
+    def test_studio_cut_before_shifted_samples_keeps_the_original_vocal_in_backing(self):
+        s = self.split_takes([
+            ["Głos", "vocals", 1, .75, 0, 440, 200], ["Rytm", "guitar", 2, 1, 0, 330, 0],
+        ])
+        end = s.get_by_label("Koniec (s): Głos")
+        end.fill("1.1")
+        s.get_by_label("Dodaj podkład").check()
+        left, right = self.export_studio(s)
+        # Two identical 5000-peak stems should play until the valid guitar enters.
+        self.assertAlmostEqual(max(left[12000:34000]), 10000, delta=150)
+        self.assertGreater(max(right[55000:70000]), 11000)
+        end.fill("1.6")
+        left, _ = self.export_studio(s)
+        # +200 ms at 75% puts the first vocal sample at 1.15 s of song time.
+        self.assertAlmostEqual(max(left[:6000]), 5000, delta=100)
+        self.assertGreater(max(left[10000:20000]), 7000)
+
+    def test_studio_shifted_cuts_without_samples_reject_export_and_overdub(self):
+        p, d = self.page, self.panel
+        s = self.split_takes([
+            ["Głos", "vocals", 1, .75, 0, 440, 200], ["Rytm", "guitar", 2, .75, 0, 330, -200],
+        ])
+        s.get_by_label("Koniec (s): Głos").fill("1.15")
+        s.get_by_label("Początek (s): Rytm").fill("2.85")
+        downloads = []
+        p.on("download", lambda download: downloads.append(download.suggested_filename))
+        for name in ["Pobierz wykonanie WAV", "Dograj do miksu", "Solo: Głos"]:
+            button = s.get_by_role("button", name=name)
+            button.click()
+            expect(button).to_be_enabled()
+            expect(d.get_by_role("alert")).to_contain_text("aktywnych nagrań")
+        self.assertEqual(downloads, [])
+        self.assertEqual(p.evaluate("mics.length"), 0)
+
+    def test_studio_matches_retained_audio_and_restores_manual_gain(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0, .2],
+            ["Rytm", "vocals", 1, 1, 0, 330, 0, .04, 40000],
+        ])
+        s.get_by_label("Koniec (s): Rytm").fill("1.8")
+        manual = s.get_by_label("Głośność: Rytm")
+        manual.fill("0.5")
+        before = self.export_studio(s)
+        self.assertAlmostEqual(max(before[0]), 6554, delta=2)
+        self.assertAlmostEqual(max(before[1]), 655, delta=2)
+        auto = s.get_by_label("Wyrównaj głośność podejść")
+        expect(auto).to_be_visible()
+        auto.check()
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        expect(auto).to_be_checked()
+        expect(manual).to_be_disabled()
+        matched = self.export_studio(s)
+        # A peak beyond the cut must not limit the quieter take.
+        for channel in matched:
+            self.assertAlmostEqual(max(channel[:35280]), 5834, delta=10)
+        self.assertFalse(any(matched[1][35280:]))
+        auto.uncheck()
+        expect(manual).to_have_value("0.5")
+        self.assertTrue(self.export_studio(s) == before)
+
+    def test_studio_level_matching_limits_peaks_boost_and_silence(self):
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0, .04, 20000],
+            ["Rytm", "vocals", 1, 1, 0, 330, 0, .005],
+            ["Cisza", "vocals", 2, 1, 0, 440, 0, 0],
+        ])
+        auto = s.get_by_label("Wyrównaj głośność podejść")
+        expect(auto).to_be_visible()
+        auto.check()
+        left, right = self.export_studio(s)
+        self.assertAlmostEqual(max(left), 29205, delta=2)  # −1 dBFS
+        self.assertAlmostEqual(max(right), 1301, delta=2)  # +18 dB
+        self.assertFalse(any(left[44100:]) or any(right[44100:]))
+        s.get_by_label("Wycisz: Głos").check()
+        s.get_by_label("Wycisz: Rytm").check()
+        silent = self.export_studio(s)
+        self.assertFalse(any(silent[0]) or any(silent[1]))
+
+    def test_studio_solo_switches_clips_with_backing_without_editing_mix(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0, .2], ["Rytm", "vocals", 1, 1, 0, 330, 0, .04],
+        ])
+        s.get_by_label("Początek (s): Głos").fill("1.2")
+        s.get_by_label("Koniec (s): Rytm").fill("1.6")
+        s.get_by_label("Wycisz: Rytm").check()
+        s.get_by_label("Dodaj podkład").check()
+        saved = p.evaluate("localStorage.getItem('song2me-studio:test')")
+        p.evaluate("""() => {
+          window.solos = [];
+          const start = AudioBufferSourceNode.prototype.start;
+          AudioBufferSourceNode.prototype.start = function(at, offset, ...args) {
+            if (this.context === audio) {
+              const first = Math.round(offset * audio.sampleRate);
+              const left = this.buffer.getChannelData(0), right = this.buffer.getChannelData(1);
+              let l = 0, r = 0, diff = 0;
+              for (let i=first+2000; i<first+16000; i++) {
+                l = Math.max(l, Math.abs(left[i]));
+                r = Math.max(r, Math.abs(right[i]));
+                diff = Math.max(diff, Math.abs(left[i] - right[i]));
+              }
+              solos.push([left.length-first, l*32768, r*32768, diff*32768]);
+            }
+            return start.call(this, at, offset, ...args);
+          };
+        }""")
+        first = s.get_by_role("button", name="Solo: Głos")
+        expect(first).to_be_visible()
+        first.click()
+        p.wait_for_function("solos.length === 1")
+        s.get_by_role("button", name="Solo: Rytm").click()
+        p.wait_for_function("solos.length === 2")
+        a, b = p.evaluate("solos")
+        self.assertEqual([a[0], b[0]], [35280, 26460])
+        self.assertAlmostEqual(a[2], 5000, delta=100)
+        self.assertAlmostEqual(b[1], 5000, delta=100)
+        self.assertAlmostEqual(a[3], 6554, delta=2)
+        self.assertAlmostEqual(b[3], 1311, delta=2)
+        self.assertEqual(p.evaluate("mics.length"), 0)
+        self.assertEqual(p.evaluate("localStorage.getItem('song2me-studio:test')"), saved)
+        left, right = self.export_studio(s)
+        self.assertAlmostEqual(max(right), 5000, delta=100)
+        self.assertGreater(max(left), 8000)
 
     def test_studio_stereo_timeline_and_backing(self):
         s = self.studio()
