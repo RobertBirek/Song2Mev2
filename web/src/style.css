@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+@import "./fonts/fonts.css";
 .offline-save{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:15px 0}
 .offline-save small{flex:1 1 240px;color:var(--muted)}
 @media(max-width:480px){.sidebar .navigation{flex-wrap:wrap}.sidebar .navigation button{flex:1 1 auto;width:auto;gap:4px}}

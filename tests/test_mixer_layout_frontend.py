@@ -6,6 +6,32 @@ from playwright.sync_api import expect, sync_playwright
 
 
 class MixerLayoutTest(unittest.TestCase):
+    def test_polish_interface_fonts_load_without_external_requests(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(service_workers="block")
+            origin = "http://127.0.0.1:5173/"
+            external = []
+
+            def local_only(route):
+                if route.request.url.startswith(origin):
+                    return route.continue_()
+                external.append(route.request.url)
+                route.abort()
+
+            page.route("**/*", local_only)
+            page.route("**/api/**", lambda route: route.fulfill(json=[]))
+            page.goto(origin, wait_until="domcontentloaded")
+            expect(page.get_by_role("button", name="Projekty", exact=True)).to_be_visible()
+            loaded = page.evaluate("""async () => {
+              const faces = await Promise.all(['400 16px "DM Sans"', '700 24px "Space Grotesk"']
+                .flatMap(font => ['Zaó', 'żłćęśąźń'].map(text => document.fonts.load(font, text))));
+              return faces.map(fonts => fonts.length > 0 && fonts.every(f => f.status === 'loaded'));
+            }""")
+            self.assertEqual(external, [])
+            self.assertEqual(loaded, [True, True, True, True])
+            browser.close()
+
     def test_long_next_title_and_keyboard_and_touch_controls_fit(self):
         data = io.BytesIO()
         with wave.open(data, "wb") as target:

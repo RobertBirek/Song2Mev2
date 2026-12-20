@@ -2,6 +2,8 @@
 
 Prywatne studio do ćwiczeń: wgrywasz utwór, a Demucs rozdziela go na wokal, bas, perkusję i pozostałe instrumenty. W przeglądarce możesz wyciszyć swoją partię, zapętlić fragment i pobrać WAV. Karaoke korzysta z tych samych ścieżek: wycisz wokal, aby śpiewać z podkładem, i przygotuj tekst w panelu Karaoke.
 
+Interfejs pobiera kroje DM Sans i Space Grotesk bezpośrednio z serwera Song2Me. Pliki WOFF2 pochodzą z pakietów `@fontsource-variable/dm-sans` i `@fontsource-variable/space-grotesk` w wersji 5.3.1 (SIL OFL 1.1: [DM Sans](web/public/dm-sans-LICENSE.txt), [Space Grotesk](web/public/space-grotesk-LICENSE.txt)).
+
 ### Wybór modelu przy imporcie
 
 Przed kliknięciem **Rozdziel ścieżki** możesz zaznaczyć **Alternatywna separacja wokalu (HTDemucs 6s)**. Warto ją wypróbować, gdy w wokalu słychać podkład. Wynik zależy od nagrania. Model szacuje też bas i perkusję, więc te partie mogą brzmieć inaczej. Oba warianty dają cztery ścieżki w mikserze. Gitara i pianino pozostają w „Pozostałych”. Możesz je później wydzielić osobno. Domyślnie działa dotychczasowy HTDemucs.
