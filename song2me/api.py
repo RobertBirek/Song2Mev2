@@ -223,16 +223,31 @@ def create_app(root: Path, password: str, static: Path | None = None):
 
     @app.get("/api/projects")
     def projects():
-        return [{**dict(row), "mix": json.loads(row["mix"]) if row["mix"] else None,
-                 "metadata": json.loads(row["metadata"]) if row["metadata"] else None,
-                 "lyrics": json.loads(row["lyrics"]) if row["lyrics"] else None,
-                 "refinement": refinement_status_value(row["id"]),
-                 "separation_progress": read_demucs_progress(row["id"], "separation") if row["status"] == "running" else None,
-                 "audition": read_audition(root / row["id"])
-                 if row["status"] == "uploaded" and row["model"] == "audition" else None,
-                 "has_cover": (root / row["id"] / "cover.jpg").is_file(),
-                 "progress": read_progress(row)}
-                  for row in store.list() if row["status"] not in {"uploading", "deleting"}]
+        # A single snapshot for the library and its jobs, even while a worker
+        # is publishing a refinement. Progress files change independently.
+        with store.connection() as db:
+            rows = db.execute("""
+                SELECT p.*, r.status AS refinement_status, r.error AS refinement_error
+                FROM projects AS p LEFT JOIN refinement_jobs AS r ON r.project = p.id
+                WHERE p.status NOT IN ('uploading', 'deleting')
+                ORDER BY p.created DESC, p.rowid DESC
+            """).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            project = item["id"]
+            for key in ("mix", "metadata", "lyrics"):
+                item[key] = json.loads(item[key]) if item[key] else None
+            item["refinement"] = refinement_status_value(
+                project, item.pop("refinement_status"), item.pop("refinement_error"))
+            item["separation_progress"] = (read_demucs_progress(project, "separation")
+                                           if item["status"] == "running" else None)
+            item["audition"] = (read_audition(root / project)
+                                if item["status"] == "uploaded" and item["model"] == "audition" else None)
+            item["has_cover"] = (root / project / "cover.jpg").is_file()
+            item["progress"] = read_progress(row)
+            result.append(item)
+        return result
 
     def setlist_content(body):
         name = body.name.strip()
@@ -255,12 +270,11 @@ def create_app(root: Path, password: str, static: Path | None = None):
             raise HTTPException(409, "Setlista zmieniła się w innej karcie. Sprawdź aktualną kolejność i ponów zmianę.")
         return updated
 
-    def refinement_status_value(project):
-        job = store.find_refinement(project)
-        if not job:
+    def refinement_status_value(project, status, error):
+        if status is None:
             return {"status": "none", "error": None}
-        return {"status": job["status"], "error": job["error"],
-                "progress": read_demucs_progress(project, "refinement") if job["status"] == "running" else None}
+        return {"status": status, "error": error,
+                "progress": read_demucs_progress(project, "refinement") if status == "running" else None}
 
     def read_demucs_progress(project, task):
         try:
@@ -394,7 +408,8 @@ def create_app(root: Path, password: str, static: Path | None = None):
         row = store.find(project)
         if not row or row["status"] != "ready":
             raise HTTPException(404, "Brak gotowego projektu.")
-        return refinement_status_value(project)
+        job = store.find_refinement(project)
+        return refinement_status_value(project, job["status"] if job else None, job["error"] if job else None)
 
     @app.get("/api/projects/{project}/audition/{variant}")
     def audition_audio(project: str, variant: Literal["a", "b"]):
