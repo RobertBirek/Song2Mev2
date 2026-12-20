@@ -9,7 +9,9 @@ import type { Mix, RiffGuide, Stem, Track, TrackId } from "./audio";
 import { Waveform } from "./Waveform";
 import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
-import { clearProjectDrafts, harmonyDrafts, lyricDrafts, riffScope, writeDraft, type LocalDraft } from "./draftStorage";
+import {
+  clearProjectDrafts, harmonyDrafts, lyricDrafts, riffScope, snapshotProjectDrafts, writeDraft, type LocalDraft,
+} from "./draftStorage";
 import { useProjectDrafts } from "./useProjectDrafts";
 import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
@@ -167,11 +169,13 @@ function App() {
   const [notificationFeedback, setNotificationFeedback] = useState("");
   const previousProjects = useRef<Project[]>([]);
   const projectRequest = useRef<Map<string, LyricWord[]> | null>(null);
-  const uncertainDeletes = useRef(new Set<string>());
+  const uncertainDeletes = useRef(new Map<string, string | null>());
   useEffect(() => {
     try {
       for (const key of Object.keys(localStorage)) {
-        if (key.startsWith(checkDeletePrefix)) uncertainDeletes.current.add(key.slice(checkDeletePrefix.length));
+        if (key.startsWith(checkDeletePrefix)) {
+          uncertainDeletes.current.set(key.slice(checkDeletePrefix.length), localStorage.getItem(key));
+        }
       }
     } catch { /* Without storage we can still retry while this tab is open. */ }
   }, []);
@@ -180,6 +184,7 @@ function App() {
   const pendingLoad = useRef<{ id: string; controller: AbortController } | null>(null);
   const engine = useRef<Player | null>(null);
   const riffDrafts = useRef(new Map<string, LocalDraft<RiffDraft>>());
+  const [draftSelection, setDraftSelection] = useState<{ mix: Mix; instrument: RiffInstrument }>();
   const pendingPractice = useRef<AbortController | null>(null);
   const context = useRef<AudioContext | null>(null);
   const audienceWindow = useRef<Window | null>(null);
@@ -251,12 +256,11 @@ function App() {
       setProjectsLoaded(true);
       // Only a successful library read started after a failed DELETE can
       // confirm that the server removed the project despite a lost response.
-      for (const id of checkDeletions) {
-        if (!uncertainDeletes.current.has(id)) continue;
+      for (const [id, snapshot] of checkDeletions) {
+        if (uncertainDeletes.current.get(id) !== snapshot) continue;
         // A dropped connection can let this GET overtake the DELETE on the server.
         if (data.some(project => project.id === id)) continue;
-        projectDeleted(id);
-        await cleanupRecordings(id);
+        await confirmDeletion(id, snapshot);
       }
       return data;
     } catch (problem) {
@@ -839,10 +843,15 @@ function App() {
     clearResults(id);
   }
 
+  async function confirmDeletion(id: string, snapshot: string | null) {
+    projectDeleted(id);
+    if (!clearProjectDrafts(id, snapshot)) setError("Nie udało się usunąć szkiców z pamięci przeglądarki.");
+    await cleanupRecordings(id);
+  }
+
   async function cleanupRecordings(id: string) {
     // Only the tab performing cleanup may remove shared settings. A stale
     // editor can discover a deletion after the project has been restored.
-    if (!clearProjectDrafts(id)) setError("Nie udało się usunąć szkiców z pamięci przeglądarki.");
     try { localStorage.removeItem(studioKey(id)); } catch { /* Local storage is optional. */ }
     try {
       await clearTakes(id);
@@ -881,19 +890,25 @@ function App() {
 
   async function remove(project: Project) {
     if (!window.confirm(`Usunąć projekt „${project.name}”?`)) return;
+    const snapshot = snapshotProjectDrafts(project.id);
     try {
       await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
     } catch (problem) {
       // These responses explicitly reject the operation before mark_deleting.
       if (problem instanceof HttpError && [401, 403, 409].includes(problem.status)) throw problem;
-      uncertainDeletes.current.add(project.id);
-      try { localStorage.setItem(checkDeletePrefix + project.id, "1"); } catch { /* Keep the in-memory check. */ }
+      uncertainDeletes.current.set(project.id, snapshot);
+      const key = checkDeletePrefix + project.id;
+      try { localStorage.setItem(key, snapshot ?? "1"); }
+      catch {
+        // The small legacy marker may still fit. It permits a library recheck
+        // after reload without guessing which drafts belonged to this DELETE.
+        try { localStorage.setItem(key, "1"); } catch { /* Keep the in-memory check. */ }
+      }
       const current = await refresh().catch(() => undefined);
       if (!current || current.some(item => item.id === project.id)) throw problem;
       return;
     }
-    projectDeleted(project.id);
-    await cleanupRecordings(project.id);
+    await confirmDeletion(project.id, snapshot);
     await refresh();
   }
 
@@ -1388,6 +1403,13 @@ function App() {
                 return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}-${restored?.version ?? 0}`}
                   projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
                   bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
+                  duration={duration} draftInstrument={draftSelection?.mix === mix ? draftSelection.instrument : undefined}
+                  selectDraftRange={({ start, end, instrument }) => {
+                    const next = start === mix.start && end === mix.end ? mix : { ...mix, start, end };
+                    setSelectedFragment(null);
+                    setDraftSelection({ mix: next, instrument });
+                    if (next !== mix) updateLoop(loop, next, start);
+                  }}
                   exercisePlaying={playing} exerciseTempo={engine.current!.exerciseTempo} exerciseTracks={mix.tracks}
                   restoredExercise={restored} rememberExercise={rememberExercise}
                    request={request} seek={seek} readPlayhead={() => engine.current?.time ?? mix.start}

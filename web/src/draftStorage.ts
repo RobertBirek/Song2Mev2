@@ -9,7 +9,9 @@ export type DraftScope<T> = {
   preview: (value: T) => string;
 };
 
-export type LocalDraft<T> = { value: T; key?: string; problem?: string };
+// Only key identifies this exact value for a PUT. A memory-only edit may
+// supersede a previous copy on the next successful local write.
+export type LocalDraft<T> = { value: T; key?: string; previousKey?: string; problem?: string };
 type StoredDraft<T> = { value: T; key: string; updated: number };
 
 function projectPrefix(project: string) {
@@ -43,10 +45,12 @@ export function harmonyDrafts(project: string): DraftScope<Harmony> {
   };
 }
 
+export const riffPrefix = (project: string) => projectPrefix(project) + "riff:";
+
 export function riffScope(project: string, bounds: Bounds, instrument: RiffInstrument, fragment: string | null): DraftScope<RiffDraft> {
   const full = fragment === "full";
   return {
-    prefix: projectPrefix(project) + "riff:" + riffDraftKey(project, bounds, instrument, fragment) + ":",
+    prefix: riffPrefix(project) + riffDraftKey(project, bounds, instrument, fragment) + ":",
     name: "tabulatury",
     valid: (value): value is RiffDraft => {
       const draft = value as RiffDraft | null;
@@ -82,13 +86,24 @@ export function removeDraft(key: string | undefined) {
   }
 }
 
-export function clearProjectDrafts(project: string) {
+// Capture the immutable keys before DELETE. The same snapshot can be stored
+// with an unconfirmed deletion and checked after a reload.
+export function snapshotProjectDrafts(project: string) {
   try {
     const prefix = projectPrefix(project);
+    return JSON.stringify(Object.keys(localStorage).filter(key => key.startsWith(prefix)));
+  } catch { return null; }
+}
+
+export function clearProjectDrafts(project: string, snapshot: string | null) {
+  if (snapshot === "1") return true; // Older deletion checks recorded no draft keys.
+  if (!snapshot) return false;
+  try {
+    const keys: unknown = JSON.parse(snapshot);
+    const prefix = projectPrefix(project);
+    if (!Array.isArray(keys) || !keys.every(key => typeof key === "string" && key.startsWith(prefix))) return false;
     let cleared = true;
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(prefix) && !removeDraft(key)) cleared = false;
-    }
+    for (const key of keys) if (!removeDraft(key)) cleared = false;
     return cleared;
   } catch { return false; }
 }
@@ -96,14 +111,24 @@ export function clearProjectDrafts(project: string) {
 // Immutable keys make a late PUT or a discard in another tab harmless. Keep
 // the previous copy until the new one is durable, even when storage is full.
 export function writeDraft<T>(scope: DraftScope<T>, value: T, previous?: LocalDraft<T>): LocalDraft<T> {
-  if (!scope.valid(value)) return { value, key: previous?.key, problem: "Popraw dane szkicu. Ostatnie zmiany są tylko w tej karcie." };
+  const previousKey = previous?.key ?? previous?.previousKey;
+  if (!scope.valid(value)) return { value, previousKey, problem: "Popraw dane szkicu. Ostatnie zmiany są tylko w tej karcie." };
   try {
     const key = scope.prefix + crypto.randomUUID();
     localStorage.setItem(key, JSON.stringify({ key, updated: Date.now(), value }));
-    return { value, key, problem: removeDraft(previous?.key) ? undefined : "Nie udało się usunąć poprzedniej kopii szkicu." };
+    return { value, key, problem: removeDraft(previousKey) ? undefined : "Nie udało się usunąć poprzedniej kopii szkicu." };
   } catch {
-    return { value, key: previous?.key, problem: "Brak dostępu lub miejsca w pamięci przeglądarki. Ostatnie zmiany są tylko w tej karcie." };
+    return { value, previousKey, problem: "Brak dostępu lub miejsca w pamięci przeglądarki. Ostatnie zmiany są tylko w tej karcie." };
   }
+}
+
+function parseDraft<T>(scope: DraftScope<T>, key: string, raw: string): StoredDraft<T> | undefined {
+  try {
+    const draft = JSON.parse(raw);
+    if (draft?.key === key && Number.isSafeInteger(draft.updated) && draft.updated > 0 && scope.valid(draft.value)) {
+      return { key, updated: draft.updated, value: draft.value };
+    }
+  } catch { /* Skip just this entry if its JSON is damaged. */ }
 }
 
 export function readDrafts<T>(scope: DraftScope<T>) {
@@ -114,16 +139,45 @@ export function readDrafts<T>(scope: DraftScope<T>) {
       if (!key.startsWith(scope.prefix)) continue;
       const raw = localStorage.getItem(key);
       if (raw === null) continue;
-      try {
-        const draft = JSON.parse(raw);
-        if (draft?.key === key && Number.isSafeInteger(draft.updated) && draft.updated > 0 && scope.valid(draft.value)) {
-          copies.push({ key, updated: draft.updated, value: draft.value });
-          if (failedRemovals.has(key)) problem = "Nie udało się usunąć szkicu z pamięci przeglądarki.";
-          continue;
-        }
-      } catch { /* Skip just this entry if its JSON is damaged. */ }
-      problem = `Pominięto uszkodzony szkic ${scope.name}.`;
+      const copy = parseDraft(scope, key, raw);
+      if (!copy) problem = `Pominięto uszkodzony szkic ${scope.name}.`;
+      else {
+        copies.push(copy);
+        if (failedRemovals.has(key)) problem = "Nie udało się usunąć szkicu z pamięci przeglądarki.";
+      }
     }
   } catch { problem = "Nie można odczytać szkiców z pamięci przeglądarki."; }
   return { copies: copies.sort((a, b) => b.updated - a.updated), problem };
+}
+
+export type RiffDraftRange = Bounds & { instrument: RiffInstrument };
+
+// Unnamed A–B ranges have no entry in SavedFragments. Keep the original
+// floating-point boundaries from the key; even the seek slider rounds them.
+export function readRiffRanges(project: string, duration: number, current: string, active: Iterable<string>) {
+  const ranges = new Map<string, RiffDraftRange>();
+  const prefix = riffPrefix(project);
+  function add(id: string, key?: string) {
+    if (id === current || ranges.has(id)) return;
+    try {
+      const [, start, end, instrument] = JSON.parse(id);
+      if ((instrument !== "bass" && instrument !== "guitar") ||
+        !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > duration ||
+        end - start < 0.05 || end - start > 30.000001) return;
+      const range = { start, end, instrument };
+      if (id !== riffDraftKey(project, range, instrument, null)) return;
+      if (key) {
+        const raw = localStorage.getItem(key);
+        if (!raw || !parseDraft(riffScope(project, range, instrument, null), key, raw)) return;
+      }
+      ranges.set(id, range);
+    } catch { /* A damaged key must not hide other ranges. */ }
+  }
+  for (const id of active) add(id);
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(prefix)) add(key.slice(prefix.length, key.lastIndexOf(":")), key);
+    }
+  } catch { /* DraftNotice reports unavailable storage. Keep this tab's ranges. */ }
+  return ranges;
 }

@@ -12,7 +12,9 @@ import { currentIndex } from "./songbook";
 import { Fretboard } from "./Fretboard";
 import { LearningView, type LearningTransport } from "./LearningView";
 import { DraftNotice } from "./DraftNotice";
-import { removeDraft, riffScope, writeDraft, type LocalDraft } from "./draftStorage";
+import {
+  readRiffRanges, removeDraft, riffPrefix, riffScope, writeDraft, type LocalDraft, type RiffDraftRange,
+} from "./draftStorage";
 
 // A PUT outlives the editor when switching panels, instruments or projects.
 const pendingSaves = new Map<string, Promise<Response>>();
@@ -23,6 +25,9 @@ type Props = {
   fragmentId: string | null;
   canRefine: boolean;
   bounds: Bounds;
+  duration: number;
+  draftInstrument?: RiffInstrument;
+  selectDraftRange: (range: RiffDraftRange) => void;
   position: number;
   looping: boolean;
   buffers: Buffers;
@@ -50,7 +55,7 @@ export function RiffPanel(props: Props) {
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
   const [instrument, setInstrument] = useState<RiffInstrument>(() => {
-    if (props.restoredExercise?.instrument === "bass" && bass) return "bass";
+    if ((props.restoredExercise?.instrument ?? props.draftInstrument) === "bass" && bass) return "bass";
     return guitar ? "guitar" : "bass";
   });
   const [restoreGuide, setRestoreGuide] = useState(
@@ -70,6 +75,15 @@ export function RiffPanel(props: Props) {
       <option value="fragment">Fragment A–B</option>
       <option value="full">Cały utwór</option>
     </select></label>
+    <DraftRanges key={`ranges-${instrument}-${full}`} projectId={props.projectId} duration={props.duration}
+      drafts={props.drafts} buffers={props.buffers}
+      current={riffDraftKey(props.projectId, props.bounds, instrument, full ? "full" : props.fragmentId)}
+      selectDraftRange={range => {
+        setFull(false);
+        setRestoreGuide(false);
+        setInstrument(range.instrument);
+        props.selectDraftRange(range);
+      }} />
     {!guitar && <p>Do analizy gitary potrzebna jest osobna ścieżka.{" "}
       {props.canRefine && <a href="#refinement">Przejdź do wydzielania gitary</a>}</p>}
     {buffer && <RiffEditor key={`${instrument}-${full}`} {...props} full={full}
@@ -77,6 +91,27 @@ export function RiffPanel(props: Props) {
       fragmentId={full ? null : props.fragmentId}
       instrument={instrument} buffer={buffer} restoreGuide={!full && restoreGuide} />}
   </section>;
+}
+
+function DraftRanges({ projectId, duration, drafts, current, buffers, selectDraftRange }:
+  Pick<Props, "projectId" | "duration" | "drafts" | "buffers" | "selectDraftRange"> & { current: string }) {
+  const read = useCallback(() => readRiffRanges(projectId, duration, current, drafts.keys()),
+    [projectId, duration, current, drafts]);
+  const [ranges, setRanges] = useState(read);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(riffPrefix(projectId))) setRanges(read());
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [projectId, read]);
+  if (!ranges.size) return null;
+  return <div className="karaoke-actions">
+    {Array.from(ranges, ([id, range]) => <button key={id} type="button" disabled={!riffBuffer(buffers, range.instrument)}
+      onClick={() => selectDraftRange(range)}>
+      Wybierz zakres szkicu: {range.instrument === "bass" ? "Bas" : "Gitara"} · {range.start.toFixed(3)}–{range.end.toFixed(3)} s
+    </button>)}
+  </div>;
 }
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,

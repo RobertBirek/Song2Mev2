@@ -171,6 +171,57 @@ class DraftsTest(unittest.TestCase):
         expect(button(p, "Zapisz tabulaturę")).to_be_enabled()
         expect(restore).to_have_count(0)
 
+    def test_select_unsaved_playback_range_before_restoring_bass_draft(self):
+        p = self.new_page()
+        errors, posts = [], []
+        p.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+        p.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+        open_song(p)
+        # Move the audio clock between frames to mark times the seek slider cannot reproduce.
+        p.evaluate("""() => {
+          window.audioNow = 0;
+          Object.defineProperty(AudioContext.prototype, 'currentTime', {get: () => audioNow});
+        }""")
+        button(p, "Odtwórz").click()
+        for index, timestamp in enumerate((0.342345, 2.254321)):
+            p.evaluate("time => window.audioNow = time", timestamp)
+            p.wait_for_function("min => document.querySelector('[aria-label=\"Pozycja odtwarzania\"]').valueAsNumber > min",
+                                arg=timestamp - 0.2)
+            p.locator(".loop button").nth(index).click()
+        button(p, "Pauza").click()
+        button(p, "Nuty i tabulatura").click()
+        instrument = p.get_by_role("combobox", name="Instrument", exact=True)
+        instrument.select_option("bass")
+        button(p, "Dodaj nutę").click()
+        midi = p.get_by_label("MIDI nuty 1")
+        midi.fill("48")
+        time = p.get_by_label("Czas nuty 1")
+        bounds = [time.get_attribute(attr) for attr in ("min", "max")]
+        for value in bounds:
+            self.assertNotEqual(float(value), round(float(value), 2))
+        p.reload()
+        open_song(p, "ab")
+        button(p, "Nuty i tabulatura").click()
+        choose = p.get_by_role("button", name="Wybierz zakres szkicu")
+        expect(choose).to_have_count(0)
+        button(p, "Projekty").click()
+        open_song(p)
+        button(p, "Nuty i tabulatura").click()
+        expect(p.locator(".riff-panel")).to_contain_text("1.00–3.00")
+        restore = button(p, "Przywróć szkic tabulatury")
+        expect(restore).to_have_count(0)
+        expect(choose).to_contain_text("Bas")
+        choose.click()
+        expect(instrument).to_have_value("bass")
+        expect(midi).to_have_count(0)
+        restore.click()
+        expect(midi).to_have_value("48")
+        self.assertEqual([time.get_attribute(attr) for attr in ("min", "max")], bounds)
+        expect(button(p, "Zapisz tabulaturę")).to_be_disabled()
+        self.assertEqual(self.puts, [])
+        self.assertEqual(posts, [])
+        self.assertEqual(errors, [])
+
     def test_late_put_keeps_newer_lyrics_and_riff_after_reload(self):
         p = self.new_page()
         open_song(p)
@@ -262,6 +313,144 @@ class DraftsTest(unittest.TestCase):
         button(p, "Zapisz tekst").click()
         expect(p.get_by_text("Zapisano tekst karaoke.")).to_be_visible()
         expect(warning).to_have_count(2)
+
+    def test_put_of_memory_only_edits_keeps_the_previous_durable_versions(self):
+        first, second = self.new_page(), self.new_page()
+        for page in (first, second):
+            open_song(page)
+            editors(page)
+            page.get_by_label("Zakres tabulatury").select_option("full")
+            expect(button(page, "Dodaj nutę")).to_be_enabled()
+        edit_all(first, "Pierwsza")
+        for area in ("tekstu", "akordów", "tabulatury"):
+            button(second, f"Przywróć szkic {area}").click()
+        first.evaluate("""() => {
+          const save = Storage.prototype.setItem;
+          Storage.prototype.setItem = function(key, value) {
+            if (key.startsWith('song2me:draft:')) throw new DOMException('Full', 'QuotaExceededError');
+            save.call(this, key, value);
+          };
+        }""")
+        first.get_by_label("Słowo 1", exact=True).fill("Druga")
+        first.get_by_label("Akord 1", exact=True).select_option("G")
+        first.get_by_label("MIDI nuty 1").fill("71")
+        warning = first.get_by_role("alert").filter(has_text="tylko w tej karcie")
+        expect(warning).to_have_count(3)
+        for action, confirmation in (("Zapisz tekst", "Zapisano tekst karaoke."),
+                                     ("Zapisz akordy", "Zapisano tonację i akordy."),
+                                     ("Zapisz tabulaturę", "Zapisano tabulaturę.")):
+            button(first, action).click()
+            expect(first.get_by_text(confirmation)).to_be_visible()
+        expect(warning).to_have_count(0)
+        second.reload()
+        open_song(second)
+        editors(second)
+        second.get_by_label("Zakres tabulatury").select_option("full")
+        expect(second.get_by_role("button", name="Przywróć szkic")).to_have_count(3)
+        for area in ("tekstu", "akordów", "tabulatury"):
+            button(second, f"Przywróć szkic {area}").click()
+        expect(second.get_by_label("Słowo 1", exact=True)).to_have_value("Pierwsza")
+        expect(second.get_by_label("Akord 1", exact=True)).to_have_value("Em")
+        expect(second.get_by_label("MIDI nuty 1")).to_have_value("67")
+        self.assertEqual(len(self.puts), 3)
+
+    def test_delayed_delete_only_clears_drafts_present_when_requested(self):
+        first = self.new_page()
+        open_song(first)
+        editors(first)
+        edit_all(first, "Stara")
+        button(first, "Projekty").click()
+        pending = []
+        first.route("**/api/projects/a", lambda route: pending.append(route))
+        with first.expect_request("**/api/projects/a"):
+            button(first, "Usuń Projekt a.wav").click()
+        # The server has already restored a backup with the same project ID.
+        other = self.new_page()
+        open_song(other)
+        editors(other)
+        edit_all(other, "Nowa")
+        other.get_by_label("MIDI nuty 1").fill("71")
+        other.get_by_label("Akord 1", exact=True).select_option("G")
+        pending.pop().fulfill(status=204)
+        expect(other.locator(".empty-studio")).to_be_visible()
+        other.reload()
+        open_song(other)
+        editors(other)
+        expect(other.get_by_role("button", name="Przywróć szkic")).to_have_count(3)
+        for area in ("tekstu", "akordów", "tabulatury"):
+            button(other, f"Przywróć szkic {area}").click()
+        expect(other.get_by_label("Słowo 1", exact=True)).to_have_value("Nowa")
+        expect(other.get_by_label("Akord 1", exact=True)).to_have_value("G")
+        expect(other.get_by_label("MIDI nuty 1")).to_have_value("71")
+
+    def test_lost_delete_reuses_original_draft_keys_after_reload(self):
+        p = self.new_page()
+        open_song(p)
+        button(p, "Karaoke").click()
+        p.get_by_label("Słowo 1", exact=True).fill("Stara")
+        button(p, "Projekty").click()
+        p.route("**/api/projects/a", lambda route: route.abort("connectionreset"))
+        button(p, "Usuń Projekt a.wav").click()
+        expect(p.get_by_role("alert")).to_be_visible()
+        other = self.new_page()
+        open_song(other)
+        button(other, "Karaoke").click()
+        expect(button(other, "Przywróć szkic tekstu")).to_be_visible()
+        other.get_by_label("Słowo 1", exact=True).fill("Późniejsza")
+        removed = self.songs.pop(0)
+        p.reload()
+        expect(other.locator(".empty-studio")).to_be_visible()
+        self.songs.insert(0, removed)
+        other.reload()
+        open_song(other)
+        button(other, "Karaoke").click()
+        restore = button(other, "Przywróć szkic tekstu")
+        expect(restore).to_have_count(1)
+        restore.click()
+        expect(other.get_by_label("Słowo 1", exact=True)).to_have_value("Późniejsza")
+
+    def test_retrying_recording_cleanup_does_not_clear_new_drafts(self):
+        p = self.new_page()
+        open_song(p)
+        button(p, "Karaoke").click()
+        p.get_by_label("Słowo 1", exact=True).fill("Po przywróceniu")
+        p.evaluate("localStorage.setItem('song2me:pending-take-cleanup:a', '1')")
+        p.reload()
+        p.wait_for_function("!localStorage.getItem('song2me:pending-take-cleanup:a')")
+        open_song(p)
+        button(p, "Karaoke").click()
+        restore = button(p, "Przywróć szkic tekstu")
+        expect(restore).to_be_visible()
+        restore.click()
+        expect(p.get_by_label("Słowo 1", exact=True)).to_have_value("Po przywróceniu")
+
+    def test_lost_delete_keeps_the_library_check_if_draft_keys_do_not_fit(self):
+        p = self.new_page()
+        open_song(p)
+        button(p, "Karaoke").click()
+        p.get_by_label("Słowo 1", exact=True).fill("Ocalona")
+        button(p, "Projekty").click()
+        p.evaluate("""() => {
+          localStorage.setItem('song2me-studio:a', 'settings');
+          const save = Storage.prototype.setItem;
+          Storage.prototype.setItem = function(key, value) {
+            if (key.startsWith('song2me:check-delete:') && value.length > 1)
+              throw new DOMException('Full', 'QuotaExceededError');
+            save.call(this, key, value);
+          };
+        }""")
+        p.route("**/api/projects/a", lambda route: route.abort("connectionreset"))
+        button(p, "Usuń Projekt a.wav").click()
+        expect(p.get_by_role("alert")).to_be_visible()
+        removed = self.songs.pop(0)
+        p.reload()
+        expect(button(p, "Usuń Projekt ab.wav")).to_be_visible()
+        self.assertIsNone(p.evaluate("localStorage.getItem('song2me-studio:a')"))
+        self.songs.insert(0, removed)
+        p.reload()
+        open_song(p)
+        button(p, "Karaoke").click()
+        expect(button(p, "Przywróć szkic tekstu")).to_be_visible()
 
     def test_rejected_put_retains_draft_until_confirmed_project_deletion(self):
         p = self.new_page()
