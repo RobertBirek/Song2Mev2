@@ -11,8 +11,9 @@ import { KaraokePanel } from "./KaraokePanel";
 import { HarmonyPanel } from "./HarmonyPanel";
 import type { Harmony } from "./harmony";
 import {
-  clearProjectDrafts, harmonyDrafts, lyricDrafts, riffScope, snapshotProjectDrafts, writeDraft, type LocalDraft,
+  clearProjectDrafts, harmonyDrafts, lyricDrafts, riffScope, snapshotProjectDrafts, writeDraft, type LocalDraft, type RiffDraftRange,
 } from "./draftStorage";
+import { MissingProjectDrafts } from "./DraftNotice";
 import { useProjectDrafts } from "./useProjectDrafts";
 import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
@@ -129,6 +130,7 @@ function App() {
   // A refresh started before deletion may still contain useful updates to other projects.
   const projects = useMemo(() => library.filter(project => !deletedProjects.has(project.id)), [library, deletedProjects]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [libraryConfirmed, setLibraryConfirmed] = useState(false);
   const savedSetlists = useSetlists(request);
   const currentSetlist = savedSetlists.current;
   const setlist = currentSetlist.project_ids;
@@ -195,7 +197,7 @@ function App() {
   const engine = useRef<Player | null>(null);
   const riffDrafts = useRef(new Map<string, LocalDraft<RiffDraft>>());
   const [draftBackups, setDraftBackups] = useState<DraftBackup[]>([]);
-  const [draftSelection, setDraftSelection] = useState<{ mix: Mix; instrument: RiffInstrument }>();
+  const [draftSelection, setDraftSelection] = useState<RiffDraftRange>();
   const pendingPractice = useRef<AbortController | null>(null);
   const context = useRef<AudioContext | null>(null);
   const audienceWindow = useRef<Window | null>(null);
@@ -240,6 +242,7 @@ function App() {
   }, [channelId]);
 
   async function refresh() {
+    setLibraryConfirmed(false);
     const savedDuringRead = new Map<string, LyricWord[]>();
     const checkDeletions = [...uncertainDeletes.current];
     projectRequest.current = savedDuringRead;
@@ -272,6 +275,9 @@ function App() {
         // A dropped connection can let this GET overtake the DELETE on the server.
         if (data.some(project => project.id === id)) continue;
         await confirmDeletion(id, snapshot);
+      }
+      if (projectRequest.current === savedDuringRead && data.every(p => typeof p.id === "string" && p.id)) {
+        setLibraryConfirmed(true);
       }
       return data;
     } catch (problem) {
@@ -591,6 +597,7 @@ function App() {
       setSession(null);
       setCoach(null);
       setSelectedFragment(null);
+      setDraftSelection(undefined);
       setRestoredExercise(null);
       const initialMix = {
         rhythm: saved?.rhythm,
@@ -1434,6 +1441,7 @@ function App() {
               }}
               buffers={engine.current.buffers} rhythm={rhythm} onSection={({ start, end }) => {
                 setSelectedFragment(null);
+                setDraftSelection(undefined);
                 updateLoop(true, { ...mix, start, end }, start);
               }}
               duration={duration} request={request} formatTime={formatTime}
@@ -1442,6 +1450,8 @@ function App() {
               onSaved={(fragment) => {
                 const current = latestKaraoke.current.mix;
                 if (!current || current.start !== fragment.start || current.end !== fragment.end) return;
+                // A recovered named range is separate from any unnamed draft at these bounds.
+                if (draftSelection?.source && draftSelection.start === current.start && draftSelection.end === current.end) return;
                 for (const instrument of ["guitar", "bass"] as const) {
                   const key = riffDraftKey(active.id, fragment, instrument, null);
                   const draft = riffDrafts.current.get(key);
@@ -1462,6 +1472,7 @@ function App() {
               onSelect={(fragment) => {
                 pendingPractice.current?.abort();
                 setRestoredExercise(null);
+                setDraftSelection(undefined);
                 setSelectedFragment(fragment);
                 updateLoop(true, { ...mix, start: fragment.start, end: fragment.end }, fragment.start);
               }} />
@@ -1479,11 +1490,13 @@ function App() {
                 return <RiffPanel key={`riff-${active.id}-${fragmentId}-${mix.start}-${mix.end}-${restored?.version ?? 0}`}
                   projectId={active.id} fragmentId={fragmentId} canRefine={active.stem_count === 4}
                   bounds={mix} position={time} looping={loop} buffers={engine.current!.buffers} drafts={riffDrafts.current}
-                  duration={duration} draftInstrument={draftSelection?.mix === mix ? draftSelection.instrument : undefined}
-                  selectDraftRange={({ start, end, instrument }) => {
+                  duration={duration} draftRange={!fragmentId && draftSelection?.start === mix.start && draftSelection.end === mix.end
+                    ? draftSelection : undefined}
+                  selectDraftRange={range => {
+                    const { start, end } = range;
                     const next = start === mix.start && end === mix.end ? mix : { ...mix, start, end };
                     setSelectedFragment(null);
-                    setDraftSelection({ mix: next, instrument });
+                    setDraftSelection(range);
                     if (next !== mix) updateLoop(loop, next, start);
                   }}
                   exercisePlaying={playing} exerciseTempo={engine.current!.exerciseTempo} exerciseTracks={mix.tracks}
@@ -1545,6 +1558,7 @@ function App() {
            onOpen={openFromSetlist} onExport={downloadSetlist} />
         : <p role="status">Wczytywanie projektów…</p>)}
       {view === "projects" && <section className="projects-view"><div className="page-intro"><span className="section-kicker">TWOJA BIBLIOTEKA</span><h2>Każda próba zaczyna się tutaj.</h2><p>Dodaj utwór, a przygotujemy ścieżki do Twojego miksu.</p></div>
+          {libraryConfirmed && <MissingProjectDrafts library={library} download={downloadBlob} />}
           <div className="library-grid"><div>{uploadControl}
             <form className="upload-note" onSubmit={(event) => {
               event.preventDefault();

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { dailyPlan, hasResults, readResults, resultKey, type PracticeBlock, type PracticeEntry, type Result } from "./riffProgress";
+import { dailyPlan, hasResults, readResults, resultKey, resultPrefix, type PracticeBlock, type PracticeEntry, type Result } from "./riffProgress";
 import type { Fragment } from "./SavedFragments";
 import "./dailyPractice.css";
 
@@ -45,8 +45,16 @@ function Trend({ results }: Pick<PracticeEntry, "results">) {
 export function DailyPractice({ projects, request, start }: Props) {
   const [blocks, setBlocks] = useState<PracticeBlock[] | null>(null);
   const [incomplete, setIncomplete] = useState(false);
+  const [resultsVersion, setResultsVersion] = useState(0);
+  useEffect(() => {
+    function changed(event: StorageEvent) {
+      if (event.key === null || event.key.startsWith(resultPrefix)) setResultsVersion(n => n + 1);
+    }
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
   // Polling replaces the project array even when no relevant song has changed.
-  const ready = JSON.stringify(projects.filter(p => p.status === "ready" && hasResults(p.id))
+  const ready = JSON.stringify(projects.filter(p => p.status === "ready")
     .map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id)));
   useEffect(() => {
     const controller = new AbortController();
@@ -57,6 +65,7 @@ export function DailyPractice({ projects, request, start }: Props) {
       const songs: { id: string; name: string }[] = JSON.parse(ready);
       for (const project of songs) {
         if (signal.aborted) return;
+        if (!hasResults(project.id)) continue;
         try {
           const response = await request(`/api/projects/${project.id}/fragments`, { signal });
           const fragments: Fragment[] = await response.json();
@@ -73,7 +82,7 @@ export function DailyPractice({ projects, request, start }: Props) {
     }
     void load();
     return () => controller.abort();
-  }, [ready, request]);
+  }, [ready, request, resultsVersion]);
   return <section className="daily" aria-label="Plan na 15 minut">
     <h3>Plan na 15 minut</h3>
     {incomplete && <p>Nie udało się pobrać części fragmentów.</p>}

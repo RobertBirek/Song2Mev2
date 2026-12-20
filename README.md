@@ -22,9 +22,15 @@ Przeglądarka zachowuje lokalne szkice tekstu, akordów i tabulatur. Po ponownym
 
 W panelu **Nuty i tabulatura** wybierz ten sam instrument i fragment lub cały utwór. Jeśli pętla A–B nie miała nazwy, użyj **Wybierz zakres szkicu**. Przycisk odtworzy granice i wybierze instrument. Następnie możesz przywrócić tabulaturę.
 
+Gdy nazwany fragment usunięto, wybierz zakres szkicu z dopiskiem **z fragmentu** i przywróć tabulaturę. Otworzysz lokalny zakres A–B z pierwotnymi granicami, instrumentem i siatką rytmiczną. Szkic pozostaje oddzielny od nienazwanej pętli i innych fragmentów o tych samych granicach.
+
 W kilku kartach możesz mieć różne szkice tego samego utworu. Aplikacja nie łączy ich automatycznie. Kopie pozostają w tym profilu przeglądarki, poza kopią zapasową serwera. Jeśli widzisz ostrzeżenie o braku miejsca lub dostępu do pamięci, zapisz zmiany w projekcie przed zamknięciem karty. Wyczyszczenie danych witryny usuwa lokalne kopie.
 
 Jeśli projekt usunięto, a w otwartej karcie zostały zmiany, których przeglądarka nie zdołała zapisać, wybierz **Pobierz szkice (JSON)** przed odświeżeniem lub zamknięciem strony. W pliku znajdziesz te zmiany wraz z czasami, instrumentami i zakresami. Możesz z niego ręcznie odtworzyć treść. Aplikacja nie importuje tego pliku. **Odrzuć szkice z tej karty** usuwa kopię po potwierdzeniu.
+
+Kopie zapisane w przeglądarce w trakcie usuwania projektu możesz pobrać także po odświeżeniu. Otwórz **Projekty** i po wczytaniu biblioteki wybierz **Pobierz lokalne szkice (JSON)** przy identyfikatorze brakującego projektu. Plik zawiera wszystkie zachowane, poprawne wersje. Pobieranie pozostawia kopie na urządzeniu.
+
+W **Karaoke** przycisk **Wczytaj propozycję** poprosi o potwierdzenie, jeśli zastąpisz aktywny szkic tekstu i jego lokalną kopię. Pustej propozycji nie można wczytać.
 
 W panelu **Karaoke** wybierz **Dopasuj do wokalu**. Jeśli co najmniej trzy wejścia po pauzach wskazują zgodne przesunięcie, edytor zaproponuje przesunięcie całego tekstu do 1,5 s w obie strony. Osobno sprawdzi granice słów w zakresie 0,25 s. Przy ciągłym śpiewie i powtarzalnych frazach wskazanie właściwej granicy może wymagać ręcznej korekty.
 
@@ -91,11 +97,15 @@ Wybierz **Offline** lub otwórz aplikację bez sieci. Możesz odtwarzać gotowy 
 
 Jeśli po przesunięciu mikrofonu wycinek nie zawiera żadnych próbek, studio pomija tę partię. Jeśli zapis cięcia jest uszkodzony, odsłuch tej partii wymaga użycia **Przywróć całe nagranie**. Przed kolejnym eksportem ustaw ponownie granice.
 
+Jeśli w innej karcie zapisano zmianę montażu, studio blokuje edycję i odtwarzanie starszej wersji, dogrywkę oraz pobieranie wykonania. Zamknij i ponownie otwórz **Nagraj partię**, żeby wczytać aktualny miks. Przy braku miejsca lub dostępu do pamięci możesz nadal odsłuchać i pobrać bieżące wykonanie, o ile studio nie wykryło konfliktu. Przed zamknięciem panelu wybierz **Ponów zapis montażu**. Dopóki widzisz ostrzeżenie o niezapisanym montażu, ostatnie zmiany są tylko w otwartym panelu.
+
 **Porównanie.** Klikaj **Solo** przy kolejnych podejściach. Zależnie od ustawienia **Dodaj podkład** usłyszysz wybraną partię z muzyką lub sam mikrofon. Solo nie zmienia eksportu ani ustawień wyciszenia. **Wyrównaj głośność podejść** dobiera poziom z zachowanego fragmentu każdego nagrania (cel −18 dBFS RMS, szczyt do −1 dBFS, wzmocnienie do +18 dB). Efekty i suma ścieżek mogą podnieść poziom końcowy. Odznacz opcję, aby wrócić do ręcznych poziomów.
 
 ### Plan ćwiczeń na 15 minut
 
 Zapisz fragment i wykonaj próbę w trenerze riffów. W **Ćwiczeniach** znajdziesz do trzech fragmentów, zaczynając od najtrudniejszego. Wykres pokazuje trafienia wysokości i rytmu dla tego samego fragmentu, instrumentu, tempa, transpozycji i liczby nut. Po zmianie nut bez zmiany ich liczby wcześniejsze wyniki mogą dotyczyć poprzedniej wersji. Próby z zerem w obu ocenach mogą oznaczać ciszę i nie wpływają na plan.
+
+Otwarty plan odświeża się po zapisaniu lub usunięciu wyników w innej karcie tego samego profilu przeglądarki.
 
 Jeśli słabszy wynik spadnie poniżej 70%, dostaniesz propozycję wolniejszego tempa, o ile mikser je oferuje. Po dwóch kolejnych porównywalnych próbach powyżej 90% w obu ocenach możesz przyspieszyć. **Ćwicz w pętli** otwiera tabulaturę, ustawia granice A–B i transpozycję ostatniej próby. Po czterech uderzeniach odliczania ruszy pętla z proponowanym tempem.
 

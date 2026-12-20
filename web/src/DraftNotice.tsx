@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { readDrafts, removeDraft, type DraftScope, type LocalDraft } from "./draftStorage";
+import { useEffect, useMemo, useState } from "react";
+import { draftPrefix, missingProjectDrafts, readDrafts, removeDraft, type DraftScope, type LocalDraft } from "./draftStorage";
 
 type Props<T> = {
   scope: DraftScope<T>;
@@ -13,6 +13,35 @@ export function DraftNotice<T>(props: Props<T>) {
   // Edits in the open tab always take precedence, including after switching songs.
   if (current) return current.problem ? <p role="alert">{current.problem}</p> : null;
   return <Recovery key={scope.prefix} {...props} />;
+}
+
+export function MissingProjectDrafts({ library, download }: {
+  library: { id: string }[];
+  download: (blob: Blob, name: string) => void;
+}) {
+  const [revision, setRevision] = useState(0);
+  const ids = useMemo(() => new Set(library.map(p => p.id)), [library]);
+  const copies = useMemo(() => missingProjectDrafts(ids), [ids, revision]);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(draftPrefix)) setRevision(n => n + 1);
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, []);
+  if (!copies.size) return null;
+  return <section aria-label="Szkice spoza biblioteki">
+    <h3>Lokalne szkice projektów spoza biblioteki</h3>
+    <p>Plik zawiera wszystkie zachowane wersje. Pobranie pozostawia szkice w przeglądarce.</p>
+    {Array.from(copies, ([id, copy]) => <div key={id} className="karaoke-word-timing">
+      <span className="draft-preview">Projekt {id} · Teksty: {copy.lyrics.length} · Akordy: {copy.harmony.length} · Tabulatury: {copy.tabs.length}</span>
+      <button type="button" onClick={() => {
+        const latest = missingProjectDrafts(ids).get(id);
+        if (!latest) return setRevision(n => n + 1);
+        download(new Blob([JSON.stringify(latest, null, 2)], { type: "application/json" }), `song2me-szkice-${id}.json`);
+      }}>Pobierz lokalne szkice (JSON)</button>
+    </div>)}
+  </section>;
 }
 
 function Recovery<T>({ scope, restore, disabled }: Props<T>) {

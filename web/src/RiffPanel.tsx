@@ -26,7 +26,7 @@ type Props = {
   canRefine: boolean;
   bounds: Bounds;
   duration: number;
-  draftInstrument?: RiffInstrument;
+  draftRange?: RiffDraftRange;
   selectDraftRange: (range: RiffDraftRange) => void;
   position: number;
   looping: boolean;
@@ -55,13 +55,17 @@ export function RiffPanel(props: Props) {
   const guitar = riffBuffer(props.buffers, "guitar");
   const bass = riffBuffer(props.buffers, "bass");
   const [instrument, setInstrument] = useState<RiffInstrument>(() => {
-    if ((props.restoredExercise?.instrument ?? props.draftInstrument) === "bass" && bass) return "bass";
+    if ((props.restoredExercise?.instrument ?? props.draftRange?.instrument) === "bass" && bass) return "bass";
     return guitar ? "guitar" : "bass";
   });
   const [restoreGuide, setRestoreGuide] = useState(
     props.restoredExercise?.instrument === instrument && props.restoredExercise.guide,
   );
   const buffer = instrument === "guitar" ? guitar : bass;
+  // A local source selects only the draft namespace. Only fragmentId enables
+  // server reads and writes, even for a newly named fragment at the same A–B.
+  const source = props.fragmentId ?? (props.draftRange?.instrument === instrument ? props.draftRange.source : null);
+  const localId = riffDraftKey(props.projectId, props.bounds, instrument, full ? "full" : source);
   return <section className="karaoke-panel riff-panel" aria-label="Nuty i tabulatura">
     <label>Instrument <select value={instrument} onChange={(event) => {
       setRestoreGuide(false);
@@ -75,9 +79,9 @@ export function RiffPanel(props: Props) {
       <option value="fragment">Fragment A–B</option>
       <option value="full">Cały utwór</option>
     </select></label>
-    <DraftRanges key={`ranges-${instrument}-${full}`} projectId={props.projectId} duration={props.duration}
+    <DraftRanges key={`ranges-${localId}`} projectId={props.projectId} duration={props.duration}
       drafts={props.drafts} buffers={props.buffers}
-      current={riffDraftKey(props.projectId, props.bounds, instrument, full ? "full" : props.fragmentId)}
+      current={props.fragmentId ? "" : localId}
       selectDraftRange={range => {
         setFull(false);
         setRestoreGuide(false);
@@ -86,7 +90,7 @@ export function RiffPanel(props: Props) {
       }} />
     {!guitar && <p>Do analizy gitary potrzebna jest osobna ścieżka.{" "}
       {props.canRefine && <a href="#refinement">Przejdź do wydzielania gitary</a>}</p>}
-    {buffer && <RiffEditor key={`${instrument}-${full}`} {...props} full={full}
+    {buffer && <RiffEditor key={localId} {...props} full={full} source={source}
       bounds={full ? { start: 0, end: buffer.duration } : props.bounds}
       fragmentId={full ? null : props.fragmentId}
       instrument={instrument} buffer={buffer} restoreGuide={!full && restoreGuide} />}
@@ -110,16 +114,17 @@ function DraftRanges({ projectId, duration, drafts, current, buffers, selectDraf
     {Array.from(ranges, ([id, range]) => <button key={id} type="button" disabled={!riffBuffer(buffers, range.instrument)}
       onClick={() => selectDraftRange(range)}>
       Wybierz zakres szkicu: {range.instrument === "bass" ? "Bas" : "Gitara"} · {range.start.toFixed(3)}–{range.end.toFixed(3)} s
+      {range.source && ` · z fragmentu ${range.source.slice(0, 8)}`}
     </button>)}
   </div>;
 }
 
 function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrument, buffer, drafts, request, seek,
   readPlayhead, setGuide, listen, listenPitch, download, restoreGuide, exercisePlaying, exerciseTempo, exerciseTracks,
-  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning, full }:
-  Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean; full: boolean }) {
+  rememberExercise, rehearsalPhase, startRehearsal, ladderTempo, openCoach, learning, full, source }:
+  Props & { instrument: RiffInstrument; buffer: AudioBuffer; restoreGuide: boolean; full: boolean; source: string | null }) {
   const { start, end } = bounds;
-  const fragment = full ? "full" : fragmentId;
+  const fragment = full ? "full" : source;
   const draftKey = riffDraftKey(projectId, bounds, instrument, fragment);
   const scope = useMemo(() => riffScope(projectId, { start, end }, instrument, fragment),
     [projectId, start, end, instrument, fragment]);
@@ -352,7 +357,9 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       <p>Rozpoznawanie najlepiej działa na pojedynczej linii melodycznej, np. riffie, solówce lub partii basu.
       Nowa nuta zaczyna się w miejscu odsłuchu, a poza fragmentem — w punkcie A.</p>}
     {!rangeValid && <p>Zaznacz fragment A–B o długości do 30 sekund.</p>}
-    {!full && !fragmentId && <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w sekcji „Zapisane fragmenty”.</p>}
+    {!full && !fragmentId && (source
+      ? <p>To lokalny zakres A–B ze szkicu fragmentu {source.slice(0, 8)}. Wybranie lub zapisanie innego fragmentu nie przeniesie do niego nut.</p>
+      : <p>Aby zapisać nuty w projekcie, najpierw zapisz i wybierz fragment A–B w sekcji „Zapisane fragmenty”.</p>)}
     {progress > 0 && <div>
       <progress value={progress - 1} max={Math.ceil(end / 24)} aria-label="Postęp analizy" />
       <span> Odcinek {progress} z {Math.ceil(end / 24)} </span>

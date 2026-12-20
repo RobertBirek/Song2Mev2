@@ -53,6 +53,31 @@ def open_delayed_loop(page, *, playing=False, previous_project=False):
 
 
 class DailyPracticeTest(unittest.TestCase):
+    def test_open_plan_follows_another_tabs_attempts_and_clear(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            context = browser.new_context()
+            page, other = context.new_page(), context.new_page()
+            for tab in (page, other):
+                mock_studio(tab)
+                tab.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
+            add = """trial => {
+              const key = "song2me:riff-results:v1:test:b:bass:2:3";
+              localStorage.setItem(key, JSON.stringify([trial, ...JSON.parse(localStorage.getItem(key) || "[]")]));
+            }"""
+            attempt = dict(id="old", date=1, tempo=.9, semitones=0, total=10, pitch=4, rhythm=9)
+            other.evaluate(add, attempt)
+            page.get_by_role("button", name="Ćwiczenia", exact=True).click()
+            plan = page.get_by_role("region", name="Plan na 15 minut")
+            expect(plan).to_contain_text("Ćwicz w pętli · 75%")
+            other.evaluate(add, dict(attempt, id="new", date=2, semitones=-2, pitch=8))
+            expect(plan).to_contain_text("Transpozycja: -2")
+            expect(plan).to_contain_text("Ćwicz w pętli · 90%")
+            other.evaluate("localStorage.clear()")
+            expect(plan).to_contain_text("Trener riffu")
+            expect(plan.get_by_role("article")).to_have_count(0)
+            browser.close()
+
     def test_only_reliable_attempts_and_confirmed_improvement_change_tempo(self):
         output = subprocess.check_output(["node", "--input-type=module", "-e", """
             import { dailyPlan, readResults } from './web/src/riffProgress.ts';

@@ -32,8 +32,10 @@ export function nextTempo(tempo: number, score: Result, hasSignal: boolean) {
   return tempo;
 }
 
+export const resultPrefix = "song2me:riff-results:v1:";
+
 function prefix(project: string, fragment?: string) {
-  const root = `song2me:riff-results:v1:${encodeURIComponent(project)}:`;
+  const root = `${resultPrefix}${encodeURIComponent(project)}:`;
   return fragment === undefined ? root : `${root}${encodeURIComponent(fragment)}:`;
 }
 

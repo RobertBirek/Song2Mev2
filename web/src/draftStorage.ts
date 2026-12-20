@@ -13,9 +13,10 @@ export type DraftScope<T> = {
 // supersede a previous copy on the next successful local write.
 export type LocalDraft<T> = { value: T; key?: string; previousKey?: string; problem?: string };
 type StoredDraft<T> = { value: T; key: string; updated: number };
+export const draftPrefix = "song2me:draft:v1:";
 
 function projectPrefix(project: string) {
-  return `song2me:draft:v1:${encodeURIComponent(project)}:`;
+  return `${draftPrefix}${encodeURIComponent(project)}:`;
 }
 
 export function lyricDrafts(project: string): DraftScope<LyricWord[]> {
@@ -150,25 +151,31 @@ export function readDrafts<T>(scope: DraftScope<T>) {
   return { copies: copies.sort((a, b) => b.updated - a.updated), problem };
 }
 
-export type RiffDraftRange = Bounds & { instrument: RiffInstrument };
+export type RiffDraftRange = Bounds & { instrument: RiffInstrument; source: string | null };
 
-// Unnamed A–B ranges have no entry in SavedFragments. Keep the original
-// floating-point boundaries from the key; even the seek slider rounds them.
+function riffRange(project: string, id: string): RiffDraftRange | undefined {
+  const [, start, end, instrument, source] = JSON.parse(id);
+  if ((instrument !== "bass" && instrument !== "guitar") ||
+    (source !== null && (typeof source !== "string" || !source.trim())) ||
+    !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start ||
+    (source === "full" ? start !== 0 : end - start < 0.05 || end - start > 30.000001)) return;
+  const range = { start, end, instrument, source };
+  if (id === riffDraftKey(project, range, instrument, source)) return range;
+}
+
+// Keep the exact boundaries and local identity even if the original named
+// fragment disappears. Selecting a range does not select a server fragment.
 export function readRiffRanges(project: string, duration: number, current: string, active: Iterable<string>) {
   const ranges = new Map<string, RiffDraftRange>();
   const prefix = riffPrefix(project);
   function add(id: string, key?: string) {
     if (id === current || ranges.has(id)) return;
     try {
-      const [, start, end, instrument] = JSON.parse(id);
-      if ((instrument !== "bass" && instrument !== "guitar") ||
-        !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > duration ||
-        end - start < 0.05 || end - start > 30.000001) return;
-      const range = { start, end, instrument };
-      if (id !== riffDraftKey(project, range, instrument, null)) return;
+      const range = riffRange(project, id);
+      if (!range || range.source === "full" || range.end > duration) return;
       if (key) {
         const raw = localStorage.getItem(key);
-        if (!raw || !parseDraft(riffScope(project, range, instrument, null), key, raw)) return;
+        if (!raw || !parseDraft(riffScope(project, range, range.instrument, range.source), key, raw)) return;
       }
       ranges.set(id, range);
     } catch { /* A damaged key must not hide other ranges. */ }
@@ -180,4 +187,52 @@ export function readRiffRanges(project: string, duration: number, current: strin
     }
   } catch { /* DraftNotice reports unavailable storage. Keep this tab's ranges. */ }
   return ranges;
+}
+
+type ProjectCopies = {
+  projectId: string;
+  lyrics: { updated: number; words: LyricWord[] }[];
+  harmony: (Harmony & { updated: number })[];
+  tabs: (RiffDraft & Bounds & { updated: number; instrument: RiffInstrument; scope: "full" | "fragment"; fragmentId: string | null })[];
+};
+
+// Only inspect Song2Me's immutable v1 copies. A late edit in another tab can
+// produce multiple legitimate versions for exactly the same scope.
+export function missingProjectDrafts(library: Set<string>) {
+  const projects = new Map<string, ProjectCopies>();
+  let keys: string[];
+  try { keys = Object.keys(localStorage); } catch { return projects; }
+  for (const key of keys) {
+    if (!key.startsWith(draftPrefix)) continue;
+    try {
+      const separator = key.indexOf(":", draftPrefix.length);
+      const projectId = decodeURIComponent(key.slice(draftPrefix.length, separator));
+      if (!projectId.trim() || library.has(projectId) || !key.startsWith(projectPrefix(projectId))) continue;
+      const last = key.lastIndexOf(":");
+      if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(key.slice(last + 1))) continue;
+      const prefix = key.slice(0, last + 1);
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const copies: ProjectCopies = projects.get(projectId) ?? { projectId, lyrics: [], harmony: [], tabs: [] };
+      if (prefix === lyricDrafts(projectId).prefix) {
+        const copy = parseDraft(lyricDrafts(projectId), key, raw);
+        if (!copy) continue;
+        copies.lyrics.push({ updated: copy.updated, words: copy.value });
+      } else if (prefix === harmonyDrafts(projectId).prefix) {
+        const copy = parseDraft(harmonyDrafts(projectId), key, raw);
+        if (!copy) continue;
+        copies.harmony.push({ ...copy.value, updated: copy.updated });
+      } else if (prefix.startsWith(riffPrefix(projectId))) {
+        const range = riffRange(projectId, key.slice(riffPrefix(projectId).length, last));
+        if (!range) continue;
+        const { start, end, instrument, source } = range;
+        const copy = parseDraft(riffScope(projectId, range, instrument, source), key, raw);
+        if (!copy) continue;
+        copies.tabs.push({ ...copy.value, updated: copy.updated, start, end, instrument,
+          scope: source === "full" ? "full" : "fragment", fragmentId: source === "full" ? null : source });
+      } else continue;
+      projects.set(projectId, copies);
+    } catch { /* Skip a damaged key without hiding the other copies. */ }
+  }
+  return projects;
 }

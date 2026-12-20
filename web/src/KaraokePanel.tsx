@@ -160,7 +160,8 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
         setJob({ status: "queued", error: null, result: null });
         setMessage("Transkrypcja jest w kolejce.");
       })}>Przygotuj tekst</button>
-      {job?.status === "ready" && job.result && <button type="button" onClick={() => {
+      {job?.status === "ready" && job.result && <button type="button" disabled={busy || !job.result.words.length} onClick={() => {
+        if (edits.recovery.current && !window.confirm("Zastąpić bieżący szkic tekstu i jego lokalną kopię propozycją transkrypcji?")) return;
         setWords(job.result!.words); showPage(0); setMessage("Wczytano propozycję. Sprawdź ją przed zapisaniem.");
       }}>Wczytaj propozycję</button>}
       <button type="button" disabled={busy || !words.length} onClick={() => void run(async () => {
@@ -174,6 +175,7 @@ export function KaraokePanel({ projectId, words, edits, onSaved, duration, previ
     </div>
     {(job?.status === "queued" || job?.status === "running") && <p role="status">{job.status === "queued" ? "Tekst czeka w kolejce." : "Trwa transkrypcja wokalu."}</p>}
     {job?.status === "failed" && <p role="alert">{job.error || "Transkrypcja nie powiodła się."}</p>}
+    {job?.status === "ready" && !job.result?.words.length && <p role="status">Transkrypcja nie zawiera słów.</p>}
     {edits.value && <p role="status">Niezapisane zmiany tekstu.</p>}
     {confirmed === words && !edits.value && <p role="status">Zapisano tekst karaoke.</p>}
     {message && <p role="status">{message}</p>}
