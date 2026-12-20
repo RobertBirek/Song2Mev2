@@ -6,6 +6,9 @@ export type TakeKey = [project: string, id: string, name: string];
 
 const database = "song2me-takes";
 const blockedProjects = new Set<string>();
+// Deletion tokens stay in IndexedDB. A fresh load of a restored project can
+// accept its last token without making older tabs writable again.
+const openedAfter = new Map<string, string>();
 
 function transact<T>(mode: IDBTransactionMode,
   operation: (store: IDBObjectStore, scores: IDBObjectStore, deleted: IDBObjectStore) => IDBRequest<T>) {
@@ -59,19 +62,30 @@ function deletionChannel() {
   catch { return null; }
 }
 
-async function recoverCleanups(notify: (project: string) => void) {
-  // Avoid creating or upgrading a recording database just to check the retry queue.
+async function hasDeletionStore() {
+  // Avoid creating or upgrading a recording database just to check for deletions.
   const databases = await indexedDB.databases?.();
-  if (databases && !databases.some(db => db.name === database && db.version === 3)) return;
-  // Only array keys are retry requests. Permanent deletion markers have string keys.
-  const pending = await transact<string[]>("readonly", (_, __, deleted) => deleted.getAll(range("pending")));
-  await Promise.all(pending.map(project => {
-    notify(project);
-    return purge(project);
-  }));
+  return !databases || databases.some(db => db.name === database && db.version === 3);
 }
 
-export function onProjectDeleted(listener: (project: string) => void) {
+export async function rememberProjectGeneration(project: string) {
+  openedAfter.delete(project);
+  try {
+    if (writeBlocked(project) || !await hasDeletionStore()) return;
+    const token = await transact("readonly", (_, __, deleted) => deleted.get(project));
+    // `true` marks an interrupted purge. Never authorize a write over pending data.
+    if (typeof token === "string") openedAfter.set(project, token);
+  } catch { /* Audio playback and WAV download work without IndexedDB. */ }
+}
+
+async function recoverCleanups(retry: (project: string) => Promise<void>) {
+  if (!await hasDeletionStore()) return;
+  // Only array keys are retry requests. Permanent deletion markers have string keys.
+  const pending = await transact<string[]>("readonly", (_, __, deleted) => deleted.getAll(range("pending")));
+  await Promise.all(pending.map(retry));
+}
+
+export function onProjectDeleted(listener: (project: string) => void, retry: (project: string) => Promise<void>) {
   const receive = (project: string) => {
     blockedProjects.add(project);
     listener(project);
@@ -82,7 +96,10 @@ export function onProjectDeleted(listener: (project: string) => void) {
     if (event.key?.startsWith(pendingPrefix) && event.newValue) receive(event.key.slice(pendingPrefix.length));
   };
   window.addEventListener("storage", storage);
-  void recoverCleanups(receive).catch(() => { /* An aborted cleanup keeps its marker for the next launch. */ });
+  void recoverCleanups(project => {
+    receive(project);
+    return retry(project);
+  }).catch(() => { /* The queue itself may be inaccessible if IndexedDB is disabled. */ });
   return () => {
     channel?.close();
     window.removeEventListener("storage", storage);
@@ -99,8 +116,8 @@ export class ProjectDeletedError extends Error {}
 export async function projectWasDeleted(project: string) {
   if (writeBlocked(project)) return true;
   try {
-    const key = await transact("readonly", (_, __, deleted) => deleted.getKey(project));
-    return key !== undefined;
+    const token = await transact("readonly", (_, __, deleted) => deleted.get(project));
+    return token !== openedAfter.get(project) || writeBlocked(project);
   } catch {
     // Recording to memory and downloading a WAV still work without IndexedDB.
     return false;
@@ -109,12 +126,13 @@ export async function projectWasDeleted(project: string) {
 
 export const saveTake = async (project: string, take: Take) => {
   const key: TakeKey = [project, crypto.randomUUID(), take.name];
+  const generation = openedAfter.get(project);
   let blocked = false;
   // The check and the write serialize with clearTakes, even across tabs.
   await transact("readwrite", (store, _, deleted) => {
-    const removed = deleted.getKey(project);
+    const removed = deleted.get(project);
     removed.onsuccess = () => {
-      blocked = removed.result !== undefined || writeBlocked(project);
+      blocked = removed.result !== generation || writeBlocked(project);
       if (!blocked) store.add(take, key);
     };
     return removed;
@@ -128,7 +146,7 @@ export const deleteTake = (key: TakeKey) => transact("readwrite", (store, scores
 });
 function purge(project: string) {
   return transact("readwrite", (store, scores, deleted) => {
-    deleted.put(true, project);
+    deleted.put(crypto.randomUUID(), project);
     deleted.delete(["pending", project]);
     scores.delete(range(project));
     return store.delete(range(project));
@@ -159,10 +177,10 @@ export const listScores = (project: string) =>
   transact<Progress[]>("readonly", (_, scores) => scores.getAll(range(project)));
 export const saveScore = (key: TakeKey, progress: Progress) => transact("readwrite", (store, scores, deleted) => {
   // Don't resurrect a take removed in another tab while the worker was running.
-  const removed = deleted.getKey(key[0]);
+  const removed = deleted.get(key[0]);
   const found = store.getKey(key);
   found.onsuccess = () => {
-    if (found.result && removed.result === undefined && !writeBlocked(key[0])) scores.put(progress, key);
+    if (found.result && removed.result === openedAfter.get(key[0]) && !writeBlocked(key[0])) scores.put(progress, key);
   };
   return found;
 });

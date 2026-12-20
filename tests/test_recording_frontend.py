@@ -14,7 +14,7 @@ class RecordingTest(unittest.TestCase):
         browser = pw.chromium.launch()
         self.addCleanup(browser.close)
         p = self.page = browser.new_context().new_page()
-        p.add_init_script("""
+        p.context.add_init_script("""
           window.mics = [];
           window.AudioContext = class extends AudioContext {
             constructor(...args) { super(...args); window.audio = this; }
@@ -39,7 +39,8 @@ class RecordingTest(unittest.TestCase):
             "mix": {"start": 1, "end": 3, "tracks": {}},
         }]
         p.route("**/api/projects", lambda r: r.fulfill(json=self.projects))
-        p.route("**/api/projects/test/stems/*", lambda r: r.fulfill(body=data.getvalue(), content_type="audio/wav"))
+        self.track = data.getvalue()
+        p.route("**/api/projects/test/stems/*", lambda r: r.fulfill(body=self.track, content_type="audio/wav"))
         p.goto("http://127.0.0.1:5173/", wait_until="domcontentloaded")
         self.open()
 
@@ -126,13 +127,13 @@ class RecordingTest(unittest.TestCase):
         other.goto(self.page.url, wait_until="domcontentloaded")
         return other
 
-    def hold_next_open(self, page):
-        # Delay the app's first transaction, without locking the other tab's DB.
-        page.evaluate("""() => {
+    def hold_next_open(self, page, skip=0):
+        # Delay one transaction, without locking the other tab's DB.
+        page.evaluate("""skip => {
           const open = indexedDB.open.bind(indexedDB);
           indexedDB.open = (...args) => {
             const req = open(...args);
-            if (args[0] === 'song2me-takes') {
+            if (args[0] === 'song2me-takes' && skip-- === 0) {
               indexedDB.open = open;
               req.addEventListener('success', event => {
                 event.stopImmediatePropagation();
@@ -141,7 +142,7 @@ class RecordingTest(unittest.TestCase):
             }
             return req;
           };
-        }""")
+        }""", skip)
 
     keys = """() => new Promise((resolve, reject) => {
       const req = indexedDB.open('song2me-takes');
@@ -167,11 +168,11 @@ class RecordingTest(unittest.TestCase):
           }}
         }}""")
 
-    def hold_save(self):
+    def hold_save(self, after_write=False):
         p, d = self.page, self.panel
         d.get_by_role("button", name="Głos", exact=True).click()
         d.get_by_label("Nazwa podejścia").fill("Spóźnione")
-        self.hold_next_open(p)
+        self.hold_next_open(p, skip=1 if after_write else 0)
         save = d.get_by_role("button", name="Zapisz podejście")
         save.click()
         p.wait_for_function("!!window.resumeOpen")
@@ -363,6 +364,125 @@ class RecordingTest(unittest.TestCase):
         self.start.click()
         expect(p.locator(".empty-studio")).to_be_visible(timeout=3500)
         self.assertEqual(p.evaluate("mics.length"), 0)
+
+    def test_deleted_between_write_and_confirmation_keeps_unsaved_wav(self):
+        p, d = self.page, self.panel
+        p.add_init_script("delete window.BroadcastChannel")
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        self.studio()
+        self.hold_save(after_write=True)
+        self.assertIn("Spóźnione", [k[2] for k in p.evaluate(self.keys)[0]])
+        other = self.other_tab()
+        self.fill_storage(other)
+        self.delete_project(other)
+        self.assertEqual(self.keys_after_cleanup(other), [[], []])
+        p.evaluate("resumeOpen()")
+        expect(d.get_by_role("alert")).to_contain_text("usunię", timeout=3000)
+        expect(d.get_by_role("button", name="Pobierz surowy WAV")).to_be_enabled()
+        expect(d.get_by_role("button", name="Zapisz podejście")).to_have_count(0)
+
+    def test_missing_take_at_confirmation_can_be_saved_again_in_the_same_project(self):
+        p, d = self.page, self.panel
+        self.studio()
+        save = self.hold_save(after_write=True)
+        p.evaluate("""() => new Promise((resolve, reject) => {
+          const req = indexedDB.open('song2me-takes');
+          req.onsuccess = () => {
+            const tx = req.result.transaction('takes', 'readwrite');
+            const store = tx.objectStore('takes'), keys = store.getAllKeys();
+            keys.onsuccess = () => store.delete(keys.result.find(key => key[2] === 'Spóźnione'));
+            tx.oncomplete = resolve;
+            tx.onabort = () => reject(tx.error);
+            req.result.close();
+          };
+        })""")
+        p.evaluate("resumeOpen()")
+        expect(save).to_be_enabled()
+        expect(d.get_by_role("alert")).to_contain_text("WAV")
+        save.click()
+        expect(d.get_by_role("button", name="Spóźnione", exact=True)).to_be_visible()
+
+    def test_unavailable_indexeddb_still_allows_in_memory_recording_and_download(self):
+        p = self.page
+        p.add_init_script("""
+          Object.defineProperty(window, 'indexedDB', {
+            get() { throw new DOMException('Denied', 'SecurityError'); }
+          });
+        """)
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        expect(self.panel.get_by_role("alert")).to_contain_text("WAV")
+        self.panel.get_by_label("Zakres nagrania").select_option("fragment")
+        self.start.click()
+        save = self.panel.get_by_role("button", name="Zapisz podejście")
+        expect(save).to_be_enabled(timeout=12000)
+        save.click()
+        expect(self.panel.get_by_role("alert")).to_contain_text("pamięci")
+        with p.expect_download() as downloaded:
+            self.panel.get_by_role("button", name="Pobierz nagranie WAV").click()
+        with wave.open(str(downloaded.value.path())) as output:
+            self.assertEqual(output.getnframes(), 88200)
+            self.assertTrue(any(output.readframes(88200)))
+
+    def test_restored_project_allows_new_recordings_but_not_an_old_tabs_save(self):
+        old, recovery = self.page, self.panel
+        old.add_init_script("delete window.BroadcastChannel")
+        old.reload(wait_until="domcontentloaded")
+        self.open()
+        self.studio()
+        self.hold_save()
+        restored = self.projects[0]
+        other = self.other_tab()
+        self.fill_storage(other)
+        self.delete_project(other)
+        self.assertEqual(self.keys_after_cleanup(other), [[], []])
+        self.projects.append(restored)
+        self.page = self.other_tab()
+        self.page.route("**/api/projects/test/stems/*", lambda r: r.fulfill(body=self.track, content_type="audio/wav"))
+        self.open()
+        self.panel.get_by_label("Zakres nagrania").select_option("fragment")
+        self.start.click()
+        save = self.panel.get_by_role("button", name="Zapisz podejście")
+        expect(save).to_be_enabled(timeout=12000)
+        save.click()
+        expect(self.panel.get_by_text("Zapisano na tym urządzeniu.")).to_be_visible()
+        self.panel.get_by_role("button", name="Dodaj do miksu: Wokal 1").click()
+        expect(self.panel.get_by_label("Usuń z miksu: Wokal 1")).to_be_visible()
+        session = self.page.evaluate("localStorage.getItem('song2me-studio:test')")
+        self.assertIsNotNone(session)
+        old.evaluate("resumeOpen()")
+        expect(recovery.get_by_role("alert")).to_contain_text("usunię")
+        expect(recovery.get_by_role("button", name="Pobierz surowy WAV")).to_be_enabled()
+        self.assertEqual([k[2] for k in old.evaluate(self.keys)[0]], ["Wokal 1"])
+        self.assertEqual(old.evaluate("localStorage.getItem('song2me-studio:test')"), session)
+
+    def test_second_cleanup_failure_after_reload_still_offers_retry(self):
+        p = self.page
+        self.studio()
+        other = self.other_tab()
+        self.fill_storage(other)
+        self.abort_cleanup(other)
+        self.delete_project(other)
+        retry = other.get_by_role("button", name="Ponów usuwanie nagrań")
+        expect(retry).to_be_enabled()
+        p.close()
+        other.add_init_script("""
+          const remove = IDBObjectStore.prototype.delete;
+          IDBObjectStore.prototype.delete = function(key) {
+            const result = remove.call(this, key);
+            if (this.name === "takes") {
+              IDBObjectStore.prototype.delete = remove;
+              this.transaction.abort();
+            }
+            return result;
+          };
+        """)
+        other.reload(wait_until="domcontentloaded")
+        expect(retry).to_be_enabled(timeout=3500)
+        retry.click()
+        expect(retry).to_have_count(0)
+        self.assertEqual(other.evaluate(self.keys), [[], []])
 
     def test_failed_cleanup_retries_on_reload_and_keeps_other_takes_and_offline_mix(self):
         p = self.page
@@ -632,10 +752,10 @@ class RecordingTest(unittest.TestCase):
         expect(original).to_have_attribute("aria-pressed", "false")
         self.assertEqual(p.evaluate("mics.length"), 0)
 
-    def acoustic_path(self):
+    def acoustic_path(self, measurements=1):
         # Simulate the acoustic path with a known delay, keeping the real
         # worklet and its timestamps. The next take gets a pulse at +300 ms.
-        self.page.evaluate("""() => {
+        self.page.evaluate("""measurements => {
           const start = AudioBufferSourceNode.prototype.start;
           const path = new DelayNode(audio, {delayTime:.137});
           // getUserMedia in this fixture allocates a fresh synthetic stream
@@ -648,8 +768,8 @@ class RecordingTest(unittest.TestCase):
           };
           audio.createMediaStreamSource = () => path;
           AudioBufferSourceNode.prototype.start = function(at, ...args) {
-            if (mics.length === 1) this.connect(path);
-            if (mics.length === 2 && !window.pulsed) {
+            if (mics.length <= measurements) this.connect(path);
+            if (mics.length === measurements + 1 && !window.pulsed) {
               window.pulsed = true;
               const pulse = audio.createBufferSource();
               pulse.buffer = audio.createBuffer(1, 200, audio.sampleRate);
@@ -659,7 +779,26 @@ class RecordingTest(unittest.TestCase):
             }
             return start.call(this, at, ...args);
           };
-        }""")
+        }""", measurements)
+
+    def test_device_change_after_two_completed_calibrations_resets_the_next_take(self):
+        p, d = self.page, self.panel
+        self.acoustic_path(measurements=2)
+        p.evaluate("Object.defineProperties(audio, {baseLatency: {value: .012}, outputLatency: {value: .025}})")
+        summary = d.locator(".take-calibration summary")
+        summary.click()
+        measure = d.get_by_role("button", name="Zmierz opóźnienie")
+        for i in range(2):
+            measure.click()
+            p.wait_for_function("i => mics[i]?.readyState === 'ended'", arg=i, timeout=12000)
+            expect(measure).to_be_enabled()
+            expect(summary).to_contain_text("137 ms")
+            expect(d.get_by_role("alert")).to_have_count(0)
+        p.evaluate("navigator.mediaDevices.dispatchEvent(new Event('devicechange'))")
+        expect(summary).to_contain_text("szacowane")
+        d.get_by_label("Zakres nagrania").select_option("fragment")
+        self.start.click()
+        expect(d.get_by_text("szacowana kompensacja 37 ms", exact=False)).to_be_visible(timeout=12000)
 
     def test_device_change_during_calibration_invalidates_measurement(self):
         p, d = self.page, self.panel

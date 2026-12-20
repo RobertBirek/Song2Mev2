@@ -316,6 +316,13 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
           const key = await saveTake(project, { ...take, name: take.name.trim() });
           const keys = await listTakes(project);
           if (removed.current) return;
+          if (!keys.some(([, id]) => id === key[1])) {
+            if (await projectWasDeleted(project)) throw new ProjectDeletedError();
+            // A single take can also be removed without deleting its project.
+            setSaved(keys);
+            setError("Nagranie zniknęło z pamięci urządzenia. Zapisz je ponownie lub pobierz WAV.");
+            return;
+          }
           setSelected(key); setSaved(keys);
           setUnsaved(false); setMessage("Zapisano na tym urządzeniu.");
         })}>Zapisz podejście</button>

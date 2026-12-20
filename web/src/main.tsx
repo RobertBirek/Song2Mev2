@@ -15,7 +15,7 @@ import { readSound, type Concert, type Sound } from "./Stage";
 import { riffBuffer } from "./audio";
 import { PracticePanel } from "./PracticePanel";
 import { RecordingPanel } from "./RecordingPanel";
-import { clearTakes, onProjectDeleted, pendingTakeCleanups } from "./takeStorage";
+import { clearTakes, onProjectDeleted, pendingTakeCleanups, rememberProjectGeneration } from "./takeStorage";
 import { storageKey as studioKey } from "./multitrack";
 import { RiffPanel } from "./RiffPanel";
 import { RiffCoach } from "./RiffCoach";
@@ -75,12 +75,16 @@ function SeparationStatus({ progress, label }: { progress?: SeparationProgress |
   </div>;
 }
 
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, init);
   if (!response.ok) {
     const fallback = `Błąd serwera (${response.status}).`;
     const data = await response.json().catch(() => null);
-    throw new Error(typeof data?.detail === "string" ? data.detail : fallback);
+    throw new HttpError(response.status, typeof data?.detail === "string" ? data.detail : fallback);
   }
   return response;
 }
@@ -249,10 +253,8 @@ function App() {
       // confirm that the server removed the project despite a lost response.
       for (const id of checkDeletions) {
         if (!uncertainDeletes.current.has(id)) continue;
-        if (data.some(project => project.id === id)) {
-          finishDeleteCheck(id);
-          continue;
-        }
+        // A dropped connection can let this GET overtake the DELETE on the server.
+        if (data.some(project => project.id === id)) continue;
         projectDeleted(id);
         await cleanupRecordings(id);
       }
@@ -488,7 +490,9 @@ function App() {
     setLoadingProject({ name: project.name, done: 0, total: projectStems.length, current: trackLabel(projectStems[0]) });
     try {
       const audio = context.current ??= new AudioContext({ sampleRate: 44100 });
-      await audio.resume();
+      // Capture the deletion token before fetching fresh stems, never on a
+      // background library refresh or when expanding a still-open mixer.
+      await Promise.all([audio.resume(), !sameProject && rememberProjectGeneration(project.id)]);
       const buffers = await loadProjectStems(project.id, projectStems, audio,
         path => request(path, { signal: controller.signal, headers: { "X-Song2Me-Layout": String(layout.length) } }), {
           signal: controller.signal,
@@ -833,10 +837,12 @@ function App() {
       if (JSON.parse(key)[0] === id) riffDrafts.current.delete(key);
     }
     clearResults(id);
-    try { localStorage.removeItem(studioKey(id)); } catch { /* Local storage is optional. */ }
   }
 
   async function cleanupRecordings(id: string) {
+    // Only the tab performing cleanup may remove shared settings. A stale
+    // editor can discover a deletion after the project has been restored.
+    try { localStorage.removeItem(studioKey(id)); } catch { /* Local storage is optional. */ }
     try {
       await clearTakes(id);
       setFailedCleanups(items => items.filter(item => item !== id));
@@ -847,7 +853,7 @@ function App() {
 
   useEffect(() => {
     for (const id of pendingTakeCleanups()) void cleanupRecordings(id);
-    return onProjectDeleted(projectDeleted);
+    return onProjectDeleted(projectDeleted, cleanupRecordings);
   }, []);
 
   function closeProject() {
@@ -877,6 +883,8 @@ function App() {
     try {
       await request(`/api/projects/${project.id}`, { method: "DELETE", headers: mutation });
     } catch (problem) {
+      // These responses explicitly reject the operation before mark_deleting.
+      if (problem instanceof HttpError && [401, 403, 409].includes(problem.status)) throw problem;
       uncertainDeletes.current.add(project.id);
       try { localStorage.setItem(checkDeletePrefix + project.id, "1"); } catch { /* Keep the in-memory check. */ }
       const current = await refresh().catch(() => undefined);
