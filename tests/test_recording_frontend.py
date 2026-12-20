@@ -85,6 +85,14 @@ class RecordingTest(unittest.TestCase):
         p.reload()
         expect(p.locator("audio")).to_have_count(0)
 
+    def wait_for_studio(self, condition):
+        # The controls update before the Web Lock is granted. Reloading while
+        # the write is queued can accept the browser's discard warning.
+        self.page.wait_for_function(f"""() => {{
+          const mix = JSON.parse(localStorage.getItem('song2me-studio:test'));
+          return mix && ({condition});
+        }}""", timeout=5000)
+
     def studio(self, takes=None):
         p = self.page
         self.panel.get_by_label("Zamknij nagrywanie").click()
@@ -113,6 +121,7 @@ class RecordingTest(unittest.TestCase):
             self.assertTrue(add.is_visible())
             add.click()
             expect(d.get_by_label(f"Usuń z miksu: {name}")).to_be_visible()
+        self.wait_for_studio(f"mix.lanes.length === {len(takes)}")
         return d.get_by_role("region", name="Studio wielościeżkowe")
 
     def delete_project(self, page):
@@ -454,6 +463,7 @@ class RecordingTest(unittest.TestCase):
         expect(self.panel.get_by_text("Zapisano na tym urządzeniu.")).to_be_visible()
         self.panel.get_by_role("button", name="Dodaj do miksu: Wokal 1").click()
         expect(self.panel.get_by_label("Usuń z miksu: Wokal 1")).to_be_visible()
+        self.wait_for_studio("mix.lanes[0]?.key[2] === 'Wokal 1'")
         session = self.page.evaluate("localStorage.getItem('song2me-studio:test')")
         self.assertIsNotNone(session)
         old.evaluate("resumeOpen()")
@@ -546,6 +556,7 @@ class RecordingTest(unittest.TestCase):
         studio.get_by_label("Dodaj podkład").uncheck()
         studio.get_by_label("Panorama: Głos").fill("-1")
         studio.get_by_label("Panorama: Rytm").fill("1")
+        self.wait_for_studio("!mix.includeBacking && mix.lanes[0].pan === -1 && mix.lanes[1].pan === 1")
         return studio
 
     def other_studio(self):
@@ -634,6 +645,39 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual(downloads, [])
         expect(self.panel.get_by_role("alert")).to_contain_text("ponownie")
 
+    def test_studio_queued_cut_is_saved_unless_closure_is_confirmed(self):
+        p, s = self.page, self.studio()
+        end = s.get_by_label("Koniec (s): Głos")
+        blocked = "!dispatchEvent(new Event('beforeunload', {cancelable: true}))"
+        for discard, value in [(False, "1.5"), (True, "1.25")]:
+            p.evaluate("""() => new Promise(held => {
+              navigator.locks.request('song2me-studio:test', () => new Promise(release => {
+                window.releaseStudio = release;
+                held();
+              }));
+            })""")
+            end.fill(value)
+            end.press("Enter")
+            self.assertTrue(p.evaluate(blocked))
+            prompts = []
+            p.once("dialog", lambda dialog: (prompts.append(dialog.type),
+                                             dialog.accept() if discard else dialog.dismiss()))
+            self.panel.get_by_label("Zamknij nagrywanie").click()
+            self.assertEqual(prompts, ["confirm"])
+            if discard:
+                expect(self.panel).not_to_be_visible()
+            else:
+                expect(end).to_have_value(value)
+            # Use the same lock to observe any late write after discarding.
+            p.evaluate("""() => {
+              releaseStudio();
+              return navigator.locks.request('song2me-studio:test', () => {});
+            }""")
+            self.assertFalse(p.evaluate(blocked))
+            p.reload(wait_until="domcontentloaded")
+            self.open()
+            expect(end).to_have_value("1.5")
+
     def test_studio_unsaved_cut_survives_preview_export_and_cancelled_close_until_retry(self):
         p = self.page
         s = self.split_takes([
@@ -704,6 +748,7 @@ class RecordingTest(unittest.TestCase):
         s.get_by_label("Początek (s): Rytm").fill("1.5")
         s.get_by_label("Koniec (s): Rytm").fill("1.85")
         s.get_by_label("Koniec (s): Rytm").press("Enter")
+        self.wait_for_studio("mix.lanes[1].trim?.end === 1.85")
         p.reload(wait_until="domcontentloaded")
         self.open()
         after = self.export_studio(s)
@@ -766,6 +811,7 @@ class RecordingTest(unittest.TestCase):
         end = s.get_by_label("Koniec (s): Głos")
         end.fill("1.45")
         end.press("Tab")
+        self.wait_for_studio("mix.lanes[0].trim?.end === 1.45")
         saved = p.evaluate("localStorage.getItem('song2me-studio:test')")
         export = s.get_by_role("button", name="Pobierz wykonanie WAV")
         # "2" on its own would unintentionally restore the original end.
@@ -832,6 +878,7 @@ class RecordingTest(unittest.TestCase):
             ["Rezerwa", "vocals", 1, 1, 0, 550, 0],
         ])
         s.get_by_label("Wycisz: Rezerwa").check()
+        self.wait_for_studio("mix.lanes[2].mute")
         p.evaluate("""() => {
           const key = "song2me-studio:test", studio = JSON.parse(localStorage.getItem(key));
           studio.lanes[0].trim = {start: 1.8, end: 1.1};
@@ -847,11 +894,13 @@ class RecordingTest(unittest.TestCase):
             if attempt == 0:
                 # Re-saving another lane must not turn a bad cut into an untrimmed take.
                 s.get_by_label("Głośność: Rytm").fill("0.5")
+                self.wait_for_studio("mix.lanes[1].gain === 0.5")
         left, right = self.export_studio(s)
         self.assertFalse(any(left))
         self.assertAlmostEqual(max(right), 3604, delta=2)
         for name in ["Głos", "Rezerwa"]:
             s.get_by_role("button", name=f"Przywróć całe nagranie: {name}").click()
+        self.wait_for_studio("mix.lanes.every(lane => lane.trim === undefined)")
         p.reload(wait_until="domcontentloaded")
         self.open()
         expect(s.get_by_role("button", name="Solo: Głos")).to_be_enabled()
@@ -911,6 +960,7 @@ class RecordingTest(unittest.TestCase):
         auto = s.get_by_label("Wyrównaj głośność podejść")
         expect(auto).to_be_visible()
         auto.check()
+        self.wait_for_studio("mix.matchLevel === true")
         p.reload(wait_until="domcontentloaded")
         self.open()
         expect(auto).to_be_checked()
@@ -951,6 +1001,7 @@ class RecordingTest(unittest.TestCase):
         s.get_by_label("Koniec (s): Rytm").fill("1.6")
         s.get_by_label("Wycisz: Rytm").check()
         s.get_by_label("Dodaj podkład").check()
+        self.wait_for_studio("mix.includeBacking && mix.lanes[1].mute")
         saved = p.evaluate("localStorage.getItem('song2me-studio:test')")
         p.evaluate("""() => {
           window.solos = [];
@@ -1023,6 +1074,7 @@ class RecordingTest(unittest.TestCase):
         self.assertGreater(max(map(abs, left[46000:51000])), 50)
         p.set_viewport_size({"width": 320, "height": 780})
         self.assertTrue(d.evaluate("el=>el.scrollWidth<=el.clientWidth"))
+        self.wait_for_studio("mix.lanes[0].compress")
         d.get_by_label("Zamknij nagrywanie").click()
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
         expect(s.get_by_label("Wycisz: Rytm")).to_be_checked()
@@ -1143,8 +1195,10 @@ class RecordingTest(unittest.TestCase):
         p.get_by_role("button", name="Nagraj partię", exact=True).click()
         s = self.studio()
         s.get_by_label("Dodaj podkład").uncheck()
+        self.wait_for_studio("mix.includeBacking === false")
         p.reload(wait_until="domcontentloaded")
         self.open()
+        expect(s.get_by_label("Dodaj podkład")).not_to_be_checked()
         left, _ = self.export_studio(s)
         self.assertEqual(len(left), 294000)
         tone = left[73500:107310]
