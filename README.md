@@ -24,6 +24,8 @@ W panelu **Nuty i tabulatura** wybierz ten sam instrument i fragment lub cały u
 
 W kilku kartach możesz mieć różne szkice tego samego utworu. Aplikacja nie łączy ich automatycznie. Kopie pozostają w tym profilu przeglądarki, poza kopią zapasową serwera. Jeśli widzisz ostrzeżenie o braku miejsca lub dostępu do pamięci, zapisz zmiany w projekcie przed zamknięciem karty. Wyczyszczenie danych witryny usuwa lokalne kopie.
 
+Jeśli projekt usunięto, a w otwartej karcie zostały zmiany, których przeglądarka nie zdołała zapisać, wybierz **Pobierz szkice (JSON)** przed odświeżeniem lub zamknięciem strony. W pliku znajdziesz te zmiany wraz z czasami, instrumentami i zakresami. Możesz z niego ręcznie odtworzyć treść. Aplikacja nie importuje tego pliku. **Odrzuć szkice z tej karty** usuwa kopię po potwierdzeniu.
+
 W panelu **Karaoke** wybierz **Dopasuj do wokalu**. Jeśli co najmniej trzy wejścia po pauzach wskazują zgodne przesunięcie, edytor zaproponuje przesunięcie całego tekstu do 1,5 s w obie strony. Osobno sprawdzi granice słów w zakresie 0,25 s. Przy ciągłym śpiewie i powtarzalnych frazach wskazanie właściwej granicy może wymagać ręcznej korekty.
 
 Wybierz słowo z listy zmian i użyj **Odsłuchaj propozycję**. Możesz odrzucić propozycję albo wybrać **Zastosuj czasy słów**. Dopiero **Zapisz tekst** zapisze zmiany w projekcie.
