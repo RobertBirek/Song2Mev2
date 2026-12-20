@@ -12,6 +12,9 @@ import { currentIndex } from "./songbook";
 import { Fretboard } from "./Fretboard";
 import { LearningView, type LearningTransport } from "./LearningView";
 
+// A PUT outlives the editor when switching panels, instruments or projects.
+const pendingSaves = new Map<string, Promise<Response>>();
+
 type Props = {
   learning?: LearningTransport;
   projectId: string;
@@ -87,6 +90,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   const [busy, setBusy] = useState(false);
   const path = full ? `/api/projects/${projectId}/tabs/${instrument}` :
     fragmentId ? `/api/projects/${projectId}/fragments/${fragmentId}/riffs/${instrument}` : null;
+  const [previousSave, setPreviousSave] = useState(() => path ? pendingSaves.get(path) : undefined);
   const [readState, setReadState] = useState<"loading" | "ready" | "failed">(path ? "loading" : "ready");
   const locked = busy || readState !== "ready";
   const [progress, setProgress] = useState(0);
@@ -131,6 +135,15 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   if (wraps) next = timeline[0];
 
   const hasGuide = readState === "ready" && rangeValid && timeline.length > 0;
+  useEffect(() => {
+    if (!previousSave) return;
+    let active = true;
+    void previousSave.catch(() => {
+      if (active) setError("Nie udało się zapisać tabulatury. Spróbuj ponownie.");
+    }).finally(() => { if (active) setPreviousSave(undefined); });
+    return () => { active = false; };
+  }, [previousSave]);
+
   useEffect(() => {
     if (!guideEnabled || !hasGuide) return;
     setGuide({ start, end, notes: timeline });
@@ -254,7 +267,7 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
   }
 
   async function save() {
-    if (!path) return;
+    if (!path || pendingSaves.has(path)) return;
     setBusy(true);
     setError("");
     try {
@@ -264,8 +277,10 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         notes: sorted.map(({ note }) => note),
         rhythm: rhythm && { ...rhythm, corrections: sorted.map(({ correction }) => correction) },
       };
-      await request(path, { method: "PUT", headers: { "X-Song2Me-Request": "1", "Content-Type": "application/json" },
+      const saving = request(path, { method: "PUT", headers: { "X-Song2Me-Request": "1", "Content-Type": "application/json" },
         body: JSON.stringify(saved) });
+      pendingSaves.set(path, saving);
+      await saving;
       if (drafts.get(draftKey) === draft) drafts.delete(draftKey);
       if (!active.current) return;
       setDraft(saved);
@@ -274,7 +289,10 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
       if (active.current) {
         setError(problem instanceof Error ? problem.message : "Nie udało się zapisać tabulatury.");
       }
-    } finally { if (active.current) setBusy(false); }
+    } finally {
+      pendingSaves.delete(path);
+      if (active.current) setBusy(false);
+    }
   }
 
   return <>
@@ -306,7 +324,8 @@ function RiffEditor({ projectId, fragmentId, bounds, position, looping, instrume
         edit({ notes: [...notes, note], rhythm: rhythm && { ...rhythm, corrections: [...rhythm.corrections, null] } });
         setMessage("");
       }}>Dodaj nutę</button>
-      <button type="button" disabled={!path || !valid || overlap || !!conflict || Boolean(rhythm && !gridFor(rhythm, bounds))}
+      {previousSave && <span role="status">Trwa poprzedni zapis tabulatury…</span>}
+      <button type="button" disabled={!path || !!previousSave || !valid || overlap || !!conflict || Boolean(rhythm && !gridFor(rhythm, bounds))}
         onClick={() => { if (!full || notes.length || window.confirm("Zapisać pustą tabulaturę całego utworu?")) void save(); }}>Zapisz tabulaturę</button>
       <button type="button" disabled={!notes.length || !valid || overlap}
         onClick={() => void exportRiffMidi(notes, bounds.start, instrument).then((blob) => download(blob, full ? `${instrument}.mid` : "fragment.mid"))

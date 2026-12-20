@@ -64,6 +64,12 @@ class RiffsFrontendTest(unittest.TestCase):
             browser.close()
 
     def test_late_get_after_reopening_during_put_cannot_revert_saved_pitch(self):
+        self.reopen_during_save(get_first=False)
+
+    def test_reopened_tab_cannot_send_a_newer_save_before_the_first_finishes(self):
+        self.reopen_during_save(get_first=True)
+
+    def reopen_during_save(self, get_first):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as target:
             target.setparams((1, 2, 8000, 0, "NONE", ""))
@@ -99,15 +105,22 @@ class RiffsFrontendTest(unittest.TestCase):
             with page.expect_request(url):
                 scope.select_option("full")
             expect(save).to_be_disabled()
+            if get_first:
+                pending["GET"].fulfill(json=old)
+                expect(midi).to_be_enabled()
+                expect(midi).to_have_value("67")
+                midi.fill("69")
+                expect(save).to_be_disabled(timeout=1500)
             with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/tabs/guitar")):
                 pending["PUT"].fulfill(status=204)
-            pending["GET"].fulfill(json=old)
+            if not get_first:
+                pending["GET"].fulfill(json=old)
             expect(save).to_be_enabled()
-            expect(midi).to_have_value("67")
+            expect(midi).to_have_value("69" if get_first else "67")
             page.route(url, lambda r: r.fulfill(status=204), times=1)
             with page.expect_request(url) as second:
                 save.click()
-            self.assertEqual(second.value.post_data_json["notes"][0]["pitch"], 67)
+            self.assertEqual(second.value.post_data_json["notes"][0]["pitch"], 69 if get_first else 67)
             browser.close()
 
     def test_long_tab_reopen_and_seek(self):
