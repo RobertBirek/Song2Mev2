@@ -3,7 +3,7 @@ import { VocalCoach, ScoreHistory } from "./VocalCoach";
 import { GuitarCoach } from "./GuitarCoach";
 import type { Passage } from "./vocalCoach";
 import { exportWav, type Buffers, type Mix } from "./audio";
-import { emptySession, intersection, renderSession, restore, storageKey, type Lane, type Session } from "./multitrack";
+import { emptySession, intersection, laneClip, renderSession, restore, storageKey, type Lane, type Session } from "./multitrack";
 import { MultitrackPanel } from "./MultitrackPanel";
 import { calibrate, calibration, forgetCalibration, capture, compareTake, takeWav, type Settings, type Take } from "./takes";
 import { listTakes, readTake, saveTake, deleteTake, projectWasDeleted, ProjectDeletedError, type TakeKey } from "./takeStorage";
@@ -123,7 +123,7 @@ export function RecordingPanel({ project, deleted, onDeleted, context, buffers, 
 
   async function playMix(downloadFile: boolean, lane?: Lane) {
     if (busy && phase !== "mixing") return;
-    const clip = lane && intersection(lane.trim ?? lane, performance);
+    const clip = lane && intersection(laneClip(lane), performance);
     if (lane && !clip) return;
     if (phase === "mixing") reset();
     // Audition from the cut itself, leaving mute, timeline and export settings intact.

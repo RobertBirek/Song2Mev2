@@ -680,6 +680,77 @@ class RecordingTest(unittest.TestCase):
         self.assertGreater(max(right[60000:75000]), 1500)
         self.assertEqual(p.evaluate("JSON.parse(localStorage.getItem('song2me-studio:test'))"), archived)
 
+    def test_studio_damaged_cuts_block_solo_across_edits_until_explicit_recovery(self):
+        p = self.page
+        s = self.split_takes([
+            ["Głos", "vocals", 1, 1, 0, 440, 0], ["Rytm", "guitar", 2, 1, 0, 330, 0],
+            ["Rezerwa", "vocals", 1, 1, 0, 550, 0],
+        ])
+        s.get_by_label("Wycisz: Rezerwa").check()
+        p.evaluate("""() => {
+          const key = "song2me-studio:test", studio = JSON.parse(localStorage.getItem(key));
+          studio.lanes[0].trim = {start: 1.8, end: 1.1};
+          studio.lanes[2].trim = null;
+          localStorage.setItem(key, JSON.stringify(studio));
+        }""")
+        for attempt in range(2):
+            p.reload(wait_until="domcontentloaded")
+            self.open()
+            for name in ["Głos", "Rezerwa"]:
+                expect(s.get_by_role("button", name=f"Solo: {name}")).to_be_disabled()
+                expect(s.get_by_label(f"Wycisz: {name}")).to_be_disabled()
+            if attempt == 0:
+                # Re-saving another lane must not turn a bad cut into an untrimmed take.
+                s.get_by_label("Głośność: Rytm").fill("0.5")
+        left, right = self.export_studio(s)
+        self.assertFalse(any(left))
+        self.assertAlmostEqual(max(right), 3604, delta=2)
+        for name in ["Głos", "Rezerwa"]:
+            s.get_by_role("button", name=f"Przywróć całe nagranie: {name}").click()
+        p.reload(wait_until="domcontentloaded")
+        self.open()
+        expect(s.get_by_role("button", name="Solo: Głos")).to_be_enabled()
+        expect(s.get_by_role("button", name="Solo: Rezerwa")).to_be_enabled()
+        expect(s.get_by_label("Wycisz: Głos")).not_to_be_checked()
+        expect(s.get_by_label("Wycisz: Rezerwa")).to_be_checked()
+        left, right = self.export_studio(s)
+        self.assertAlmostEqual(max(left), 7209, delta=2)
+        self.assertAlmostEqual(max(right), 3604, delta=2)
+
+    def test_studio_cut_before_shifted_samples_keeps_the_original_vocal_in_backing(self):
+        s = self.split_takes([
+            ["Głos", "vocals", 1, .75, 0, 440, 200], ["Rytm", "guitar", 2, 1, 0, 330, 0],
+        ])
+        end = s.get_by_label("Koniec (s): Głos")
+        end.fill("1.1")
+        s.get_by_label("Dodaj podkład").check()
+        left, right = self.export_studio(s)
+        # Two identical 5000-peak stems should play until the valid guitar enters.
+        self.assertAlmostEqual(max(left[12000:34000]), 10000, delta=150)
+        self.assertGreater(max(right[55000:70000]), 11000)
+        end.fill("1.6")
+        left, _ = self.export_studio(s)
+        # +200 ms at 75% puts the first vocal sample at 1.15 s of song time.
+        self.assertAlmostEqual(max(left[:6000]), 5000, delta=100)
+        self.assertGreater(max(left[10000:20000]), 7000)
+
+    def test_studio_shifted_cuts_without_samples_reject_export_and_overdub(self):
+        p, d = self.page, self.panel
+        s = self.split_takes([
+            ["Głos", "vocals", 1, .75, 0, 440, 200], ["Rytm", "guitar", 2, .75, 0, 330, -200],
+        ])
+        s.get_by_label("Koniec (s): Głos").fill("1.15")
+        s.get_by_label("Początek (s): Rytm").fill("2.85")
+        downloads = []
+        p.on("download", lambda download: downloads.append(download.suggested_filename))
+        for name in ["Pobierz wykonanie WAV", "Dograj do miksu", "Solo: Głos"]:
+            button = s.get_by_role("button", name=name)
+            button.click()
+            expect(button).to_be_enabled()
+            expect(d.get_by_role("alert")).to_contain_text("aktywnych nagrań")
+        self.assertEqual(downloads, [])
+        self.assertEqual(p.evaluate("mics.length"), 0)
+
     def test_studio_matches_retained_audio_and_restores_manual_gain(self):
         p = self.page
         s = self.split_takes([

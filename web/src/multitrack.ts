@@ -14,12 +14,15 @@ export type Session = { lanes: Lane[]; includeBacking: boolean; matchLevel?: boo
 export const storageKey = (project: string) => `song2me-studio:${project}`;
 export const emptySession: Session = { lanes: [], includeBacking: true };
 
-export function validTrim(lane: Lane, trim: Span) {
+// Keep damaged cuts intact across saves. Only a missing cut means "full take".
+export function laneClip(lane: Lane, trim = lane.trim): Span | null {
+  if (trim === undefined) return lane;
   return Number.isFinite(trim?.start) && Number.isFinite(trim?.end)
-    && lane.start <= trim.start && trim.start < trim.end && trim.end <= lane.end;
+    && lane.start <= trim.start && trim.start < trim.end && trim.end <= lane.end ? trim : null;
 }
 
-export function intersection(clip: Span, timeline: Span) {
+export function intersection(clip: Span | null, timeline: Span) {
+  if (!clip) return null;
   const start = Math.max(clip.start, timeline.start), end = Math.min(clip.end, timeline.end);
   return start < end ? { start, end } : null;
 }
@@ -32,9 +35,7 @@ export function restore(project: string, saved: TakeKey[], duration: number): Se
       && lane.key[0] === project && [lane.gain, lane.pan, lane.tone, lane.reverb, lane.start, lane.end].every(Number.isFinite)
       && lane.start >= 0 && lane.end > lane.start
       && lane.gain >= 0 && lane.gain <= 2 && Math.abs(lane.pan) <= 1 && Math.abs(lane.tone) <= 12
-      && lane.reverb >= 0 && lane.reverb <= 1).slice(0, 4).map(lane =>
-        // A missing cut is a legacy full take. Never play discarded audio because a saved cut is corrupt.
-        lane.trim === undefined || validTrim(lane, lane.trim) ? lane : { ...lane, trim: undefined, mute: true });
+      && lane.reverb >= 0 && lane.reverb <= 1).slice(0, 4);
     if (!lanes.length) return emptySession;
     const t = data.timeline;
     const timeline = t && [1, 0.9, 0.75, 0.6].includes(t.tempo) && Number.isInteger(t.semitones)
@@ -94,11 +95,6 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
   const { start, end, tempo, semitones } = settings;
   const rate = Object.values(buffers)[0]!.sampleRate;
   const duration = (end - start) / tempo;
-  const active = session.lanes.flatMap(lane => {
-    const clip = intersection(lane.trim ?? lane, settings);
-    return clip && !lane.mute && lane.gain > 0 ? [{ lane, clip }] : [];
-  });
-  if (!active.length) throw new Error("W tym zakresie nie ma aktywnych nagrań. Zmień zakres lub włącz ścieżkę.");
   const context = new OfflineAudioContext(2, Math.round((lead + duration) * rate), rate);
   const processors: StretchNode[] = [];
   let reverb: ConvolverNode | undefined;
@@ -115,23 +111,16 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
     return { input, delay };
   }
   try {
-    if (session.includeBacking) {
-      const parts = active.map(({ lane }) => lane.part);
-      if (overdub) parts.push(settings.part);
-      const base = backing(mix, parts);
-      const { input, delay } = await correct(context.destination, tempo, semitones);
-      for (const id of Object.keys(buffers) as TrackId[]) {
-        if (!volume(base, id)) continue;
-        const source = context.createBufferSource();
-        source.buffer = buffers[id]!;
-        source.playbackRate.value = tempo;
-        connectTrack(context, source, input, base, id);
-        source.start(lead - delay, start, end - start);
-      }
-    }
-    for (const { lane, clip } of active) {
+    // A cut may fall entirely in the padding created by the take's shift.
+    // Substitute only parts for which we actually scheduled microphone samples.
+    const parts: Lane["part"][] = [];
+    for (const lane of session.lanes) {
+      if (lane.mute || lane.gain <= 0) continue;
+      const clip = intersection(laneClip(lane), settings);
+      if (!clip) continue;
       signal.throwIfAborted();
       const take = await readTake(lane.key);
+      signal.throwIfAborted();
       if (!take) throw new Error("Brak nagrania na tym urządzeniu. Otwórz panel ponownie.");
       const speed = tempo / take.tempo;
       // Map the intersection to microphone samples. The saved shift is in
@@ -178,6 +167,22 @@ export async function renderSession(buffers: Buffers, mix: Mix, settings: Settin
         pan.connect(send).connect(reverb ??= room(context));
       }
       source.start(lead + position - delay - (lane.compress ? 0.006 : 0));
+      parts.push(lane.part);
+    }
+    signal.throwIfAborted();
+    if (!parts.length) throw new Error("W tym zakresie nie ma aktywnych nagrań. Sprawdź cięcie i przesunięcie partii.");
+    if (session.includeBacking) {
+      if (overdub) parts.push(settings.part);
+      const base = backing(mix, parts);
+      const { input, delay } = await correct(context.destination, tempo, semitones);
+      for (const id of Object.keys(buffers) as TrackId[]) {
+        if (!volume(base, id)) continue;
+        const source = context.createBufferSource();
+        source.buffer = buffers[id]!;
+        source.playbackRate.value = tempo;
+        connectTrack(context, source, input, base, id);
+        source.start(lead - delay, start, end - start);
+      }
     }
     signal.throwIfAborted();
     const rendered = await context.startRendering();

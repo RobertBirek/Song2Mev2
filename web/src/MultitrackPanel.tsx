@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { intersection, validTrim, type Lane, type Session } from "./multitrack";
+import { intersection, laneClip, type Lane, type Session } from "./multitrack";
 import type { Settings } from "./takes";
 
 type Props = {
@@ -13,13 +13,13 @@ const time = (s: number) => `${Math.floor(seconds(s) / 60)}:${clock.format(secon
 
 type Draft = { start: string; end: string };
 function readTrim(lane: Lane, draft?: Draft) {
-  if (!draft) return lane.trim ?? lane;
+  if (!draft) return laneClip(lane);
   const start = parseFloat(draft.start), end = parseFloat(draft.end);
   if (start !== seconds(start) || end !== seconds(end) || start >= end) return null;
   // Keep sample-accurate recording edges even when displaying milliseconds.
   const trim = { start: start === seconds(lane.start) ? lane.start : start,
     end: end === seconds(lane.end) ? lane.end : end };
-  return validTrim(lane, trim) ? trim : null;
+  return laneClip(lane, trim);
 }
 
 export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, differs, update, solo, preview, stop, exportMix, record }: Props) {
@@ -27,9 +27,10 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
   const { start, end, part, tempo, semitones } = settings;
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
   const clips = lanes.map(l => readTrim(l, drafts.get(l.key[1])));
-  const windows = clips.map(clip => clip && intersection(clip, settings));
+  const windows = clips.map(clip => intersection(clip, settings));
   const active = lanes.some((l, i) => windows[i] && !l.mute && l.gain > 0);
-  const disabled = busy || !active || clips.includes(null);
+  const invalidEdit = lanes.some((l, i) => !clips[i] && drafts.has(l.key[1]));
+  const disabled = busy || !active || invalidEdit;
   function bar(span: { start: number; end: number }) {
     return { left: `${100 * Math.max(0, Math.min(1, (span.start - start) / (end - start)))}%`,
       width: `${100 * Math.max(0, Math.min(end, span.end) - Math.max(start, span.start)) / (end - start)}%` };
@@ -59,8 +60,11 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
     <p>Wpisz czas w sekundach utworu. Enter lub wyjście z pola zapisuje cięcie w miksie. Zachowasz całe nagranie.</p>
     {lanes.map((lane, i) => {
       const [, id, name] = lane.key;
-      const clip = clips[i] ?? lane.trim ?? lane;
-      const invalid = !clips[i];
+      const saved = laneClip(lane);
+      const blocked = !saved;
+      const clip = clips[i] ?? saved ?? lane;
+      const invalid = !blocked && !clips[i];
+      const resetLabel = blocked ? "Przywróć całe nagranie" : "Cofnij cięcie";
       const draft = drafts.get(id);
       const edit = (patch: Partial<Lane>) => update({ ...session, lanes: lanes.map(l => l === lane ? { ...l, ...patch } : l) });
       function clearDraft() {
@@ -71,7 +75,7 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
       }
       function boundary(label: string, field: "start" | "end") {
         return <label>{label} (s)
-          <input type="number" step="0.001" min={seconds(lane.start)} max={seconds(lane.end)}
+          <input type="number" step="0.001" disabled={blocked} min={seconds(lane.start)} max={seconds(lane.end)}
             aria-label={`${label} (s): ${name}`} aria-invalid={invalid} value={draft?.[field] ?? seconds(clip[field])}
             onChange={e => {
               const values = draft ?? { start: String(seconds(clip.start)), end: String(seconds(clip.end)) };
@@ -105,18 +109,19 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
       return <fieldset key={id} disabled={busy}>
         <legend>{i+1} · {lane.part === "vocals" ? "Wokal" : "Gitara"} · {name}</legend>
         <div className="lane-time" aria-hidden="true">
-          <i style={bar(lane)} /><i style={bar(clip)} />
+          <i style={bar(lane)} />{!blocked && <i style={bar(clip)} />}
         </div>
+        {blocked && <p role="alert">Zapisane cięcie jest nieprawidłowe. Aby włączyć tę ścieżkę, przywróć całe nagranie.</p>}
         <div className="lane-cut">
           {boundary("Początek", "start")}{boundary("Koniec", "end")}
-          <button aria-label={`Cofnij cięcie: ${name}`} disabled={!lane.trim && !draft}
-            onClick={() => { clearDraft(); edit({ trim: undefined }); }}>Cofnij cięcie</button>
+          <button aria-label={`${resetLabel}: ${name}`} disabled={!blocked && !lane.trim && !draft}
+            onClick={() => { clearDraft(); edit({ trim: undefined }); }}>{resetLabel}</button>
         </div>
         {invalid && <p role="alert">Wpisz początek przed końcem w zakresie {seconds(lane.start)}–{seconds(lane.end)} s
           {" "}(do 3 miejsc po przecinku). Esc przywraca ostatnie cięcie.</p>}
         <div className="take-row">
-          <small>{time(clip.start)} – {time(clip.end)}{!invalid && !windows[i] ? " · poza zakresem" : ""}</small>
-          <label><input type="checkbox" aria-label={`Wycisz: ${name}`} checked={lane.mute}
+          <small>{time(clip.start)} – {time(clip.end)}{clips[i] && !windows[i] ? " · poza zakresem" : ""}</small>
+          <label><input type="checkbox" aria-label={`Wycisz: ${name}`} disabled={blocked} checked={blocked || lane.mute}
             onChange={e => edit({ mute: e.target.checked })} />Wycisz</label>
           <button aria-label={`Usuń z miksu: ${name}`} onClick={() => {
             clearDraft();
@@ -131,7 +136,7 @@ export function MultitrackPanel({ session, settings, busy, playing, hasGuitar, d
         </details>
       </fieldset>;
     })}
-    {!active && !clips.includes(null) && <p>Włącz co najmniej jedną ścieżkę w wybranym zakresie.</p>}
+    {!active && !invalidEdit && <p>Włącz co najmniej jedną ścieżkę w wybranym zakresie.</p>}
     <div className="take-row">
       {playing ? <button onClick={stop}>Zatrzymaj miks</button> :
         <button className="primary" disabled={disabled} onClick={() => preview()}>Odsłuchaj miks</button>}
