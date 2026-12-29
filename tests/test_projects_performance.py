@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from session_client import signed_in
 
 from song2me.api import create_app
 from song2me.store import Store
@@ -24,8 +24,7 @@ class ProjectListTest(unittest.TestCase):
             (self.root / project).mkdir()
             self.store.update(project, "ready")
             self.projects.append(project)
-        self.client = self.enterContext(TestClient(create_app(self.root, "test")))
-        self.client.auth = ("song2me", "test")
+        self.client = self.enterContext(signed_in(create_app(self.root, "test"), "test"))
 
     def listing(self):
         response = self.client.get("/api/projects")
@@ -41,10 +40,14 @@ class ProjectListTest(unittest.TestCase):
         self.assertEqual(self.store.claim_refinement(), running)
         statements = []
         opened = []
+        session_queries = []
         connect = sqlite3.connect
 
         def trace(*args, **kwargs):
             db = connect(*args, **kwargs)
+            if Path(args[0]).name == "sessions.sqlite3":
+                db.set_trace_callback(session_queries.append)
+                return db
             db.set_trace_callback(statements.append)
             opened.append(db)
             return db
@@ -60,6 +63,7 @@ class ProjectListTest(unittest.TestCase):
         self.assertEqual(rows[2]["id"], queued)
         self.assertEqual(set(rows[0]), set(self.store.find(failed).keys()) |
                          {"refinement", "separation_progress", "audition", "has_cover", "progress"})
+        self.assertEqual(sum(q.startswith("SELECT") for q in session_queries), 1)
         self.assertEqual(len(opened), 1)
         self.assertEqual(len([s for s in statements if s.strip().upper().startswith("SELECT")]), 1)
 

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
-from fastapi.testclient import TestClient
+from session_client import signed_in, guest
 
 from song2me.api import create_app
 from song2me.audition import RATE, TRACKS, candidate_starts, compare_vocals, read_audition
@@ -27,9 +27,8 @@ class AuditionTest(unittest.TestCase):
         self.store.update(self.project, "uploaded")
         self.original = self.folder / "original"
         self.path = "/api/projects/" + self.project
-        self.client = TestClient(create_app(self.store.root, "test"))
+        self.client = signed_in(create_app(self.store.root, "test"), "test")
         self.addCleanup(self.client.close)
-        self.client.auth = ("song2me", "test")
         self.client.headers["X-Song2Me-Request"] = "1"
 
     def audio(self, seconds=14, active=1):
@@ -98,7 +97,7 @@ class AuditionTest(unittest.TestCase):
         project = self.client.get("/api/projects").json()[0]
         self.assertEqual(project["status"], "uploaded")
         self.assertEqual(project["audition"], {"start": 2, "duration": 12, "similarity": -1})
-        self.assertEqual(self.client.get(sample + "a", auth=None).status_code, 401)
+        self.assertEqual(guest(self.client).get(sample + "a").status_code, 401)
         for variant in "ab":
             response = self.client.get(sample + variant)
             self.assertEqual(response.content, (self.folder / f"audition-{variant}.wav").read_bytes())

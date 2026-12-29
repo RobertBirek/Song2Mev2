@@ -1399,9 +1399,7 @@ class FrontendTest(unittest.TestCase):
             browser = playwright.chromium.launch()
             for keyboard in (False, True):
                 options = {"viewport": {"width": 390, "height": 844}, "has_touch": not keyboard}
-                if password_file := os.environ.get("SONG2ME_TEST_PASSWORD_FILE"):
-                    options["http_credentials"] = {"username": "song2me",
-                                                   "password": Path(password_file).read_text().strip()}
+                password_file = os.environ.get("SONG2ME_TEST_PASSWORD_FILE")
                 page = browser.new_page(**options)
                 project = {"id": "test", "name": "Test.wav", "status": "ready", "error": None, "mix": None}
                 state = {"uploaded": False, "mix": None}
@@ -1423,6 +1421,10 @@ class FrontendTest(unittest.TestCase):
                 page.route("**/api/projects/test/mix", save)
                 page.goto(os.environ.get("SONG2ME_TEST_URL", "http://127.0.0.1:5173/"),
                           wait_until="networkidle")
+
+                if password_file:
+                    page.get_by_label("Hasło", exact=True).fill(Path(password_file).read_text().strip())
+                    page.get_by_role("button", name="Zaloguj się").click()
 
                 def focus_by_tab(locator, *, reverse=False):
                     for _ in range(60):

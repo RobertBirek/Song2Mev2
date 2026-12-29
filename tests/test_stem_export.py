@@ -6,7 +6,7 @@ import wave
 from pathlib import Path
 from zipfile import ZipFile
 
-from fastapi.testclient import TestClient
+from session_client import signed_in, guest
 
 from song2me.api import create_app
 from song2me.stem_export import open_archive
@@ -24,9 +24,8 @@ class StemExportTest(unittest.TestCase):
         self.folder = root / self.key
         self.folder.mkdir()
         self.store.update(self.key, "ready")
-        self.client = TestClient(create_app(root, "test"))
+        self.client = signed_in(create_app(root, "test"), "test")
         self.addCleanup(self.client.close)
-        self.client.auth = ("song2me", "test")
         for value, name in enumerate(STEMS, 1):
             self.write(name, value)
 
@@ -38,7 +37,7 @@ class StemExportTest(unittest.TestCase):
     def test_zip_is_private_and_contains_only_original_stems(self):
         (self.folder / "original").write_bytes(b"input")
         url = self.base + "/stems.zip"
-        self.assertEqual(self.client.get(url, auth=None).status_code, 401)
+        self.assertEqual(guest(self.client).get(url).status_code, 401)
         response = self.client.get(url)
         self.assertEqual(response.headers["content-type"], "application/zip")
         self.assertEqual(response.headers["cache-control"], "no-store")

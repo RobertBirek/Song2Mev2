@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from session_client import signed_in, guest
 from playwright.sync_api import expect, sync_playwright
 
 from song2me.api import create_app
@@ -30,9 +30,8 @@ class ImportTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.client = TestClient(create_app(self.root, "test"))
+        self.client = signed_in(create_app(self.root, "test"), "test")
         self.addCleanup(self.client.close)
-        self.client.auth = ("song2me", "test")
         self.client.headers.update({"X-Song2me-Request": "1", "X-Filename": "test.wav"})
 
     def test_bad_upload_releases_slot_and_files(self):
@@ -121,7 +120,7 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(self.client.post(separate, json={}).status_code, 202)
 
     def test_health_is_private_and_checks_database(self):
-        self.assertEqual(self.client.get("/api/health", auth=None).status_code, 401)
+        self.assertEqual(guest(self.client).get("/api/health").status_code, 401)
         self.assertEqual(self.client.get("/api/health").status_code, 200)
 
     def test_worker_check_requires_lock_owner(self):

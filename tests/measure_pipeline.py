@@ -171,13 +171,15 @@ def run(stems, model, image, width):
         with local_app(root) as (origin, password), sync_playwright() as pw:
             browser = pw.chromium.launch()
             try:
-                page = browser.new_page(http_credentials={"username": "song2me", "password": password, "origin": origin},
-                                        viewport={"width": width, "height": 844}, service_workers="block")
+                page = browser.new_page(viewport={"width": width, "height": 844}, service_workers="block")
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
                 page.set_default_timeout(90000)
                 page.goto(origin, wait_until="networkidle")
+                page.get_by_label("Hasło", exact=True).fill(password)
+                page.get_by_role("button", name="Zaloguj się").click()
+                page.get_by_role("button", name="Projekty", exact=True).wait_for()
                 result = check_browser(page, root, source, model, image, mix, refs)
                 assert not errors, errors
                 print(json.dumps(dict(result, width=width, page_errors=0)), flush=True)

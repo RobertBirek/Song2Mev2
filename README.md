@@ -81,6 +81,14 @@ W **Śpiewniku** wybierz **Gitara**, zatrzymaj utwór i kliknij **Włącz stroik
 
 Po dopasowaniu tonacji do głosu kliknij **Dobierz kapodaster**. Śpiewnik porówna progi 0–11, uwzględniając częstotliwość chwytów, puste struny, liczbę dociskanych strun i wysokość progu. Ustaw fizyczny kapodaster zgodnie z wyborem. **Łatwiejsze chwyty** pokazują otwarte lub skrócone warianty bez zmiany składników akordu. Graj tylko struny bez znaku ×. Możesz osobno zmienić próg i wrócić do pełnych diagramów.
 
+### Logowanie i urządzenia
+
+Wpisz dotychczasowe hasło Song2Me. Opcja **Zapamiętaj mnie na 90 dni** zapisuje sesję w danym profilu przeglądarki do 90 dni od zalogowania. Bez zaznaczenia tej opcji przeglądarka dostaje ciasteczko sesyjne ważne najwyżej 12 godzin. Po wygaśnięciu sesji zaloguj się w tej samej karcie, aby wrócić do otwartego projektu. Jeśli zapis się nie udał, ponów go po zalogowaniu.
+
+W **Bezpieczeństwo** (ikona tarczy) sprawdzisz przeglądarkę, system, ostatnią aktywność i termin wygaśnięcia każdej sesji. Możesz wylogować wybrane urządzenie lub wszystkie naraz. Nazwy urządzeń są przybliżone. Przed wylogowaniem zapisz zmiany we wszystkich otwartych kartach. Unieważnienie sesji blokuje następne żądania do serwera. Aktywna karta sprawdza sesję również co 30 sekund i po powrocie do karty.
+
+**Wyloguj** kończy sesję w bieżącym profilu. Lokalne dane i miksy zostają na urządzeniu. Link **Ćwiczenia offline** na ekranie logowania prowadzi do lokalnego odtwarzacza. Każdy z dostępem do tego profilu może odtwarzać zapisane tam miksy bez hasła.
+
 ### Ćwiczenia offline (PWA)
 
 Otwórz Song2Me przez HTTPS. W menu przeglądarki wybierz instalację aplikacji lub dodanie do ekranu początkowego. W uruchomionej aplikacji otwórz projekt, ustaw miks, tempo, tonację i A–B. Kliknij **Zapisz do ćwiczeń offline** i poczekaj na potwierdzenie. Zapis zawsze uwzględnia tempo i tonację odsłuchu. Kolejny zapis zastąpi poprzedni miks tego projektu.
@@ -166,7 +174,8 @@ W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować git
 ## VPS
 
 - Adres: `https://song2me.birek.online`. Reguła dla istniejącego Caddy jest w `deploy/Caddyfile`; API ma alias `song2me-api` w istniejącej sieci `proxy`.
-- Nazwa użytkownika to `song2me`; hasło jest w `/opt/song2me/.secrets/access`. Plik musi być czytelny dla UID `10001` w kontenerze. Nie umieszczaj go w Git ani w obrazie.
+- Dostęp właściciela wymaga tylko hasła z `/opt/song2me/.secrets/access`. Plik musi być czytelny dla UID `10001` w kontenerze. Nie umieszczaj go w Git ani w obrazie. Po zmianie pliku odtwórz kontener API poleceniem `docker compose up -d --force-recreate --no-deps --no-build --pull never api`. Przy uruchomieniu zmiana hasła unieważni sesje. Limit to 10 błędnych prób w ciągu minuty dla całego studia.
+- Sesje są osobno w `/data/sessions.sqlite3`. Baza zawiera skróty tokenów, weryfikator hasła oraz informacje o przeglądarkach. Kopie projektów nie zawierają tej bazy. Przy odtwarzaniu na nowym wolumenie zaloguj się ponownie. Nigdy nie przywracaj dawnej bazy sesji.
 - Opcjonalne rozpoznawanie wymaga pliku `.secrets/acr/config.json`, czytelnego dla UID `10001`, z polami `host`, `access_key` i `access_secret` z ACRCloud. Po kliknięciu „Rozpoznaj utwór” aplikacja wysyła maksymalnie trzy fragmenty po 10 sekund z pierwszego strumienia audio, bez tagów i rozdziałów oryginału. Każdy fragment może zużywać limit usługi. Jeśli wyniki różnią się tytułem lub wykonawcą, wybierz właściwe wykonanie przed zapisem. Krótkie nagrania wymagają mniej prób. Bez konfiguracji odczyt tagów, edycja i separacja pozostają dostępne. Nie umieszczaj kluczy w Git.
 - Opcjonalne uzupełnianie danych z ACRCloud Metadata API wymaga tokenu Bearer zapisanego jako sam tekst w `.secrets/acr/metadata-token`, czytelnego dla UID `10001`. To oddzielne API, którego dostępność, limity, koszty oraz warunki korzystania z okładek należy sprawdzić w konsoli ACRCloud. Żądanie zawiera identyfikator utworu, a okładka jest wyświetlana z zewnętrznego serwisu; awaria metadanych nie blokuje rozpoznawania.
 - W widoku oryginału przycisk „Uzupełnij z linku Spotify” wysyła do Metadata API wyłącznie link do utworu, nie plik audio. Wynik należy sprawdzić i osobno zapisać w projekcie.
@@ -238,7 +247,7 @@ Przed wydaniem sprawdź `git status -sb`, stan kolejki i aktualność kopii. W c
 
 Przed wycofaniem wydania sprawdź zgodność bazy serwera, IndexedDB i ustawień studia w przeglądarce. Interfejs sprzed wprowadzenia montażu może odtworzyć lub wyeksportować całą partię mimo zapisanego cięcia. Użyj sprawdzonego obrazu awaryjnego z obsługą cięć. Jeśli ID obrazu workera pozostaje to samo, po ustawieniu właściwego tagu wymień samo API: `docker compose up -d --no-build --pull never --no-deps --wait api`. Na urządzeniach muzyków odśwież starsze karty przed edycją i pobieraniem miksów.
 
-`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` sprawdza odczyt tabeli projektów i zwraca wersję API. Worker w spoczynku co 30 sekund odnawia sygnał aktywności w pliku blokady. Kontrola wymaga zajętej blokady i sygnału ważnego przez 90 sekund. Na czas obliczeń worker wydłuża ten okres o limit zadania.
+`docker compose ps` pokazuje stan kontroli. Prywatne `GET /api/health` zwraca wersję API. Kontener sprawdza bazy projektów i sesji osobnym tymczasowym tokenem dostępnym tylko wewnątrz API. Monitoring nadal korzysta ze stanu zdrowia Compose. Worker w spoczynku co 30 sekund odnawia sygnał aktywności w pliku blokady. Kontrola wymaga zajętej blokady i sygnału ważnego przez 90 sekund. Na czas obliczeń worker wydłuża ten okres o limit zadania.
 
 Jeżeli sygnał pozostaje nieważny przez kolejne 120 sekund, wewnętrzny wątek diagnostyczny zapisuje stos wywołań i kończy proces. Docker uruchamia kontener ponownie zgodnie z polityką `unless-stopped`. Po restarcie worker sprawdza przerwane zadania i obsługuje kolejkę. Przerwaną separację oznaczoną jako nieudaną można ponowić z zachowanego oryginału. Przy powtarzających się restartach sprawdź `docker compose logs --tail 100 worker` oraz wolne miejsce. Zatrzymanie całego kontenera przez `docker pause` wstrzymuje również wątek diagnostyczny.
 

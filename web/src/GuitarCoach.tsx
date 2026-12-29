@@ -1,3 +1,4 @@
+import { apiFetch } from "./Session";
 import { useEffect, useRef, useState } from "react";
 import type { GuitarInput, GuitarReport } from "./guitarCoach";
 import type { Harmony } from "./harmony";
@@ -47,7 +48,7 @@ export function GuitarCoach({ project, take, savedKey, busy, rate, practice, ref
       setMessage("Nie udało się ocenić gry. Sprawdź połączenie i spróbuj ponownie.");
     }
     try {
-      const response = await fetch(`/api/projects/${project}/harmony`, { signal });
+      const response = await apiFetch(`/api/projects/${project}/harmony`, { signal });
       if (!response.ok) return fail();
       const reference: Harmony | null = await response.json();
       if (signal.aborted) return;

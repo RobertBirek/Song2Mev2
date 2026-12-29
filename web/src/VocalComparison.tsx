@@ -1,3 +1,4 @@
+import { apiFetch } from "./Session";
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 export type Audition = { start: number; duration: number; similarity: number | null };
@@ -45,7 +46,7 @@ export function VocalComparison({ project, info, alternative, select, original, 
       gains.forEach((gain, i) => { gain.gain.value = Number(i === Number(alternative)); });
       await context.resume();
       const buffers = await Promise.all(["a", "b"].map(async variant => {
-        const response = await fetch(`/api/projects/${project}/audition/${variant}`, { signal: abort.signal });
+        const response = await apiFetch(`/api/projects/${project}/audition/${variant}`, { signal: abort.signal });
         if (!response.ok) throw new Error();
         return context.decodeAudioData(await response.arrayBuffer());
       }));

@@ -1,5 +1,5 @@
 // Only the self-contained player is cached. Never intercept API calls or
-// substitute a cached page for an HTTP error (including Basic Auth failures).
+// substitute a cached page for an HTTP error (including expired sessions).
 const cacheName = "song2me-player-v2";
 self.addEventListener("install", event => event.waitUntil(
   caches.open(cacheName).then(cache => cache.add("/offline.html"))

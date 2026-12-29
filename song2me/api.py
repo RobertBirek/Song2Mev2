@@ -1,4 +1,3 @@
-import base64
 import json
 import os
 import secrets
@@ -18,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from .auth import install_auth
 from .audition import read_audition
 from .audio_validation import REFINED, STEM_SETS
 from .stem_export import open_archive
@@ -197,13 +197,12 @@ class UpdateSetlist(SetlistContent):
     revision: Annotated[int, Field(ge=1)]
 
 
-def create_app(root: Path, password: str, static: Path | None = None):
+def create_app(root: Path, password: str, static: Path | None = None, *, probe: str | None = None):
     store = Store(root)
     extended_harmony = os.environ.get("SONG2ME_EXTENDED_HARMONY") == "1"
     youtube_import_lock = Lock()
     if not password:
         raise ValueError("Brak hasła Song2Me")
-    expected = b"Basic " + base64.b64encode(f"song2me:{password}".encode())
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -224,19 +223,7 @@ def create_app(root: Path, password: str, static: Path | None = None):
             shutil.rmtree(folder)
         store.forget(project)
 
-    @app.middleware("http")
-    async def private_access(request: Request, call_next):
-        supplied = request.headers.get("authorization", "").encode()
-        if not secrets.compare_digest(supplied, expected):
-            return PlainTextResponse("Song2Me wymaga logowania.", status_code=401,
-                                     headers={"WWW-Authenticate": 'Basic realm="Song2Me"'})
-        if request.method in {"POST", "PUT", "DELETE"}:
-            if request.headers.get("x-song2me-request") != "1":
-                return PlainTextResponse("Niedozwolone żądanie.", status_code=403)
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        return response
+    install_auth(app, root, password, static, probe)
 
     @app.get("/api/health")
     def health():
@@ -843,4 +830,10 @@ def create_app(root: Path, password: str, static: Path | None = None):
 
 
 if password_file := os.environ.get("SONG2ME_PASSWORD_FILE"):
-    app = create_app(Path("/data"), Path(password_file).read_text().strip(), Path("/app/web"))
+    probe_token = secrets.token_urlsafe(32)
+    probe_path = Path("/tmp/song2me-health")
+    probe_path.unlink(missing_ok=True)
+    with probe_path.open("x") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(probe_token)
+    app = create_app(Path("/data"), Path(password_file).read_text().strip(), Path("/app/web"), probe=probe_token)

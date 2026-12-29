@@ -1,3 +1,4 @@
+import { SessionGate, SessionMenu, apiFetch } from "./Session";
 import { PianoPanel } from "./PianoPanel";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, BookOpen, Download, FolderOpen, Guitar, Headphones, ListMusic, Mic, Music,
@@ -87,7 +88,7 @@ class HttpError extends Error {
 }
 
 async function request(path: string, init?: RequestInit) {
-  const response = await fetch(path, init);
+  const response = await apiFetch(path, init);
   if (!response.ok) {
     const fallback = `Błąd serwera (${response.status}).`;
     const data = await response.json().catch(() => null);
@@ -900,6 +901,20 @@ function App() {
     if (position != null) setTime(player.time);
   }
 
+  useEffect(() => {
+    const pause = () => {
+      engine.current?.pause();
+      setPlaying(false);
+      document.querySelectorAll("audio").forEach(audio => audio.pause());
+    };
+    window.addEventListener("song2me-lock", pause);
+    return () => {
+      window.removeEventListener("song2me-lock", pause);
+      engine.current?.dispose();
+      void context.current?.close();
+    };
+  }, []);
+
   function toggle() {
     const player = engine.current;
     if (!player || !mix) return;
@@ -1243,6 +1258,7 @@ function App() {
         <button aria-current={view === "practice" ? "page" : undefined} onClick={() => setView("practice")}><Guitar aria-hidden="true" /> Ćwiczenia</button>
         <button onClick={() => location.assign("/offline.html")}><WifiOff aria-hidden="true" /> Offline</button>
       </nav>
+      <SessionMenu/>
       <div className="side-bottom"><span className="online-dot" /> Prywatne studio <small>Twoja muzyka, Twoje tempo.</small></div>
     </aside>
     <main className="main-content">
@@ -1856,4 +1872,4 @@ function panLabel(pan = 0) {
 }
 
 const displayId = new URLSearchParams(location.search).get("karaoke-display");
-createRoot(document.getElementById("root")!).render(displayId ? <KaraokeDisplay channelId={displayId} /> : <App/>);
+createRoot(document.getElementById("root")!).render(<SessionGate>{displayId ? <KaraokeDisplay channelId={displayId} /> : <App/>}</SessionGate>);

@@ -1,5 +1,4 @@
 """Kontrole Compose bez uruchamiania drugiego workera."""
-import base64
 import fcntl
 import os
 import sys
@@ -32,9 +31,8 @@ def worker_running(root):
 
 
 def api_ready():
-    password = Path(os.environ["SONG2ME_PASSWORD_FILE"]).read_text().strip()
-    token = base64.b64encode(f"song2me:{password}".encode()).decode()
-    request = Request("http://127.0.0.1:8000/api/health", headers={"Authorization": f"Basic {token}"})
+    token = Path("/tmp/song2me-health").read_text()
+    request = Request("http://127.0.0.1:8000/api/health", headers={"X-Song2Me-Probe": token})
     with build_opener(ProxyHandler({})).open(request, timeout=4) as response:
         return response.status == 200 and response.headers.get_content_type() == "application/json"
 

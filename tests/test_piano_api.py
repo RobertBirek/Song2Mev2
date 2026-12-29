@@ -3,7 +3,7 @@ import unittest
 import wave
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+from session_client import signed_in
 from song2me.api import create_app
 from song2me.store import Store
 
@@ -19,8 +19,7 @@ class PianoTest(unittest.TestCase):
             with wave.open(str(root / project / "vocals.wav"), "wb") as target:
                 target.setparams((1, 2, 8000, 0, "NONE", ""))
                 target.writeframes(bytes(32000))
-            headers = {"X-Song2Me-Request": "1", "Authorization": "Basic c29uZzJtZTpzZWNyZXQ="}
-            client = TestClient(create_app(root, "secret"), headers=headers)
+            client = signed_in(create_app(root, "secret"))
             url = f"/api/projects/{project}/piano-score"
             self.assertIsNone(client.get(url).json())
             score = dict(start=0, end=2, bpm=90, beats=3, division=4, anchor=.12, changes=[],

@@ -1,0 +1,298 @@
+.session-lock,
+.session-lock::backdrop {
+  background: #101522;
+}
+.session-lock {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.sign-in {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  isolation: isolate;
+  position: relative;
+  background: radial-gradient(ellipse at 50% 35%, #20283a, transparent 71%), #101522;
+  color: #e8ebf3;
+  padding: 32px 22px;
+}
+.session-wave {
+  position: absolute;
+  width: 100%;
+  height: min(64vh, 560px);
+  z-index: -1;
+  opacity: 0.65;
+  animation: wave-rise 9s ease-in-out infinite alternate;
+}
+@keyframes wave-rise {
+  from {
+    transform: scaleY(0.82);
+  }
+  to {
+    transform: scaleY(1.05);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-wave {
+    animation: none;
+  }
+}
+.sign-in form {
+  width: min(100%, 352px);
+  font-size: 0.94rem;
+}
+.sign-in h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font:
+    700 2.8rem "Space Grotesk",
+    sans-serif;
+  letter-spacing: -0.065em;
+  margin: 0;
+}
+.sign-in h1 b {
+  color: #aab8f8;
+}
+.sign-in h1 span {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  margin-right: 14px;
+  letter-spacing: 0;
+  line-height: 1;
+  background: #aab8f8;
+  color: #101522;
+}
+.sign-in h1 + p {
+  color: #b4bfd2;
+  text-align: center;
+  margin: 10px 0 40px;
+  font-size: 1rem;
+}
+.sign-in label {
+  font-weight: 600;
+}
+.session-password {
+  position: relative;
+  margin: 8px 0 14px;
+}
+.session-password input {
+  width: 100%;
+  padding: 0 56px 0 16px;
+  font-size: 1.1rem;
+  height: 54px;
+  border-radius: 11px;
+  background: #101522;
+  color: #e8ebf3;
+  border: 1px solid #53617a;
+}
+.session-password button {
+  position: absolute;
+  inset: 4px 5px 4px auto;
+  padding: 10px;
+  background: transparent;
+  border: 0;
+  color: #b4bfd2;
+}
+.session-password svg {
+  display: block;
+  width: 21px;
+}
+.sign-in .session-remember {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.session-remember input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #70d1bd;
+}
+.sign-in .primary,
+.sign-in a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  margin-top: 20px;
+}
+.sign-in .primary {
+  width: 100%;
+  border-radius: 11px;
+  height: 52px;
+  font-size: 1rem;
+}
+.sign-in a {
+  color: #b4bfd2;
+  text-decoration: none;
+}
+.sign-in a:hover {
+  color: #70d1bd;
+  text-decoration: underline;
+}
+.sign-in [role="alert"] {
+  color: #ffb4ad;
+}
+.session-menu {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.session-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+  width: 100%;
+  color: #b4bfd2;
+  padding: 10px;
+}
+.session-menu svg {
+  width: 19px;
+  height: 19px;
+}
+.session-menu ~ .side-bottom {
+  margin-top: 0;
+}
+.devices {
+  width: min(95vw, 510px);
+  max-height: 88dvh;
+  color: #e8ebf3;
+  background: #1a2131;
+  padding: 22px;
+  border: 1px solid #394459;
+  border-radius: 16px;
+}
+.devices::backdrop {
+  background: #080b14c9;
+}
+.devices header,
+.device {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.devices header {
+  justify-content: space-between;
+}
+.devices h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.devices header button {
+  display: grid;
+  place-items: center;
+}
+.devices p:not(.error),
+.device small {
+  color: #b4bfd2;
+  font-size: 0.86rem;
+}
+.device {
+  padding: 16px 0;
+  border-block-start: 1px solid #394459;
+}
+.device div {
+  flex: 1;
+}
+.device small,
+.device b {
+  display: block;
+  margin-top: 5px;
+}
+.device b {
+  color: #70d1bd;
+  font-size: 0.8rem;
+}
+@media (max-width: 1050px) {
+  .session-wave {
+    opacity: 0.3;
+  }
+  .session-menu button {
+    gap: 6px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 700px) {
+  .session-wave {
+    opacity: 0.23;
+    align-self: start;
+    height: 24vh;
+    top: 0;
+  }
+  .session-menu {
+    display: flex;
+    position: absolute;
+    top: 6px;
+    right: 9px;
+    padding: 0;
+    border: 0;
+  }
+  .session-menu span {
+    display: none;
+  }
+  .session-menu button {
+    width: 44px;
+    justify-content: center;
+  }
+  .with-player .session-menu {
+    position: static;
+    justify-content: flex-end;
+    margin: 0;
+  }
+  .with-player .sidebar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+  }
+  .with-player .sidebar .navigation {
+    flex: 1;
+    min-width: 0;
+  }
+  .with-player .sidebar .navigation button {
+    flex-direction: column;
+  }
+  .device {
+    flex-wrap: wrap;
+  }
+  .device svg {
+    display: none;
+  }
+}
+@media (max-width: 460px) {
+  .with-player .sidebar {
+    flex-wrap: wrap;
+  }
+  .with-player .sidebar .navigation {
+    flex-basis: 100%;
+  }
+  .with-player .session-menu span {
+    display: inline;
+  }
+  .with-player .session-menu button {
+    font-size: 0.72rem;
+    width: auto;
+    padding-inline: 10px;
+  }
+  .with-player .session-menu {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .devices {
+    padding: 15px;
+  }
+}

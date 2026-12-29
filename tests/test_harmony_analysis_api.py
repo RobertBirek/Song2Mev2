@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 try:
-    from fastapi.testclient import TestClient
+    from session_client import signed_in
     from song2me.api import create_app
     from song2me.store import Store
 except ImportError:
@@ -22,13 +22,12 @@ class HarmonyAnalysisApiTest(unittest.TestCase):
             queued_separation = store.reserve("Inny utwór.wav")
             store.update(queued_separation, "queued")
             path = f"/api/projects/{project}/harmony"
-            headers = {"X-Song2Me-Request": "1", "Authorization": "Basic c29uZzJtZTpzZWNyZXQ="}
             with patch.dict("os.environ", {"SONG2ME_EXTENDED_HARMONY": "0"}):
-                disabled = TestClient(create_app(root, "secret"), headers=headers)
+                disabled = signed_in(create_app(root, "secret"))
             self.assertFalse(disabled.get(path + "/analysis").json()["available"])
             self.assertEqual(disabled.post(path + "/analysis").status_code, 503)
             with patch.dict("os.environ", {"SONG2ME_EXTENDED_HARMONY": "1"}):
-                client = TestClient(create_app(root, "secret"), headers=headers)
+                client = signed_in(create_app(root, "secret"))
             self.assertEqual(client.get(path + "/analysis").status_code, 200)
             self.assertEqual(client.get(path + "/analysis").json()["status"], "none")
             saved = '{"key":"Am","uncertain":false,"changes":[{"time":0,"chord":"Am"}]}'
