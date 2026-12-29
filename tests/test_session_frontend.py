@@ -72,7 +72,7 @@ class SessionBrowserTest(unittest.TestCase):
     def test_logout_preserves_offline_player(self):
         with tempfile.TemporaryDirectory() as temp, local_app(Path(temp)) as (origin, password), sync_playwright() as pw:
             browser = pw.chromium.launch()
-            page = browser.new_page()
+            page = browser.new_context().new_page()
             page.on("dialog", lambda d: d.accept())
             page.goto(origin)
             login(page, password)
