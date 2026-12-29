@@ -69,6 +69,11 @@ class Store:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS piano_scores (
+                    project TEXT PRIMARY KEY, result TEXT NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS song_tabs (
                     project TEXT NOT NULL, instrument TEXT NOT NULL, result TEXT NOT NULL,
                     PRIMARY KEY(project, instrument)
@@ -493,6 +498,7 @@ class Store:
             db.execute("DELETE FROM harmony WHERE project=?", (project,))
             db.execute("DELETE FROM harmony_jobs WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
+            db.execute("DELETE FROM piano_scores WHERE project=?", (project,))
             db.execute("DELETE FROM song_tabs WHERE project=?", (project,))
             db.execute("DELETE FROM riffs WHERE fragment IN (SELECT id FROM fragments WHERE project=?)", (project,))
             db.execute("DELETE FROM fragments WHERE project=?", (project,))

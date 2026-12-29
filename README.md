@@ -262,3 +262,11 @@ docker compose config --quiet
 ```
 
 Test przeglądarkowy `tests/test_frontend.py` wymaga Pythona z Playwright i zainstalowanego Chromium; przechwytuje API i używa wyłącznie syntetycznych próbek audio.
+
+### Nuty na pianino
+
+1. Otwórz utwór i wybierz **Nuty → Pianino**. Jeżeli w mikserze są cztery ścieżki, przejdź do **Miks → Wydziel gitarę i pianino**, a po separacji wczytaj szczegółowe ścieżki. Projekty z samym wokalem i podkładem wymagają ponownego importu i separacji na cztery ścieżki.
+2. Wybierz cały utwór albo zakres A–B i kliknij **Generuj nuty na pianino**. Basic Pitch działa lokalnie w przeglądarce. Źródłem wysokości dźwięków jest wyłącznie pianino. Przy porównaniu modeli aplikacja wybiera dostępne pianino B, następnie C. Perkusja pomaga ustalić tempo. Gdy detekcja zawiedzie, punktem wyjścia jest 120 BPM. Domyślne metrum to 4/4.
+3. Porównaj **Odtwórz nuty** z **Nagranie pianina**. Wybór ręki dotyczy syntezy, zapisu nutowego i eksportu. Nagranie zawiera obie ręce, a jego zwalnianie zmienia również wysokość dźwięku. Włącz pętlę i wybierz zakres A–B do ćwiczenia fragmentu.
+4. Kliknij nutę lub otwórz **Korekta rytmu i nut**. Sprawdź podział rąk, tempo, pierwszy takt i metrum. Zmiany pól liczbowych zatwierdza opuszczenie pola. Siatka dotyczy pięciolinii i MusicXML. MIDI zachowuje czasy wykonania.
+5. Kliknij **Zapisz partyturę** przed zmianą projektu lub narzędzia. Projekt przechowuje jedną partyturę. Zapis fragmentu zastępuje cały poprzedni zapis po potwierdzeniu. Pobierz PDF A4, MusicXML lub MIDI. Skład nut korzysta z Verovio 6.5.0 (LGPL-3.0, zobacz web/public/verovio-LICENSE.txt).

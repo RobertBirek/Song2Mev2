@@ -139,6 +139,29 @@ class RiffNote(BaseModel):
     fret: Annotated[int, Field(ge=0, le=24)] | None
 
 
+class PianoNote(BaseModel):
+    time: float = Field(ge=0, le=MAX_SECONDS)
+    duration: float = Field(gt=0, le=MAX_SECONDS)
+    pitch: int = Field(ge=21, le=108)
+    hand: Literal[1, 2]
+
+
+class PianoTempo(BaseModel):
+    at: float = Field(ge=0, le=MAX_SECONDS)
+    bpm: float = Field(ge=30, le=300)
+
+
+class PianoScore(BaseModel):
+    notes: list[PianoNote] = Field(min_length=1, max_length=20000)
+    bpm: float = Field(ge=30, le=300)
+    beats: Literal[2, 3, 4]
+    division: Literal[2, 4]
+    anchor: float = Field(ge=0, le=MAX_SECONDS)
+    changes: list[PianoTempo] = Field(max_length=64)
+    start: float = Field(ge=0, le=MAX_SECONDS)
+    end: float = Field(gt=0, le=MAX_SECONDS)
+
+
 class SongTab(BaseModel):
     notes: Annotated[list[RiffNote], Field(max_length=20000)]
 
@@ -568,6 +591,31 @@ def create_app(root: Path, password: str, static: Path | None = None):
                 if note.time < strings.get(note.string, 0) - 0.000001:
                     raise HTTPException(422, "Dwie nuty na jednej strunie nie mogą się nakładać.")
                 strings[note.string] = note.time + note.duration
+
+    @app.get("/api/projects/{project}/piano-score")
+    def piano_score(project: str):
+        ready_project(project)
+        with store.connection() as db:
+            row = db.execute("SELECT result FROM piano_scores WHERE project=?", (project,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    @app.put("/api/projects/{project}/piano-score", status_code=204)
+    def save_piano(project: str, score: PianoScore):
+        try:
+            duration = project_duration(ready_project(project))
+        except (OSError, EOFError, wave.Error, ZeroDivisionError):
+            raise HTTPException(409, "Nie można odczytać długości utworu.")
+        if (score.end > duration + .001 or score.anchor > duration or
+                any(n.time < score.start or n.time + n.duration > score.end + .00001 for n in score.notes)
+                or any(c.at > duration or (i and c.at <= score.changes[i-1].at)
+                       for i, c in enumerate(score.changes))):
+            raise HTTPException(422, "Sprawdź zakres nut i tempo.")
+        with store.connection() as db:
+            if not db.execute("""
+                INSERT OR REPLACE INTO piano_scores(project,result)
+                SELECT id, ? FROM projects WHERE id=? AND status='ready'
+            """, (score.model_dump_json(), project)).rowcount:
+                raise HTTPException(404, "Brak gotowego projektu.")
 
     @app.get("/api/projects/{project}/tabs/{instrument}")
     def get_tab(project: str, instrument: RiffInstrument):

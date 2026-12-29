@@ -13,7 +13,7 @@ const firstModelPitch = 21;
 const shortBassNoteFrames = 8;
 const clearBassAttack = 0.65;
 
-self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: Bounds; instrument: RiffInstrument; full?: boolean }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: Bounds; instrument: RiffInstrument | "piano"; full?: boolean }>) => {
   try {
     const { bounds, instrument, samples } = data;
     setWasmPaths({
@@ -45,6 +45,7 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
         const overlap = Math.min(note.startTimeSeconds + note.durationSeconds, other.startTimeSeconds + other.durationSeconds)
           - Math.max(note.startTimeSeconds, other.startTimeSeconds);
         if (note.pitchMidi === other.pitchMidi) return overlap > 0;
+        if (instrument === "piano") return false;
         if (!data.full || instrument === "bass") return overlap > .045;
         // A shorter, weaker octave inside a ringing note is often a partial.
         return note.pitchMidi === other.pitchMidi + 12 && overlap >= .85 * note.durationSeconds
@@ -60,7 +61,7 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
         return duration >= 0.03 ? [{ time, duration, pitch: note.pitchMidi, string: null, fret: null }] : [];
       })
       .sort((a, b) => a.time - b.time || a.pitch - b.pitch);
-    self.postMessage({ notes: data.full ? notes : suggestPositions(instrument, notes.slice(0, 600)) });
+    self.postMessage({ notes: data.full || instrument === "piano" ? notes : suggestPositions(instrument, notes.slice(0, 600)) });
   } catch (problem) {
     console.error(problem);
     self.postMessage({ error: "Nie udało się rozpoznać nut w tej przeglądarce." });

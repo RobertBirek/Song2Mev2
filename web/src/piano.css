@@ -1,0 +1,45 @@
+.piano-panel fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
+}
+.piano-panel fieldset > div:not(.piano-paper),
+.piano-panel details > div {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  margin: 0.8rem 0;
+}
+.piano-panel input[type="number"] {
+  width: 6em;
+}
+.piano-panel summary {
+  cursor: pointer;
+  padding: 1rem 0;
+}
+.piano-paper {
+  background: white;
+  color: #1b212c;
+  border-radius: 6px;
+  max-height: 68vh;
+  overflow: auto;
+}
+.piano-paper > div > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 680px;
+}
+.piano-paper .measure.current {
+  color: #19659b;
+  fill: currentColor;
+}
+.piano-paper .note {
+  cursor: pointer;
+}
+.piano-paper .note:is(.sounding, :hover) {
+  fill: #c44013;
+  color: #c44013;
+}

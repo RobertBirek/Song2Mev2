@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import type { Sheet } from "./songbook";
 
-async function loadFont() {
+export async function loadFont() {
   const response = await fetch("/Lato-Regular.ttf");
   if (!response.ok) throw new Error("Font unavailable");
   const data = new Uint8Array(await response.arrayBuffer());

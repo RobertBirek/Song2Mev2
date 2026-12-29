@@ -1,3 +1,4 @@
+import { PianoPanel } from "./PianoPanel";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, BookOpen, Download, FolderOpen, Guitar, Headphones, ListMusic, Mic, Music,
   Plus, Presentation, Redo2, Save, Search, SkipForward, SlidersHorizontal, Trash2, Undo2, Upload, WifiOff, X } from "lucide-react";
@@ -169,7 +170,7 @@ function App() {
   const [loadingProject, setLoadingProject] = useState<{name: string; done: number; total: number; current: string} | null>(null);
   const [tab, setTab] = useState<StudioTab>("Miks");
   const [textTool, setTextTool] = useState<"karaoke" | "book" | null>(null);
-  const [notationTool, setNotationTool] = useState<"riff" | "harmony" | null>(null);
+  const [notationTool, setNotationTool] = useState<"riff" | "harmony" | "piano" | null>(null);
   const karaokeOpen = textTool === "karaoke";
   const bookOpen = textTool === "book";
   const harmonyOpen = notationTool === "harmony";
@@ -1463,6 +1464,7 @@ function App() {
               if (riffOpen) setRestoredExercise(null);
               setNotationTool(riffOpen ? null : "riff");
             }}>Nuty i tabulatura</IconButton>
+            <IconButton icon={Music} label="Pianino" aria-expanded={notationTool === "piano"} onClick={() => setNotationTool("piano")}>Pianino</IconButton>
             <IconButton icon={Music} label="Tonacja i akordy" aria-expanded={harmonyOpen}
               onClick={() => setNotationTool(harmonyOpen ? null : "harmony")}>Tonacja i akordy</IconButton>
           </div>}
@@ -1622,6 +1624,9 @@ function App() {
              {coach && context.current && view === "studio" && <RiffCoach {...coach} context={context.current}
                buffers={engine.current.buffers} mix={mix} tempo={engine.current.tempo} semitones={engine.current.semitones}
                close={() => setCoach(null)} />}
+             {notationTool === "piano" && <PianoPanel key={active.id} project={active.id} title={active.metadata?.title ? [active.metadata.artist, active.metadata.title].filter(Boolean).join(" — ") : active.name.replace(/\.[^.]+$/, "")}
+               buffers={engine.current.buffers} mix={mix} position={time} playing={playing} toggle={toggle} visible={tab === "Nuty"} seek={seek} request={request} download={downloadBlob}
+               refine={active.stem_count === 4 ? () => {nextFocus.current = "refinement";chooseTab("Miks")} : undefined}/>}
              {riffOpen && (() => {
                 const fragmentId = selectedFragment?.start === mix.start && selectedFragment.end === mix.end
                   ? selectedFragment.id : null;
