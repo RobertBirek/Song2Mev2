@@ -67,6 +67,7 @@ async function test() {
         notes.length,
       );
       const midi = new Midi(await (await pianoMidi(s, hand)).arrayBuffer());
+      if (!hand) assert.deepEqual(midi.tracks.map((t) => t.channel), [0, 1]);
       const exported = midi.tracks.flatMap((t) => t.notes);
       assert.equal(exported.length, notes.length);
       assert.ok(notes.every((n) => exported.some((m) => m.midi === n.pitch && Math.abs(m.time - n.time) < 0.002)));

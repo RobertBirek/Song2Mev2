@@ -283,6 +283,9 @@ export async function pianoMidi(s: Score, hand: number) {
   for (const h of [1, 2]) {
     if (hand && hand !== h) continue;
     const track = file.addTrack();
+    // Separate channels prevent a release in one hand from silencing a
+    // same-tick reattack in the other when players merge the tracks.
+    track.channel = h - 1;
     track.name = h === 1 ? "Prawa" : "Lewa";
     for (const n of s.notes)
       if (n.hand === h) {
