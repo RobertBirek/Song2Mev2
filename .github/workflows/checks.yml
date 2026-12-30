@@ -29,7 +29,7 @@ jobs:
       - name: Pomiary rytmu, akordów i wokalu
         shell: bash
         run: |
-          for measurement in Beat Chords Vocals; do
+          for measurement in Beat Chords Vocals Piano; do
             web/node_modules/.bin/esbuild "web/measure$measurement.ts" --platform=node --bundle | node
           done
       - name: Testy API, audio i przeglądarki

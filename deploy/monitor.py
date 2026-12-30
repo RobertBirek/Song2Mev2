@@ -121,6 +121,10 @@ def queue_rows():
             with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
                 db.execute("PRAGMA trusted_schema=OFF")
                 rows = db.execute(JOBS).fetchall()
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='piano_jobs'").fetchone():
+                    rows.extend(db.execute("""SELECT 'piano', id, created, status FROM piano_jobs
+                        WHERE status IN ('queued','running') OR
+                            (status='failed' AND rowid IN (SELECT MAX(rowid) FROM piano_jobs GROUP BY project))"""))
         except sqlite3.OperationalError:
             if live != wal.exists():
                 continue

@@ -45,7 +45,7 @@ const minorProfile = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69
 const size = 4096;
 const step = 0.5;
 
-function bestKey(total: Float64Array) {
+export function bestKey(total: Float64Array) {
   const mean = total.reduce((sum, value) => sum + value, 0) / 12;
   const spread = Math.hypot(...total.map((value) => value - mean));
   const scores = chordNames.map((key, index) => {

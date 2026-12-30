@@ -11,6 +11,7 @@ import time
 import wave
 from pathlib import Path
 
+from . import piano_queue
 from .audition import clear_audition, read_audition
 from .audio_validation import REFINED, STEM_SETS, frame_count, validate_tracks
 from .health import WORKER_GRACE, refresh_worker
@@ -193,6 +194,7 @@ def run_refinement_job(store, project):
 def process_queue(store, lock):
     store.interrupt_lyrics_jobs()
     store.interrupt_harmony_jobs()
+    piano_queue.interrupt(store)
     recover_refinement_jobs(store)
     for row in store.list():
         for task in ("separation", "refinement"):
@@ -205,6 +207,7 @@ def process_queue(store, lock):
         (store.claim_refinement, run_refinement_job, REFINEMENT_TIMEOUT),
         (store.claim_lyrics, run_lyrics_job, TRANSCRIPTION_TIMEOUT),
         (store.claim_harmony, run_harmony_job, HARMONY_TIMEOUT),
+        (lambda: piano_queue.claim(store), piano_queue.run, piano_queue.TIMEOUT),
     )
     while True:
         if time.monotonic() >= refresh_at:

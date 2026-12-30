@@ -127,6 +127,9 @@ def verify(folder):
         for table in ("lyrics_jobs", "refinement_jobs", "harmony_jobs"):
             if db.execute(f"SELECT 1 FROM {table} WHERE status NOT IN ('ready','failed')").fetchone():
                 raise BlockingIOError(table)
+        if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='piano_jobs'").fetchone()
+                and db.execute("SELECT 1 FROM piano_jobs WHERE status IN ('queued','running')").fetchone()):
+            raise BlockingIOError("piano_jobs")
         refined = dict(db.execute("SELECT project,status FROM refinement_jobs"))
         projects = db.execute("SELECT id,status,stem_count,model FROM projects").fetchall()
         count = 0

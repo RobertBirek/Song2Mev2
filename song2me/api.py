@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from . import piano_api
 from .auth import install_auth
 from .audition import read_audition
 from .audio_validation import REFINED, STEM_SETS
@@ -579,6 +580,8 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
                     raise HTTPException(422, "Dwie nuty na jednej strunie nie mogą się nakładać.")
                 strings[note.string] = note.time + note.duration
 
+    piano_api.install(app, store, ready_project, project_duration)
+
     @app.get("/api/projects/{project}/piano-score")
     def piano_score(project: str):
         ready_project(project)
@@ -598,6 +601,9 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
                        for i, c in enumerate(score.changes))):
             raise HTTPException(422, "Sprawdź zakres nut i tempo.")
         with store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM piano_revisions WHERE project=? LIMIT 1", (project,)).fetchone():
+                raise HTTPException(409, "Pierwotna partytura jest w archiwum. Zapisz poprawki w Pianinie 2.0.")
             if not db.execute("""
                 INSERT OR REPLACE INTO piano_scores(project,result)
                 SELECT id, ? FROM projects WHERE id=? AND status='ready'

@@ -44,7 +44,7 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
       const duplicate = melody.some(other => {
         const overlap = Math.min(note.startTimeSeconds + note.durationSeconds, other.startTimeSeconds + other.durationSeconds)
           - Math.max(note.startTimeSeconds, other.startTimeSeconds);
-        if (note.pitchMidi === other.pitchMidi) return overlap > 0;
+        if (note.pitchMidi === other.pitchMidi) return instrument === "piano" ? Math.abs(note.startTimeSeconds - other.startTimeSeconds) < .035 : overlap > 0;
         if (instrument === "piano") return false;
         if (!data.full || instrument === "bass") return overlap > .045;
         // A shorter, weaker octave inside a ringing note is often a partial.
@@ -58,7 +58,7 @@ self.onmessage = async ({ data }: MessageEvent<{ samples: Float32Array; bounds: 
         const time = Math.max(bounds.start, bounds.start + Math.round(note.startTimeSeconds * 1000) / 1000);
         const end = Math.min(bounds.end, bounds.start + Math.round((note.startTimeSeconds + note.durationSeconds) * 1000) / 1000);
         const duration = Number((end - time).toFixed(6));
-        return duration >= 0.03 ? [{ time, duration, pitch: note.pitchMidi, string: null, fret: null }] : [];
+        return duration >= 0.03 ? [{ time, duration, pitch: note.pitchMidi, string: null, fret: null, ...(instrument === "piano" ? {confidence: Math.min(1, Math.max(0, note.amplitude)), velocity: Math.max(1, Math.min(127, Math.round(note.amplitude * 120)))} : {}) }] : [];
       })
       .sort((a, b) => a.time - b.time || a.pitch - b.pitch);
     self.postMessage({ notes: data.full || instrument === "piano" ? notes : suggestPositions(instrument, notes.slice(0, 600)) });

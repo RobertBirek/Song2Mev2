@@ -6,6 +6,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import piano_queue
+
 STEMS = ("vocals", "bass", "drums", "other")
 STEMS_2 = ("vocals", "instrumental")
 STEMS_6 = ("vocals", "bass", "drums", "guitar", "piano", "other")
@@ -91,6 +93,7 @@ class Store:
                     revision INTEGER NOT NULL DEFAULT 1
                 )
             """)
+            piano_queue.schema(db)
             job_columns = {row["name"] for row in db.execute("PRAGMA table_info(lyrics_jobs)")}
             if "result" not in job_columns:
                 try:
@@ -169,7 +172,8 @@ class Store:
             if (db.execute("SELECT 1 FROM projects WHERE status='running'").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status='running'").fetchone() or
                     db.execute("SELECT 1 FROM refinement_jobs WHERE status='running'").fetchone() or
-                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone() or
+                    db.execute("SELECT 1 FROM piano_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute(
                 "SELECT id FROM projects WHERE status='queued' ORDER BY created,rowid LIMIT 1"
@@ -319,7 +323,8 @@ class Store:
             if (db.execute("SELECT 1 FROM projects WHERE status IN ('queued','running')").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status IN ('queued','running')").fetchone() or
                     db.execute("SELECT 1 FROM refinement_jobs WHERE status IN ('queued','running')").fetchone() or
-                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone() or
+                    db.execute("SELECT 1 FROM piano_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute("SELECT project FROM harmony_jobs WHERE status='queued' ORDER BY created,rowid LIMIT 1").fetchone()
             if row:
@@ -414,7 +419,8 @@ class Store:
             if (db.execute("SELECT 1 FROM projects WHERE status IN ('queued','running')").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status='running'").fetchone() or
                     db.execute("SELECT 1 FROM refinement_jobs WHERE status IN ('queued','running')").fetchone() or
-                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone() or
+                    db.execute("SELECT 1 FROM piano_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute("SELECT project FROM lyrics_jobs WHERE status='queued' ORDER BY created,rowid LIMIT 1").fetchone()
             if not row:
@@ -459,7 +465,8 @@ class Store:
             if (db.execute("SELECT 1 FROM projects WHERE status IN ('queued','running')").fetchone() or
                     db.execute("SELECT 1 FROM lyrics_jobs WHERE status='running'").fetchone() or
                     db.execute("SELECT 1 FROM refinement_jobs WHERE status='running'").fetchone() or
-                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone()):
+                    db.execute("SELECT 1 FROM harmony_jobs WHERE status='running'").fetchone() or
+                    db.execute("SELECT 1 FROM piano_jobs WHERE status='running'").fetchone()):
                 return None
             row = db.execute("SELECT project FROM refinement_jobs WHERE status='queued' ORDER BY created,rowid LIMIT 1").fetchone()
             if row:
@@ -490,6 +497,7 @@ class Store:
                 WHERE id=? AND status IN ('uploaded','queued','ready','failed')
                   AND NOT EXISTS (SELECT 1 FROM lyrics_jobs WHERE project=? AND status IN ('queued','running'))
                   AND NOT EXISTS (SELECT 1 FROM refinement_jobs WHERE project=? AND status IN ('queued','running'))
+                  AND NOT EXISTS (SELECT 1 FROM piano_jobs WHERE project=projects.id AND status IN ('queued','running'))
                   AND NOT EXISTS (SELECT 1 FROM harmony_jobs WHERE project=? AND status IN ('queued','running'))
             """, (project, project, project, project)).rowcount
 
@@ -498,6 +506,8 @@ class Store:
             db.execute("DELETE FROM harmony WHERE project=?", (project,))
             db.execute("DELETE FROM harmony_jobs WHERE project=?", (project,))
             db.execute("DELETE FROM mix_presets WHERE project=?", (project,))
+            db.execute("DELETE FROM piano_jobs WHERE project=?", (project,))
+            db.execute("DELETE FROM piano_revisions WHERE project=?", (project,))
             db.execute("DELETE FROM piano_scores WHERE project=?", (project,))
             db.execute("DELETE FROM song_tabs WHERE project=?", (project,))
             db.execute("DELETE FROM riffs WHERE fragment IN (SELECT id FROM fragments WHERE project=?)", (project,))

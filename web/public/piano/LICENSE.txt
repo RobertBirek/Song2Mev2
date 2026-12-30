@@ -1,0 +1,13 @@
+Salamander Grand Piano by Alexander Holm, remapped by kinwie.
+https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+Song2Me uses isolated key samples at velocity layers 5 and 11. Converted
+from FLAC to mono MP3 at 32 kHz, shortened with a fade to at most 7 s.
+
+Piano transcription model by Qiuqiang Kong et al.
+High-resolution Piano Transcription with Pedals by Regressing Onsets and Offsets Times
+https://doi.org/10.5281/zenodo.4034264
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Weights unchanged. Song2Me adds adaptive filtering and note arrangement.

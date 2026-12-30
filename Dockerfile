@@ -30,6 +30,8 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
     && pip install --no-cache-dir demucs==4.1.0 numpy==2.4.4
 RUN pip install --no-cache-dir faster-whisper==1.2.1 av==18.1.1
 RUN pip install --no-cache-dir lv-chordia==1.1.0
+RUN pip install --no-cache-dir piano-transcription-inference==0.0.6 torchlibrosa==0.1.0 audioread==3.1.0
+ADD --checksum=sha256:c3fa9730725bf4a762f1c14bc80cd5986eacda01b026f5a4a2525cd607876141 --chmod=0444 https://zenodo.org/api/records/4034264/files/CRNN_note_F1=0.9677_pedal_F1=0.9186.pth/content /app/piano.pth
 RUN install -d -o app -g app /home/app/.cache
 COPY song2me/ song2me/
 USER 10001:10001

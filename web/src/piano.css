@@ -1,45 +1,341 @@
+.piano-panel {
+  --p-left: #70d1bd;
+  --p-right: #abbcff;
+  --paper: #f8fafc;
+  --ink: #101522;
+  --edge: #39445a;
+  border: 1px solid var(--edge);
+  background: var(--panel);
+  border-radius: 14px;
+  min-width: 0;
+  margin: 16px 0;
+  padding: clamp(10px, 1.8vw, 22px);
+  font-size: 0.86rem;
+  color: #e8ebf3;
+}
 .piano-panel fieldset {
   border: 0;
   padding: 0;
   min-width: 0;
   margin: 0;
 }
-.piano-panel fieldset > div:not(.piano-paper),
-.piano-panel details > div {
-  display: flex;
+.piano-panel :is(input, select) {
+  max-width: 100%;
+  min-width: 0;
+}
+.piano-panel :is(select, input[type="number"]) {
+  background: var(--ink);
+  border: 1px solid var(--edge);
+  padding: 8px;
+  color: inherit;
+  font: inherit;
+  border-radius: 7px;
+  min-height: 42px;
+}
+.piano-panel select,
+.piano-panel label {
+  max-width: 100%;
+}
+.piano-panel label {
+  display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 6px;
   flex-wrap: wrap;
-  margin: 0.8rem 0;
 }
 .piano-panel input[type="number"] {
-  width: 6em;
+  width: 6.5em;
+}
+.piano-panel :is(input, progress) {
+  accent-color: var(--p-left);
+}
+.piano-panel button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--p-left);
+  border-color: var(--p-left);
+}
+.piano-panel button {
+  padding: 9px 12px;
+}
+.piano-panel button:focus-visible,
+.piano-panel select:focus-visible {
+  outline-color: var(--p-left);
+}
+.piano-panel small,
+.piano-panel a {
+  font-size: 0.76rem;
+  color: #bac6db;
+}
+.piano-heading,
+.piano-signature,
+.piano-row,
+.piano-panel details > div,
+.piano-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.piano-heading {
+  justify-content: space-between;
+  gap: 16px;
+}
+.piano-heading h3 {
+  margin: 5px 0 0;
+  font:
+    600 clamp(1.1rem, 2vw, 1.45rem) "Space Grotesk",
+    sans-serif;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.piano-heading small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font:
+    700 0.7rem "Space Grotesk",
+    sans-serif;
+  color: var(--p-left);
+  letter-spacing: 0.13em;
+}
+.piano-signature {
+  gap: 0;
+  letter-spacing: 0.02em;
+  font:
+    600 1.03rem "Space Grotesk",
+    sans-serif;
+}
+.piano-signature b {
+  padding-inline: 12px;
+  border-left: 1px solid var(--edge);
+}
+.piano-signature b:first-child {
+  padding-left: 0;
+  border-left: none;
+}
+.piano-panel [role="status"]:not(:empty) {
+  margin: 12px 0;
+  color: #ffdb97;
 }
 .piano-panel summary {
   cursor: pointer;
-  padding: 1rem 0;
+  padding: 15px 0;
+  font-weight: 600;
+}
+.piano-row,
+.piano-panel details > div {
+  margin: 12px 0;
+}
+.piano-panel .versions {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.piano-panel .piano-tabs {
+  gap: 2px;
+  background: var(--ink);
+  border-radius: 8px;
+}
+.piano-panel .piano-tabs button {
+  border: 0;
+  background: transparent;
+  color: #bdcbe2;
+}
+.piano-panel .piano-tabs button[aria-pressed="true"] {
+  background: var(--p-right);
+  color: var(--ink);
+}
+.piano-panel .exports {
+  margin-left: auto;
+  background: transparent;
+}
+.piano-panel .exports button {
+  color: var(--p-right);
+}
+.piano-deck {
+  background: var(--ink);
+  border-radius: 10px;
+  padding: 2px 14px 14px;
+}
+.piano-line {
+  font:
+    600 0.82rem "Space Grotesk",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  gap: 10px;
+  margin: 2px 0 6px;
+}
+.piano-line input[type="range"] {
+  flex: 1;
+  min-width: 60px;
+  min-height: 24px;
+}
+.left-hand {
+  color: var(--p-left);
+}
+.right-hand {
+  color: var(--p-right);
+}
+.piano-keyboard {
+  overflow: auto;
+}
+.piano-keyboard svg {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-height: 105px;
+}
+.piano-keyboard .ivory rect {
+  fill: var(--paper);
+}
+.piano-keyboard .ebony rect {
+  fill: var(--ink);
+}
+.piano-keyboard .hand1 rect,
+.roll-key.hand1 {
+  fill: var(--p-right);
+  background: var(--p-right);
+}
+.piano-keyboard .hand2 rect,
+.roll-key.hand2 {
+  fill: var(--p-left);
+  background: var(--p-left);
+}
+.piano-keyboard g:is(.hand1, .hand2) {
+  cursor: pointer;
+}
+.piano-keyboard text {
+  fill: var(--ink);
+  text-anchor: middle;
+  font-size: 8px;
 }
 .piano-paper {
-  background: white;
-  color: #1b212c;
+  background: #fff;
+  color: var(--ink);
   border-radius: 6px;
-  max-height: 68vh;
+  max-height: 62vh;
   overflow: auto;
+  min-height: 10rem;
 }
 .piano-paper > div > svg {
   display: block;
   width: 100%;
   height: auto;
-  min-width: 680px;
-}
-.piano-paper .measure.current {
-  color: #19659b;
-  fill: currentColor;
+  min-width: 720px;
 }
 .piano-paper .note {
   cursor: pointer;
 }
-.piano-paper .note:is(.sounding, :hover) {
-  fill: #c44013;
-  color: #c44013;
+.piano-paper .measure.current {
+  color: #34558d;
+  fill: currentColor;
+}
+.piano-paper .note:is(.picked, :hover) {
+  fill: #b94013;
+  color: #b94013;
+}
+.piano-paper .note.sounding.hand1 {
+  fill: #4a4fd6;
+  color: #4a4fd6;
+}
+.piano-paper .note.sounding.hand2 {
+  fill: #008267;
+  color: #008267;
+}
+.roll-scroll {
+  overflow: auto;
+  height: clamp(260px, 48vh, 640px);
+  background: #121826;
+  border-radius: 8px;
+  position: relative;
+}
+.roll-strip {
+  position: relative;
+  user-select: none;
+  isolation: isolate;
+}
+.roll-labels {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--paper);
+  color: var(--ink);
+}
+.roll-labels span {
+  display: block;
+  text-align: center;
+  border-bottom: 1px solid #8794aa;
+  font-size: 0.7rem;
+  line-height: 16px;
+}
+.roll-labels .dark {
+  background: #242d3e;
+  color: var(--paper);
+}
+.roll-grid {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  background: repeating-linear-gradient(0deg, #30394a 0 1px, transparent 1px 17px);
+}
+.roll-grid i,
+.roll-cursor {
+  height: 100%;
+  position: absolute;
+  pointer-events: none;
+  border-left: 1px solid #30394a;
+  color: #aab8f8;
+  font-size: 0.66rem;
+  font-style: normal;
+}
+.roll-grid i.strong {
+  border-color: #657494;
+}
+.roll-key {
+  position: absolute;
+  touch-action: none;
+  height: 16px;
+  border: 1px solid #101522;
+  border-radius: 4px;
+  cursor: move;
+  overflow: hidden;
+  font-size: 0.62rem;
+  font-weight: bold;
+  line-height: 14px;
+  color: #101522;
+}
+.roll-key b {
+  position: absolute;
+  right: 0;
+  height: 100%;
+  width: min(10px, 30%);
+  cursor: ew-resize;
+  background: #18203333;
+}
+.roll-key.picked {
+  outline: 2px solid #ffdc91;
+  z-index: 1;
+}
+.roll-cursor {
+  border-left: 2px solid #ffdc91;
+}
+@media (max-width: 640px) {
+  .piano-panel .piano-row {
+    gap: 6px;
+  }
+  .piano-panel .source-row select,
+  .piano-panel .versions > select {
+    flex: 1 1 11rem;
+  }
+  .piano-panel .exports {
+    margin: 0;
+  }
+  .piano-panel button {
+    padding-inline: 9px;
+  }
+  .piano-line :is(.left-hand, .right-hand) {
+    font-size: 0.65rem;
+  }
+  .piano-deck {
+    padding-inline: 8px;
+  }
 }

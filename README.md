@@ -171,6 +171,19 @@ W mikserze **Drabinka tempa** przyspiesza pętlę A–B po pełnych powtórkach.
 
 W panelu **Nuty i tabulatura** wybierz **Cały utwór**, aby przeanalizować gitarę lub bas w kolejnych odcinkach. Edytor wyświetla 40 nut na stronie. Zapis dotyczy wyłącznie bieżącego instrumentu i pozostawia osobne szkice A–B. Po błędzie wybierz **Ponów odczyt**. Edycja i analiza będą dostępne po udanym odczycie. Podczas ćwiczenia utworu zapisany riff z nutami zastępuje pełną tabulaturę w granicach swojego fragmentu. Pusty riff pozostawia nuty z pełnej tabulatury.
 
+## Pianino 2.0
+
+Otwórz **Nuty → Pianino** po wydzieleniu osobnej ścieżki pianina. Dla projektu czterościeżkowego najpierw użyj dodatkowej separacji w mikserze. Nuty pochodzą ze ścieżki pianina. Perkusja pomaga określić tempo. Przed ćwiczeniem sprawdź pierwszą mocną część taktu, metrum i tonację. Znak zapytania przy tonacji oznacza niepewną propozycję.
+
+- **Dokładna · VPS** analizuje cały utwór lub A–B w kolejce. Możesz zamknąć projekt. Po powrocie otwarcie panelu przygotuje trzy zapisy z zapisanego wyniku. Model CRNN i wagi są instalowane wraz z obrazem workera. Pierwszeństwo w kolejce ma separacja. Przerwane zadanie można ponowić.
+- **Szybka · przeglądarka** korzysta z Basic Pitch. Pozostaw panel otwarty do końca analizy. Przeglądarka wysyła do projektu wynik rozpoznania i nuty.
+- **Wierna** zachowuje dynamikę, czasy wykrytych uderzeń i informacje o pedale, jeśli model je rozpoznał. W partyturze rytm jest zaokrąglony. **Uproszczona** ma dwa poziomy. Średniozaawansowany dopuszcza do pięciu klawiszy i oktawy na rękę, łatwy do dwóch klawiszy i dziesięciu półtonów. Limity dotyczą automatycznego opracowania. Po ręcznej edycji sprawdź chwyt. Filtr pod partyturą pokazuje miejsca zmienione podczas generowania.
+- Wybierz **Odtwórz nuty** albo **Nagranie pianina**, aby porównać ten sam fragment. Wybór ręki dotyczy nut, ich odsłuchu i eksportu. Nagranie zawiera obie ręce. Pętla odtwarza wybrany zakres. Metronom i odliczanie działają również przy zwolnionym odtwarzaniu.
+- Kliknięcie nuty otwiera korektę. W **Piano Roll** przeciągnij nutę lub jej prawy brzeg. Włącz **Rysuj nuty** i dotknij siatki, aby dodać dźwięk. **Zapisz partyturę** tworzy wersję. Historia pozwala otworzyć wcześniejszy zapis i przywrócić go jako nową wersję. Zapisz poprawki przed wyjściem z panelu. Nowa analiza A–B ma osobny wynik. Wstawienie go do pełnej partytury zmienia uderzenia rozpoczynające się w A–B i wymaga zapisu.
+- Panel otwiera średniozaawansowane opracowanie z najnowszej pełnej analizy. W wyborze analizy można wrócić do wcześniejszego wyniku, także do archiwum sprzed wersji 2.0. Pliki PDF, MusicXML i MIDI obejmują otwarty zapis.
+
+Kod modelu [Piano Transcription Inference](https://github.com/qiuqiangkong/piano_transcription_inference) i [wagi Qiuqianga Konga i współautorów](https://doi.org/10.5281/zenodo.4034264) działają na CPU. Informacje o pochodzeniu wag i próbek Salamander Grand Piano znajdują się w [licencjach pianina](web/public/piano/LICENSE.txt). Testy wykorzystują syntetyczne zdarzenia. Pliki użytkowników i wyniki ich analizy pozostają poza repozytorium.
+
 ## VPS
 
 - Adres: `https://song2me.birek.online`. Reguła dla istniejącego Caddy jest w `deploy/Caddyfile`; API ma alias `song2me-api` w istniejącej sieci `proxy`.
