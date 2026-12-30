@@ -64,6 +64,7 @@ function laneXml(
   ids: Map<string, number>,
   bar: number,
   pedalAt: (at: number) => string,
+  mark?: (id: string, a: number, b: number) => void,
 ) {
   const chunks: { at: number; value: (typeof values)[number]; active: Event[] }[] = [];
   for (let at = start; at < stop; ) {
@@ -88,7 +89,10 @@ function laneXml(
     const near = (offset: number, level: number) => {
       const other = chunks[k + offset];
       return (
-        other && Math.floor(other.at / 12) === Math.floor(at / 12) && other.active.length && other.value[0] <= level
+        other &&
+        Math.floor(other.at / 12) === Math.floor(at / 12) &&
+        other.active.length &&
+        other.value[0] <= level
       );
     };
     if (voice === 1 && staff === 2) xml += pedalAt(at);
@@ -111,8 +115,10 @@ function laneXml(
       const ties: string[] = [];
       if (event) {
         ids.set(id, event.i);
+        mark?.(id, at, at + len);
         const pitch = event.n.pitch;
-        xml += "<pitch>" + spell(pitch, flat) + "<octave>" + (Math.floor(pitch / 12) - 1) + "</octave></pitch>";
+        xml +=
+          "<pitch>" + spell(pitch, flat) + "<octave>" + (Math.floor(pitch / 12) - 1) + "</octave></pitch>";
         if (event.a < at) ties.push("stop");
         if (event.b > at + len) ties.push("start");
       } else xml += "<rest/>";
@@ -138,7 +144,8 @@ function laneXml(
           const prev = near(-1, level),
             next = near(1, level);
           if (len <= level && (prev || next))
-            xml += '<beam number="' + (i + 1) + '">' + (prev ? (next ? "continue" : "end") : "begin") + "</beam>";
+            xml +=
+              '<beam number="' + (i + 1) + '">' + (prev ? (next ? "continue" : "end") : "begin") + "</beam>";
         }
       let notation = ties.map((x) => '<tied type="' + x + '"/>').join("");
       if (triplet && !j) {
@@ -154,7 +161,9 @@ function laneXml(
   return xml;
 }
 
-export function engrave(s: Score, hand: number) {
+export type PracticeLayout = { first: number; count: number; marks: [string, number, number][] };
+
+export function engrave(s: Score, hand: number, practice?: PracticeLayout) {
   const events = quantize(s, s.notes, s.written).filter((e) => !hand || e.n.hand === hand);
   const { tick, seconds } = grid(s),
     size = 12 * s.beats,
@@ -193,19 +202,22 @@ export function engrave(s: Score, hand: number) {
     lane.push(e);
     ends.set(lane, Math.max(e.b, ends.get(lane) ?? -Infinity));
   }
+  function mark(id: string, a: number, b: number) {
+    practice?.marks.push([id, seconds(a), seconds(b)]);
+  }
   const first = Math.ceil(tick(s.start) - 1e-6);
   const last = Math.max(first + 1, ...events.map((n) => n.b));
   let from = first;
   const downbeat = Math.ceil(first / size) * size;
-  if (downbeat > first && events.length && events[0].a >= downbeat) from = downbeat;
+  if (!practice && downbeat > first && events.length && events[0].a >= downbeat) from = downbeat;
   const tempo = [{ at: s.start, bpm: s.bpm }, ...s.changes].filter((c) => c.at < s.end);
-  for (; from < last; ) {
+  while (practice ? starts.length < practice.count : from < last) {
     const stop = (Math.floor(from / size) + 1) * size;
     const partial = stop - from !== size,
-      bar = starts.length + 1;
+      bar = starts.length + (practice?.first ?? 1);
     starts.push(Math.max(s.start, seconds(from)));
     xml += '<measure number="' + bar + '" id="bar' + bar + '"' + (partial ? ' implicit="yes"' : "") + ">";
-    if (bar === 1)
+    if (starts.length === 1)
       xml +=
         "<attributes><divisions>12</divisions><key><fifths>" +
         keys +
@@ -215,10 +227,11 @@ export function engrave(s: Score, hand: number) {
         s.beats +
         '</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes>';
     const markings = tempo.filter(
-      (c) => Math.round(tick(c.at)) < stop && (bar === 1 || Math.round(tick(c.at)) >= from),
+      (c) => Math.round(tick(c.at)) < stop && (starts.length === 1 || Math.round(tick(c.at)) >= from),
     );
     for (const c of markings.filter(
-      (c, i) => Math.round(tick(c.at)) > from || !markings[i + 1] || Math.round(tick(markings[i + 1].at)) > from,
+      (c, i) =>
+        Math.round(tick(c.at)) > from || !markings[i + 1] || Math.round(tick(markings[i + 1].at)) > from,
     )) {
       xml +=
         "<direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>" +
@@ -255,28 +268,33 @@ export function engrave(s: Score, hand: number) {
         const group = (lanes[staff][v] ?? []).filter((n) => n.a < stop && n.b > from);
         if (v && !group.length) continue;
         if (emitted) xml += "<backup><duration>" + (stop - from) + "</duration></backup>";
-        xml += laneXml(group, from, stop, staff, v + 1, flat, ids, bar, pedalAt);
+        xml += laneXml(group, from, stop, staff, v + 1, flat, ids, bar, pedalAt, practice ? mark : undefined);
         emitted = true;
       }
     }
-    if (down && stop >= last)
+    if (down && (practice ? starts.length === practice.count : stop >= last))
       xml +=
         '<direction placement="below"><direction-type><pedal type="stop" line="yes"/></direction-type><staff>2</staff></direction>';
+    if (practice && starts.length === practice.count)
+      xml += '<barline location="right"><bar-style>light-heavy</bar-style></barline>';
     xml += "</measure>";
     from = stop;
   }
-  return { xml: xml + "</part></score-partwise>", starts, ids };
+  return { xml: xml + "</part></score-partwise>", starts, ids, end: seconds(from) };
 }
 
 export async function pianoMidi(s: Score, hand: number) {
   const { Midi } = await import("@tonejs/midi");
   const file = new Midi(),
     { tick } = grid(s);
-  const ticks = (time: number) => Math.max(0, Math.round(((tick(time) - tick(s.start)) * file.header.ppq) / 12));
+  const ticks = (time: number) =>
+    Math.max(0, Math.round(((tick(time) - tick(s.start)) * file.header.ppq) / 12));
   const current = s.changes.filter((c) => c.at <= s.start).at(-1)?.bpm ?? s.bpm;
   file.header.tempos = [
     { ticks: 0, bpm: current },
-    ...s.changes.filter((c) => c.at > s.start && c.at < s.end).map((c) => ({ ticks: ticks(c.at), bpm: c.bpm })),
+    ...s.changes
+      .filter((c) => c.at > s.start && c.at < s.end)
+      .map((c) => ({ ticks: ticks(c.at), bpm: c.bpm })),
   ];
   file.header.timeSignatures = [{ ticks: 0, timeSignature: [s.beats, 4] }];
   file.header.update();

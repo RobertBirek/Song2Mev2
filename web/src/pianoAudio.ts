@@ -2,7 +2,7 @@ import { beatTimes, tempoAt } from "./beat";
 import type { Note, Score } from "./piano";
 
 const cache = new Map<string, Promise<AudioBuffer>>();
-function sample(n: Note) {
+export function pianoSample(n: Note) {
   const root = 3 * Math.round(n.pitch / 3);
   return { root, file: "/piano/" + root + "-" + (n.velocity >= 72 ? "11" : "5") + ".mp3" };
 }
@@ -52,7 +52,7 @@ export async function play(
   const notes = s.notes.filter((n) => (!hand || n.hand === hand) && n.time < to).sort((a, b) => a.time - b.time);
   const loaded = new Map<string, AudioBuffer>();
   if (!original) {
-    const files = [...new Set(notes.filter((n) => n.time + n.duration >= from).map((n) => sample(n).file))];
+    const files = [...new Set(notes.filter((n) => n.time + n.duration >= from).map((n) => pianoSample(n).file))];
     // Avoid dozens of simultaneous decoders on phones.
     await Promise.all(
       Array.from({ length: 4 }, async () => {
@@ -102,7 +102,7 @@ export async function play(
     } else {
       for (const n of notes) {
         if (n.time + n.duration <= left) continue;
-        const { root, file } = sample(n),
+        const { root, file } = pianoSample(n),
           buffer = loaded.get(file);
         if (!buffer) continue;
         const src = ctx.createBufferSource(),

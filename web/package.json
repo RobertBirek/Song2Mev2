@@ -6,6 +6,7 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@breezystack/lamejs": "1.2.7",
     "@spotify/basic-pitch": "1.0.1",
     "@tensorflow/tfjs": "3.21.0",
     "@tensorflow/tfjs-backend-wasm": "3.21.0",

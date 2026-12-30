@@ -1,0 +1,112 @@
+dialog.practice {
+  background: var(--ink);
+  color: #e8ebf3;
+  width: min(1140px, 100%);
+  height: min(98dvh, 1060px);
+  max-width: 100%;
+  max-height: 100dvh;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  padding: 0;
+  overflow: auto;
+  margin: auto;
+}
+dialog.practice[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.practice::backdrop {
+  background: #050a14de;
+}
+.practice iframe,
+.practice-wait {
+  display: block;
+  flex: 1;
+  min-height: 290px;
+  width: 100%;
+  border: 0;
+  background: #eaf0f4;
+  color: #152e45;
+}
+.practice-wait {
+  display: grid;
+  place-items: center;
+}
+.practice-tools,
+.practice-files,
+.practice-tools fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.practice-tools,
+.practice-files {
+  padding: 10px 16px;
+}
+.practice-tools strong {
+  color: var(--p-left);
+  font-size: 1rem;
+}
+.practice-tools fieldset {
+  flex: 1;
+}
+.practice-tools fieldset span {
+  color: var(--p-left);
+  font-weight: 600;
+}
+.practice-files span {
+  margin-right: auto;
+}
+.practice [role="alert"] {
+  padding: 10px 15px;
+  color: #ffdb97;
+}
+.practice .practice-tools input[type="number"] {
+  width: 5em;
+}
+.practice-close {
+  display: inline-flex;
+  align-items: center;
+}
+@media (max-width: 820px) {
+  dialog.practice {
+    border-radius: 0;
+    height: 100dvh;
+    border: 0;
+  }
+  .practice-tools,
+  .practice-files,
+  .practice-tools fieldset {
+    gap: 6px;
+  }
+  .practice-tools,
+  .practice-files {
+    padding: 7px 8px;
+    font-size: 0.8rem;
+  }
+  .practice-tools strong {
+    display: none;
+  }
+  .practice-close {
+    align-self: flex-start;
+  }
+  .practice-tools fieldset span {
+    font-size: 0.77rem;
+  }
+  .practice-files select {
+    flex: 1;
+  }
+  .practice .practice-tools input[type="number"] {
+    width: 4.5em;
+  }
+}
+@media (max-width: 590px) {
+  .practice-files span {
+    display: block;
+    width: 100%;
+  }
+  .practice-files .icon-button {
+    width: auto;
+  }
+}

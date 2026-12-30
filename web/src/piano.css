@@ -339,3 +339,9 @@
     padding-inline: 8px;
   }
 }
+
+.piano-panel .practice-open {
+  color: var(--ink);
+  background: var(--p-left);
+  border-color: var(--p-left);
+}

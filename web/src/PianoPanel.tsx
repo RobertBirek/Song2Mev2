@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, memo, useEffect, useMemo, useRef, useState } from "react";
 import { makeNote, type Score, type Note, type Variant } from "./piano";
 import { usePiano } from "./usePiano";
 import { engrave, pianoMidi } from "./pianoNotation";
@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import type { Buffers, Mix } from "./audio";
 import "./piano.css";
+
+const Practice = lazy(() => import("./PianoPractice").then((m) => ({ default: m.PianoPractice })));
 
 type Props = {
   project: string;
@@ -52,6 +54,7 @@ export function PianoPanel({
   download,
 }: Props) {
   const audio = buffers.piano ?? buffers.b_piano ?? buffers.c_piano;
+  const [practice, practiceMode] = useState(false);
   const [hand, setHand] = useState(0),
     [index, select] = useState(0);
   const [images, show] = useState<string[]>([]),
@@ -94,7 +97,10 @@ export function PianoPanel({
     [],
   );
   useEffect(() => {
-    if (!visible || playing) stop();
+    if (!visible || playing) {
+      stop();
+      practiceMode(false);
+    }
   }, [visible, playing]);
   useEffect(() => {
     show([]);
@@ -130,7 +136,10 @@ export function PianoPanel({
     rhythm: "Przesunięty rytm",
     noise: "Cichy fragment",
   };
-  const flags = useMemo(() => (score?.flags ?? []).filter((f) => !filter || f.reason === filter), [score, filter]);
+  const flags = useMemo(
+    () => (score?.flags ?? []).filter((f) => !filter || f.reason === filter),
+    [score, filter],
+  );
   const flagOptions = useMemo(
     () =>
       flags.map((f, i) => (
@@ -168,8 +177,10 @@ export function PianoPanel({
       lastBar.current = bar;
       const viewport = root.getBoundingClientRect(),
         box = measure.getBoundingClientRect();
-      if (box.top < viewport.top || box.bottom > viewport.bottom) root.scrollTop += box.top - viewport.top - 20;
-      if (box.left < viewport.left || box.right > viewport.right) root.scrollLeft += box.left - viewport.left - 15;
+      if (box.top < viewport.top || box.bottom > viewport.bottom)
+        root.scrollTop += box.top - viewport.top - 20;
+      if (box.left < viewport.left || box.right > viewport.right)
+        root.scrollLeft += box.left - viewport.left - 15;
     }
     measure?.classList.add("current");
     root.querySelectorAll(".note").forEach((e) => {
@@ -375,6 +386,17 @@ export function PianoPanel({
         {score && layout && (
           <>
             <div className="piano-row versions">
+              <button
+                className="icon-button practice-open"
+                onClick={() => {
+                  stop();
+                  if (playing) toggle();
+                  practiceMode(true);
+                }}
+              >
+                <Piano size={17} />
+                Ćwicz
+              </button>
               {piano.available.length > 0 && (
                 <>
                   <select
@@ -480,6 +502,19 @@ export function PianoPanel({
               >
                 Wstaw A–B do najnowszej pełnej partytury
               </button>
+            )}
+            {practice && visible && (
+              <Suspense fallback={<div>Otwieram ćwiczenie…</div>}>
+                <Practice
+                  score={score}
+                  title={title}
+                  version={activeTitle}
+                  storage={`piano-practice:${project}:${selected.id}:${selected.variant}`}
+                  bars={hand === 0 ? layout : null}
+                  download={download}
+                  close={() => practiceMode(false)}
+                />
+              </Suspense>
             )}
             <div className="piano-deck">
               <div className="piano-row">
@@ -703,8 +738,8 @@ export function PianoPanel({
                     Symbole akordów
                   </label>
                   <label>
-                    <input type="checkbox" checked={snap} onChange={(e) => snapping(e.target.checked)} /> Przyciągaj
-                    do siatki
+                    <input type="checkbox" checked={snap} onChange={(e) => snapping(e.target.checked)} />{" "}
+                    Przyciągaj do siatki
                   </label>
                   <button onClick={() => add(time, n?.pitch ?? 60)}>Dodaj nutę</button>
                 </div>
@@ -747,7 +782,10 @@ export function PianoPanel({
                   </label>
                   <label>
                     Siatka{" "}
-                    <select value={score.division} onChange={(e) => edit({ ...score, division: +e.target.value })}>
+                    <select
+                      value={score.division}
+                      onChange={(e) => edit({ ...score, division: +e.target.value })}
+                    >
                       <option value="2">1/8</option>
                       <option value="3">Triole</option>
                       <option value="4">1/16</option>
@@ -815,7 +853,11 @@ export function PianoPanel({
               <div className="piano-row">
                 <label>
                   Do sprawdzenia · {flags.length}
-                  <select aria-label="Rodzaj korekty" value={filter} onChange={(e) => filterFlags(e.target.value)}>
+                  <select
+                    aria-label="Rodzaj korekty"
+                    value={filter}
+                    onChange={(e) => filterFlags(e.target.value)}
+                  >
                     <option value="">Wszystkie miejsca</option>
                     {Object.entries(labels).map(
                       ([v, label]) =>

@@ -1,6 +1,8 @@
 // Synthetic events only. No project data or model download in CI.
 import { arrange, grid, quantize, type Attack, type Detection, type Timing } from "./src/piano";
 import { engrave, pianoMidi } from "./src/pianoNotation";
+import { practiceScore } from "./src/practiceScore";
+import { cycle, mix } from "./src/practiceMix.js";
 import { Midi } from "@tonejs/midi";
 import assert from "node:assert/strict";
 
@@ -67,12 +69,21 @@ async function test() {
         notes.length,
       );
       const midi = new Midi(await (await pianoMidi(s, hand)).arrayBuffer());
-      if (!hand) assert.deepEqual(midi.tracks.map((t) => t.channel), [0, 1]);
+      if (!hand)
+        assert.deepEqual(
+          midi.tracks.map((t) => t.channel),
+          [0, 1],
+        );
       const exported = midi.tracks.flatMap((t) => t.notes);
       assert.equal(exported.length, notes.length);
-      assert.ok(notes.every((n) => exported.some((m) => m.midi === n.pitch && Math.abs(m.time - n.time) < 0.002)));
+      assert.ok(
+        notes.every((n) => exported.some((m) => m.midi === n.pitch && Math.abs(m.time - n.time) < 0.002)),
+      );
       assert.equal(midi.header.tempos.length, 2);
-      assert.equal((xml.match(/<tie type="stop"/g) || []).length, (xml.match(/<tie type="start"/g) || []).length);
+      assert.equal(
+        (xml.match(/<tie type="stop"/g) || []).length,
+        (xml.match(/<tie type="start"/g) || []).length,
+      );
       if (!hand && variant === "faithful") {
         assert.ok(xml.includes("<beam "));
         assert.ok(xml.includes("<time-modification>"));
@@ -80,6 +91,34 @@ async function test() {
       }
     }
   }
+  const score = arrange(source, timing, "faithful");
+  const original = JSON.stringify(score);
+  const bars = engrave(score, 0);
+  const practice = practiceScore(score, bars, { first: 2, last: 3, rate: 0.75 });
+  assert.equal(practice.score.bpm, 90);
+  assert.deepEqual(practice.score.changes, [{ at: 2 / 0.75, bpm: 67.5 }]);
+  assert.equal(practice.bars.length, 2);
+  assert.equal(practice.bars[1].number, 3);
+  assert.ok(practice.xml.includes('<measure number="2"'));
+  assert.ok(practice.xml.includes("<per-minute>67.5</per-minute>"));
+  const one = practiceScore(score, bars, { first: 3, last: 3, rate: 0.75 });
+  assert.equal(one.score.bpm, 67.5);
+  assert.ok(one.score.notes.some((n) => n.time === 0 && n.pitch === 60));
+  assert.equal(one.score.pedals[0].time, 0);
+  assert.equal(JSON.stringify(score), original);
+  const pickup = { ...score, anchor: 0.5 };
+  const pickupPractice = practiceScore(pickup, engrave(pickup, 0), { first: 1, last: 2, rate: 0.5 });
+  assert.ok(pickupPractice.xml.includes('implicit="yes"'));
+  assert.equal(pickupPractice.bars[1].start, 1);
+  const span = cycle(practice.bars, 4, practice.score.end, 0, 1);
+  const tones = [{ time: 0, end: 0.5, release: 0.5, hand: 1, pitch: 60, file: "key", speed: 1, level: 0.25 }];
+  const samples = { key: new Float32Array(4000).fill(1) };
+  const left = new Float32Array(200),
+    right = new Float32Array(200);
+  mix(left, span.lead - 100, 2, span, tones, samples);
+  mix(right, span.lead - 100, 1, span, tones, samples);
+  assert.ok(left.every((n) => !n));
+  assert.ok(right.every((n, i) => n === (i < 100 ? 0 : 0.25)));
   const { seconds, tick } = grid(timing);
   assert.ok(Math.abs(seconds(tick(6.125)) - 6.125) < 1e-8);
   console.log("Pianino · 3 poziomy, powtórzenia, trzymane dźwięki, takt i obie ręce OK");

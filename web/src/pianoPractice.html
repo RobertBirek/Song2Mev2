@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+    />
+    <title>Song2Me · Pianino</title>
+    <style>
+      :root {
+        --ink: #152e45;
+        --mint: #66e5c4;
+        --pine: #006c5a;
+        --bass: #345bac;
+        --fog: #eaf0f4;
+        --soft: #51677a;
+        --paper: #fff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--fog);
+        font:
+          16px/1.35 Lato,
+          system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        width: min(1060px, 100%);
+        margin: 0 auto;
+        padding: 0 20px;
+      }
+      header,
+      .row,
+      .buttons,
+      .steps,
+      .modes,
+      .pulse,
+      .legend,
+      .keysTitle {
+        display: flex;
+        align-items: center;
+      }
+      header,
+      .row,
+      .steps,
+      .keysTitle {
+        justify-content: space-between;
+      }
+      header {
+        margin: 10px 0;
+        gap: 12px;
+      }
+      h1 {
+        font:
+          700 clamp(22px, 3vw, 34px) / 1.08 Georgia,
+          "Liberation Serif",
+          serif;
+        letter-spacing: -0.03em;
+        margin: 4px 0;
+      }
+      p {
+        margin: 0;
+      }
+      .brand {
+        font-size: 12px;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--pine);
+        font-weight: 800;
+      }
+      .brand svg {
+        height: 17px;
+        width: 25px;
+      }
+      .artist {
+        color: var(--soft);
+        font-size: 14px;
+      }
+      section {
+        background: white;
+      }
+      .meta {
+        text-align: right;
+        font-size: 15px;
+        line-height: 1.55;
+      }
+      .meta b {
+        display: block;
+        font-size: 21px;
+      }
+      .panel {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        border-radius: 16px 16px 0 0;
+      }
+      .row {
+        background: var(--ink);
+        color: white;
+        gap: 18px;
+        padding: 14px 20px;
+        border-radius: 16px 16px 0 0;
+      }
+      button {
+        color: inherit;
+        cursor: pointer;
+        min-height: 42px;
+        font: inherit;
+        font-weight: 650;
+        line-height: 1.1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        touch-action: manipulation;
+        background: none;
+        border: 0;
+        border-radius: 10px;
+        white-space: nowrap;
+        padding: 0 12px;
+      }
+      button:focus-visible {
+        outline: 3px solid #ee9f23;
+        outline-offset: 2px;
+      }
+      button:hover {
+        box-shadow: inset 0 0 0 1.5px currentColor;
+      }
+      .buttons {
+        gap: 6px;
+      }
+      button svg {
+        width: 20px;
+        height: 20px;
+        fill: currentColor;
+      }
+      #play {
+        background: var(--mint);
+        color: var(--ink);
+        border-radius: 24px;
+        min-width: 132px;
+        height: 46px;
+      }
+      .modes {
+        padding: 3px;
+        border: 1px solid #ffffff5b;
+        border-radius: 11px;
+        font-size: 15px;
+      }
+      .modes button {
+        min-height: 38px;
+        padding: 0 14px;
+      }
+      .modes [aria-pressed="true"] {
+        background: white;
+        color: var(--ink);
+        border-radius: 8px;
+      }
+      .pulse {
+        gap: 10px;
+        min-width: 188px;
+        justify-content: end;
+        font-size: 15px;
+      }
+      #dots {
+        display: flex;
+        gap: 5px;
+      }
+      #dots i {
+        display: block;
+        width: 12px;
+        height: 12px;
+        border: 1px solid #c0cfda;
+        border-radius: 50%;
+      }
+      #dots i.on {
+        background: var(--mint);
+        border-color: var(--mint);
+        box-shadow: 0 0 0 3px #66e5c433;
+      }
+      .steps {
+        padding: 11px 20px;
+        gap: 12px;
+        font-size: 15px;
+        border-bottom: 1px solid var(--fog);
+      }
+      #message {
+        font-weight: bold;
+      }
+      .legend {
+        gap: 16px;
+        color: var(--soft);
+        font-size: 14px;
+      }
+      .legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .legend span:before {
+        content: "";
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--pine);
+      }
+      .legend span:last-child:before {
+        background: var(--bass);
+      }
+      .sheet {
+        position: relative;
+        padding: 16px 8px 10px;
+      }
+      .measure {
+        cursor: pointer;
+      }
+      .measure:hover .area {
+        fill: #7898bc14;
+      }
+      .measure.lit .area {
+        fill: #66e5c429;
+      }
+      .note.right,
+      .note.right .notehead use {
+        color: var(--pine);
+        fill: var(--pine);
+        stroke: var(--pine);
+      }
+      .note.left,
+      .note.left .notehead use {
+        color: var(--bass);
+        fill: var(--bass);
+        stroke: var(--bass);
+      }
+      .note.left .notehead,
+      .note.right .notehead {
+        filter: drop-shadow(0 0 26px currentColor);
+      }
+      .area {
+        fill: transparent;
+        stroke: none;
+        pointer-events: all;
+      }
+      .guide {
+        padding: 12px 20px 20px;
+        border-top: 1px solid var(--fog);
+        border-radius: 0 0 15px 15px;
+      }
+      .keysTitle {
+        font-size: 15px;
+        margin-bottom: 9px;
+        gap: 10px;
+      }
+      .keysTitle span {
+        color: var(--pine);
+        font-weight: bold;
+      }
+      #keyboard {
+        position: relative;
+        height: 65px;
+        border: 1px solid var(--ink);
+        border-radius: 4px;
+        overflow: hidden;
+        background: var(--paper);
+      }
+      .key {
+        display: flex;
+        position: absolute;
+        justify-content: center;
+        align-items: flex-end;
+        top: 0;
+        height: 100%;
+        padding-bottom: 5px;
+        font-weight: bold;
+        font-size: 13px;
+        border-right: 1px solid var(--ink);
+      }
+      .key:last-child {
+        border-right: none;
+      }
+      .black {
+        z-index: 1;
+        background: var(--ink);
+        height: 61%;
+        border: 1px solid var(--ink);
+        border-radius: 0 0 4px 4px;
+      }
+      .key.lit {
+        background: var(--mint);
+        color: var(--ink);
+      }
+      .key.lit.black {
+        background: var(--pine);
+        color: white;
+      }
+      footer {
+        padding: 15px 10px 24px;
+        font-size: 13px;
+        text-align: center;
+        color: var(--soft);
+        line-height: 1.65;
+      }
+      a {
+        color: var(--pine);
+      }
+      [hidden] {
+        display: none;
+      }
+      #failure {
+        color: #8f1b18;
+        padding: 8px 20px;
+      }
+      @media (min-width: 851px) and (max-height: 820px) {
+        header {
+          margin: 12px 0;
+        }
+        h1 {
+          font-size: 36px;
+        }
+        .row {
+          padding-block: 10px;
+        }
+        .sheet {
+          padding-block: 10px;
+        }
+        #keyboard {
+          height: 70px;
+        }
+        main {
+          max-width: 970px;
+        }
+      }
+      @media (max-width: 895px) {
+        .row {
+          gap: 6px;
+          padding: 12px;
+        }
+        .modes button {
+          padding: 0 9px;
+        }
+        .pulse {
+          min-width: 152px;
+          font-size: 14px;
+          gap: 7px;
+        }
+        #dots {
+          gap: 4px;
+        }
+        #dots i {
+          width: 9px;
+          height: 9px;
+        }
+        #play {
+          min-width: 112px;
+        }
+        #home {
+          padding: 0 8px;
+        }
+        .steps {
+          padding: 10px 14px;
+        }
+        .legend {
+          gap: 10px;
+        }
+        main {
+          padding: 0 10px;
+        }
+      }
+      @media (max-width: 740px) {
+        main {
+          padding: 0;
+        }
+        header {
+          margin: 12px 13px;
+        }
+        .brand {
+          font-size: 10px;
+        }
+        .meta {
+          font-size: 13px;
+          white-space: nowrap;
+        }
+        .meta b {
+          font-size: 18px;
+        }
+        .artist {
+          font-size: 13px;
+        }
+        .panel,
+        .row {
+          border-radius: 0;
+        }
+        .row {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 9px;
+          padding: 10px;
+        }
+        .modes {
+          grid-column: 1/3;
+          grid-row: 2;
+        }
+        .modes button {
+          flex: 1;
+          min-height: 32px;
+          font-size: 14px;
+        }
+        .pulse {
+          min-width: 0;
+          font-size: 14px;
+        }
+        .buttons {
+          gap: 2px;
+        }
+        .buttons button,
+        #play {
+          min-height: 38px;
+          height: 38px;
+          font-size: 14px;
+        }
+        #play {
+          min-width: 100px;
+        }
+        .steps {
+          padding: 9px 10px;
+          gap: 6px;
+          font-size: 14px;
+        }
+        .legend {
+          display: none;
+        }
+        .guide {
+          padding: 12px 10px;
+        }
+        #keyboard {
+          height: 71px;
+        }
+        .key {
+          font-size: 11px;
+        }
+        .sheet {
+          padding: 12px 4px;
+        }
+        .keysTitle {
+          font-size: 14px;
+        }
+        .keysTitle span {
+          font-size: 12px;
+        }
+        #mobile {
+          margin: auto;
+        }
+      }
+      @media (max-width: 370px) {
+        h1 {
+          font-size: 24px;
+        }
+        .brand {
+          font-size: 9px;
+        }
+        .meta b {
+          font-size: 16px;
+        }
+        #dots i {
+          width: 7px;
+          height: 7px;
+        }
+        .pulse {
+          font-size: 12px;
+        }
+        .steps {
+          font-size: 13px;
+        }
+        .modes button {
+          padding: 0 7px;
+        }
+        .key {
+          font-size: 10px;
+        }
+        .keysTitle span {
+          font-size: 11px;
+        }
+      }
+      @media screen and (max-width: 740px) {
+        .black {
+          writing-mode: vertical-rl;
+          align-items: center;
+          justify-content: center;
+          text-orientation: mixed;
+          padding-bottom: 0;
+          font-size: 10px;
+        }
+        .guide {
+          padding: 7px 10px 10px;
+        }
+        .keysTitle {
+          margin-bottom: 5px;
+        }
+      }
+      @media (max-height: 500px) {
+        .panel {
+          position: relative;
+        }
+      }
+
+      h1 {
+        overflow-wrap: anywhere;
+      }
+      .meta {
+        white-space: nowrap;
+      }
+      #mobile {
+        display: none;
+      }
+      #desktop {
+        display: block;
+      }
+      .sheet svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .sheet svg + svg {
+        border-top: 6px solid var(--fog);
+      }
+      .sheet {
+        overflow: auto;
+        max-height: calc(100dvh - 390px);
+        min-height: 180px;
+        padding: 8px 3px;
+      }
+      #desktop.long svg {
+        min-width: 780px;
+      }
+      #desktop.long {
+        width: 100%;
+      }
+      .sheet .area {
+        stroke: none !important;
+      }
+      #position {
+        width: 100%;
+        margin: 0;
+        accent-color: var(--pine);
+      }
+      .range {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 4px 16px 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .range input {
+        min-width: 32px;
+      }
+      footer {
+        padding: 7px;
+      }
+      @media (max-width: 740px) {
+        header {
+          margin: 10px 12px;
+        }
+        .sheet:has(#mobile:not(:empty)) #desktop {
+          display: none;
+        }
+        #mobile:not(:empty) {
+          display: block;
+        }
+        #mobile {
+          max-width: 480px;
+        }
+        .sheet {
+          max-height: calc(100dvh - 385px);
+        }
+        #desktop.long svg {
+          min-width: 695px;
+        }
+        .range {
+          gap: 7px;
+          padding: 4px 10px 9px;
+        }
+        .brand {
+          display: none;
+        }
+      }
+      @media (max-height: 700px) {
+        header {
+          display: none;
+        }
+        .sheet {
+          max-height: calc(100dvh - 284px);
+        }
+        .keysTitle {
+          margin-bottom: 4px;
+        }
+        #keyboard {
+          height: 55px;
+        }
+        .guide {
+          padding: 6px 12px;
+        }
+      }
+      @media (max-height: 430px) {
+        .sheet {
+          max-height: 55dvh;
+        }
+      }
+      #subrange:not([hidden]) {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        margin-bottom: 8px;
+        gap: 8px;
+      }
+      #subrange input {
+        font: inherit;
+        width: 5em;
+        border: 1px solid #8494a2;
+        border-radius: 6px;
+        padding: 8px;
+      }
+      #subrange button {
+        font: inherit;
+        font-weight: bold;
+        background: var(--ink);
+        color: white;
+        min-height: 36px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="brand">
+            <svg viewBox="0 0 30 18" fill="currentColor" aria-hidden="true">
+              <path
+                d="M0 0h4v11h1v7H0zm6 0h2v11h2v7H6zm4 0h3v11h2v7h-4V9h-1zm5 0h3v11h1v7h-3V9h-1zm5 0h3v11h1v7h-4zm5 0h5v18h-5V9h1z"
+              />
+            </svg>
+            Song2Me · Pianino
+          </div>
+          <h1></h1>
+          <p class="artist"></p>
+        </div>
+        <div class="meta"><b></b><span></span></div>
+      </header>
+      <section class="panel" aria-label="Odsłuch">
+        <div class="row">
+          <div class="buttons">
+            <button id="play">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path id="icon" d="M6 3L21 12L6 21Z" /></svg
+              ><span id="label">Zacznij</span>
+            </button>
+            <button id="home" aria-label="Zacznij od początku" title="Zacznij od początku">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3v16H4zm16 0L8 12l12 8z" /></svg>
+            </button>
+          </div>
+          <div class="modes" role="group" aria-label="Słuchaj">
+            <button aria-pressed="true" data-mode="auto">Pokaz → lewa</button>
+            <button aria-pressed="false" data-mode="lewa">Lewa</button>
+            <button aria-pressed="false" data-mode="prawa">Prawa</button>
+            <button aria-pressed="false" data-mode="obie">Obie</button>
+          </div>
+          <div class="pulse"><span id="bar">Odliczanie</span><span id="dots" aria-hidden="true"></span></div>
+        </div>
+        <div class="steps">
+          <span id="message" aria-live="polite">Posłuchaj obu rąk. Po pokazie zagraj prawą.</span>
+          <span class="legend"><span>Prawa ręka</span><span>Lewa ręka</span></span>
+        </div>
+        <div class="range">
+          <span id="time">0:00</span
+          ><input
+            type="range"
+            min="0"
+            step="0.01"
+            value="0"
+            id="position"
+            aria-label="Pozycja w ćwiczeniu"
+          /><span id="length"></span>
+        </div>
+        <div id="failure" role="alert" hidden>
+          Nie udało się uruchomić dźwięku. Otwórz plik w przeglądarce lub skorzystaj z MP3.
+        </div>
+      </section>
+      <section class="sheet" aria-label="Nuty na dwie ręce">
+        <div id="desktop"></div>
+        <div id="mobile"></div>
+      </section>
+      <section class="guide" aria-label="Podpowiedź dla prawej ręki">
+        <div class="keysTitle"><b>Prawa ręka</b><span id="keyText">Pierwszy akord</span></div>
+        <div id="keyboard" aria-hidden="true"></div>
+      </section>
+      <footer>
+        <div id="subrange" hidden>
+          <label>Od taktu <input type="number" id="startBar" /></label>
+          <label>Do taktu <input type="number" id="endBar" /></label>
+          <button id="loop">Powtarzaj fragment</button>
+          <button id="reset">Cały zapis</button>
+        </div>
+        <p>
+          Kliknij takt, aby do niego przejść. Wybierz rękę, którą chcesz usłyszeć. Spacja zatrzymuje i wznawia
+          grę.
+        </p>
+        <p>
+          Transkrypcja automatyczna · Próbki Salamander Grand Piano, Alexander Holm, kinwie, skrócone przez
+          Song2Me · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>
+        </p>
+      </footer>
+    </main>
+    <script type="application/json" id="data">
+      @@DATA@@
+    </script>
+    <script type="module">
+      /* MIX */
+      /* PLAYER */
+    </script>
+  </body>
+</html>

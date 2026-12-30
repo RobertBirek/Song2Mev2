@@ -11,3 +11,8 @@ https://doi.org/10.5281/zenodo.4034264
 Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 Weights unchanged. Song2Me adds adaptive filtering and note arrangement.
+
+MP3 practice exports use LAME, https://lame.sourceforge.io/
+JavaScript port by Alex Zhukov, @breezystack/lamejs 1.2.7 (unmodified).
+Source: https://github.com/shijinyu/lamejs
+GNU Lesser General Public License v3.0 (see /verovio-LICENSE.txt).
