@@ -121,6 +121,9 @@ def queue_rows():
             with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
                 db.execute("PRAGMA trusted_schema=OFF")
                 rows = db.execute(JOBS).fetchall()
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='version_jobs'").fetchone():
+                    rows.extend(db.execute("""SELECT 'versions', project, created, status FROM version_jobs
+                        WHERE status IN ('queued','running','failed')"""))
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='piano_jobs'").fetchone():
                     rows.extend(db.execute("""SELECT 'piano', id, created, status FROM piano_jobs
                         WHERE status IN ('queued','running') OR

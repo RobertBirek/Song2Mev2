@@ -1,4 +1,5 @@
 import { SessionGate, SessionMenu, apiFetch } from "./Session";
+import { InstrumentVersions, type Versions, versionQuery } from "./InstrumentVersions";
 import { PianoPanel } from "./PianoPanel";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, BookOpen, Download, FolderOpen, Guitar, Headphones, ListMusic, Mic, Music,
@@ -59,7 +60,7 @@ import "./studio.css";
 type SongMetadata = { title: string; artist: string; album: string; release_date: string; cover_url: string; genres: string; label: string; isrc: string; spotify_id: string; acr_id: string };
 const emptyMetadata: SongMetadata = { title: "", artist: "", album: "", release_date: "", cover_url: "", genres: "", label: "", isrc: "", spotify_id: "", acr_id: "" };
 type SeparationProgress = { phase: "loading" | "separating" | "saving"; percent: number | null; elapsed_seconds: number; remaining_seconds: number | null };
-type Project = { id: string; name: string; status: string; error: string | null; mix: Mix | null; model?: string; audition?: Audition | null; stem_count?: number; progress?: number | null; metadata?: SongMetadata | null; has_cover?: boolean; lyrics?: { words: LyricWord[] } | null; separation_progress?: SeparationProgress | null; refinement?: { status: string; error: string | null; progress?: SeparationProgress | null } };
+type Project = { id: string; name: string; status: string; error: string | null; mix: Mix | null; model?: string; audition?: Audition | null; stem_count?: number; progress?: number | null; metadata?: SongMetadata | null; has_cover?: boolean; lyrics?: { words: LyricWord[] } | null; separation_progress?: SeparationProgress | null; refinement?: { status: string; error: string | null; progress?: SeparationProgress | null; versions?: Versions } };
 type Group = "a" | "b" | "c";
 const groupNames: Record<Group, string> = { a: "A · 4 z oryginału", b: "B · 6 z oryginału", c: "C · 6 z pozostałych" };
 const labels = { vocals: "Wokal", instrumental: "Podkład", bass: "Bas", drums: "Perkusja", guitar: "Gitara", piano: "Pianino", other: "Pozostałe" };
@@ -422,7 +423,8 @@ function App() {
 
   const processing = projects.some(({ status, refinement }) =>
     status === "queued" || status === "running" ||
-    refinement?.status === "queued" || refinement?.status === "running");
+    refinement?.status === "queued" || refinement?.status === "running" ||
+    refinement?.versions?.status === "queued" || refinement?.versions?.status === "running");
   useEffect(() => {
     let disposed = false;
     let timer: number;
@@ -601,7 +603,8 @@ function App() {
     const sameProject = active?.id === project.id;
     const expand = sameProject && groupAOnly && (target === "all" || typeof target === "object");
     if (!sameProject && dirty && !window.confirm("Miks ma niezapisane zmiany. Przejść do wybranego utworu?")) return;
-    if (sameProject && !expand && project.refinement?.status === active?.refinement?.status) {
+    const sameVersion = project.refinement?.versions?.selected === active?.refinement?.versions?.selected;
+    if (sameProject && sameVersion && !expand && project.refinement?.status === active?.refinement?.status) {
       if (target === "lyrics") { setTextTool("karaoke"); setTab("Tekst"); }
       if (target === "mix" || !target) setTab("Miks");
       setView("studio");
@@ -621,12 +624,19 @@ function App() {
       // background library refresh or when expanding a still-open mixer.
       await Promise.all([audio.resume(), !sameProject && rememberProjectGeneration(project.id)]);
       const buffers = await loadProjectStems(project.id, projectStems, audio,
-        path => request(path, { signal: controller.signal, headers: { "X-Song2Me-Layout": String(layout.length) } }), {
+        path => request(path + versionQuery(project.refinement?.versions?.selected), { signal: controller.signal, headers: { "X-Song2Me-Layout": String(layout.length) } }), {
           signal: controller.signal,
-          unchanged: expand || (sameProject && project.refinement?.status === "ready") ? engine.current?.buffers : undefined,
+          unchanged: expand || (sameProject && sameVersion && project.refinement?.status === "ready") ? engine.current?.buffers : undefined,
           progress: (done, stem) => setLoadingProject({ name: project.name, done, total: projectStems.length, current: trackLabel(stem) }),
         });
       controller.signal.throwIfAborted();
+      if (sameProject && !sameVersion && active?.refinement?.status === "ready" && engine.current) {
+        engine.current.pause();
+        engine.current.buffers = buffers;
+        setPlaying(false);
+        setActive({ ...active, refinement: project.refinement });
+        return;
+      }
       if (expand) {
         if (!engine.current || !mix) return;
         // Change buffers only after all additional tracks have been validated.
@@ -1439,9 +1449,9 @@ function App() {
               <summary>Pobierz osobne ścieżki · {downloadStems.length} WAV</summary>
               <p>Pełne ścieżki stereo 44,1 kHz po separacji. Zachowują oryginalne tempo, tonację i poziomy sprzed miksowania.</p>
               <div>
-                <a className="stem-archive" href={`/api/projects/${active.id}/stems.zip?layout=${downloadStems.length}`}
+                <a className="stem-archive" href={`/api/projects/${active.id}/stems.zip?layout=${downloadStems.length}${versionQuery(active.refinement?.versions?.selected, "&")}`}
                   download={`${active.name.replace(/\.[^.]+$/, "")}-sciezki.zip`}><Download aria-hidden="true" size={18} /> Wszystkie w ZIP</a>
-                {downloadStems.map((stem) => <a key={stem} href={`/api/projects/${active.id}/stems/${stem}?layout=${downloadStems.length}`}
+                {downloadStems.map((stem) => <a key={stem} href={`/api/projects/${active.id}/stems/${stem}?layout=${downloadStems.length}${versionQuery(active.refinement?.versions?.selected, "&")}`}
                   download={`${active.name.replace(/\.[^.]+$/, "")}-${stem}.wav`} aria-label={`Pobierz WAV · ${trackLabel(stem)}`}>
                   <span style={{ background: colors[baseStem(stem)] }} />{trackLabel(stem)}
                 </a>)}
@@ -1456,7 +1466,20 @@ function App() {
           {active.stem_count === 4 && (() => {
             const latest = projects.find((project) => project.id === active.id) ?? active;
             const state = latest.refinement?.status ?? "none";
-             return <div id="refinement" tabIndex={-1}>
+            const versions = latest.refinement?.versions;
+            return <div id="refinement" tabIndex={-1}>
+              {versions && active.refinement?.status === "ready" && <InstrumentVersions key={active.id}
+                project={active.id} info={versions} loaded={active.refinement.versions?.selected ?? "sssss"}
+                visible={tab === "Miks" && view === "studio"} playing={playing} pause={toggle}
+                position={time} duration={duration} request={request} disabled={!!busy}
+                load={() => void action("Wczytywanie ścieżek…", () => open(latest))}
+                submit={(code, apply = false) => void action("Aktualizuję wersje…", async () => {
+                  await request(`/api/projects/${active.id}/versions`, {
+                    method: code ? "POST" : "DELETE", headers: { ...mutation, "Content-Type": "application/json" },
+                    body: code ? JSON.stringify({ code, apply, previous: versions.selected }) : undefined,
+                  });
+                  await refresh();
+                })}/>}
               {(state === "none" || state === "failed") && <button disabled={!!busy} onClick={() => void action("Dodawanie do kolejki…", async () => {
                 await request(`/api/projects/${active.id}/refinement`, { method: "POST", headers: mutation });
                 setProjects((items) => items.map((item) => item.id === active.id ? { ...item, refinement: { status: "queued", error: null } } : item));
@@ -1640,7 +1663,7 @@ function App() {
              {coach && context.current && view === "studio" && <RiffCoach {...coach} context={context.current}
                buffers={engine.current.buffers} mix={mix} tempo={engine.current.tempo} semitones={engine.current.semitones}
                close={() => setCoach(null)} />}
-             {notationTool === "piano" && <PianoPanel key={active.id} project={active.id} title={active.metadata?.title ? [active.metadata.artist, active.metadata.title].filter(Boolean).join(" — ") : active.name.replace(/\.[^.]+$/, "")}
+             {notationTool === "piano" && <PianoPanel key={active.id} project={active.id} version={active.refinement?.versions?.selected} title={active.metadata?.title ? [active.metadata.artist, active.metadata.title].filter(Boolean).join(" — ") : active.name.replace(/\.[^.]+$/, "")}
                buffers={engine.current.buffers} mix={mix} position={time} playing={playing} toggle={toggle} visible={tab === "Nuty"} seek={seek} request={request} download={downloadBlob}
                refine={active.stem_count === 4 ? () => {nextFocus.current = "refinement";chooseTab("Miks")} : undefined}/>}
              {riffOpen && (() => {

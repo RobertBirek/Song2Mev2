@@ -4,7 +4,7 @@ import type { Buffers, Mix, Stem, TrackId } from "./audio";
 type ProjectAudio = {
   id: string;
   stem_count?: number;
-  refinement?: { status: string };
+  refinement?: { status: string; versions?: { selected: string } };
   mix: Mix | null;
 };
 

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from .piano_queue import source
+from . import versions
 from .store import MAX_SECONDS
 
 Variant = Literal["faithful", "medium", "easy"]
@@ -17,6 +18,10 @@ Variant = Literal["faithful", "medium", "easy"]
 class Range(BaseModel):
     start: float = Field(ge=0, lt=MAX_SECONDS)
     end: float = Field(gt=0, le=MAX_SECONDS)
+
+
+class Analysis(Range):
+    version: str = Field(default=versions.STANDARD, pattern=r"^[sd]{3}[sdbc]{2}$")
 
 
 class KeyPress(BaseModel):
@@ -72,6 +77,7 @@ class Score(Range):
 
 
 class Bundle(BaseModel):
+    version: str = Field(default=versions.STANDARD, pattern=r"^[sd]{3}[sdbc]{2}$")
     analysis: str | None = None
     detected: Detections | None = None
     medium: Score
@@ -102,24 +108,26 @@ def install(app, store, ready, duration):
     path = "/api/projects/{project}/piano"
     conflict = "Zapis zmienił się na innym urządzeniu. Wczytaj bieżącą wersję przed zapisem."
 
-    def check_range(project, bounds):
+    def check_range(project, bounds, version=versions.STANDARD):
         row = ready(project)
         try:
             if bounds.start >= bounds.end or bounds.end > duration(row) + .001:
                 raise HTTPException(422, "Niepoprawny zakres pianina.")
         except (OSError, EOFError, wave.Error, ZeroDivisionError):
             raise HTTPException(409, "Nie można odczytać długości utworu.")
-        if not source(store.root / project, row["stem_count"]).is_file():
+        if version != versions.STANDARD and (row["stem_count"] != 4 or not versions.available(store.root / project, version)):
+            raise HTTPException(409, "Brak wybranej wersji ścieżki.")
+        if not source(store.root / project, row["stem_count"], version).is_file():
             raise HTTPException(409, "Najpierw wydziel ścieżkę pianina.")
 
     @app.post(path + "/analyses", status_code=202)
-    def enqueue(project: str, bounds: Range):
-        check_range(project, bounds)
+    def enqueue(project: str, bounds: Analysis):
+        check_range(project, bounds, bounds.version)
         key = uuid.uuid4().hex
         with store.connection() as db:
-            if not db.execute("""INSERT OR IGNORE INTO piano_jobs(id,project,status,start,end,engine)
-                    SELECT ?,id,'queued',?,?,'crnn' FROM projects WHERE id=? AND status='ready'""",
-                    (key, bounds.start, bounds.end, project)).rowcount:
+            if not db.execute("""INSERT OR IGNORE INTO piano_jobs(id,project,status,start,end,engine,version)
+                    SELECT ?,id,'queued',?,?,'crnn',? FROM projects WHERE id=? AND status='ready'""",
+                    (key, bounds.start, bounds.end, bounds.version, project)).rowcount:
                 raise HTTPException(409, "Projekt jest niedostępny lub trwa analiza pianina.")
         return {"id": key}
 
@@ -127,7 +135,7 @@ def install(app, store, ready, duration):
     def jobs(project: str):
         ready(project)
         with store.connection() as db:
-            return [dict(row) for row in db.execute("""SELECT id,status,start,end,engine,error,progress,
+            return [dict(row) for row in db.execute("""SELECT id,status,start,end,engine,error,progress,version,
                 cancel,created,EXISTS(SELECT 1 FROM piano_revisions WHERE analysis=j.id) AS saved
                 FROM piano_jobs j WHERE project=? ORDER BY rowid DESC""", (project,))]
 
@@ -152,7 +160,7 @@ def install(app, store, ready, duration):
     @app.post(path + "/scores", status_code=201)
     def create(project: str, body: Bundle):
         start, end = body.medium.start, body.medium.end
-        check_range(project, body.medium)
+        check_range(project, body.medium, body.version)
         for score in [body.medium, body.faithful, body.easy]:
             validate(score, start, end)
         key = body.analysis or uuid.uuid4().hex
@@ -162,13 +170,13 @@ def install(app, store, ready, duration):
             db.execute("BEGIN IMMEDIATE")
             if body.detected:
                 validate_events(body.detected, start, end)
-                if not db.execute("""INSERT INTO piano_jobs(id,project,status,start,end,engine,result,progress)
-                    SELECT ?,id,'ready',?,?,'basic',?,100 FROM projects WHERE id=? AND status='ready'""",
-                    (key, start, end, body.detected.model_dump_json(), project)).rowcount:
+                if not db.execute("""INSERT INTO piano_jobs(id,project,status,start,end,engine,result,progress,version)
+                    SELECT ?,id,'ready',?,?,'basic',?,100,? FROM projects WHERE id=? AND status='ready'""",
+                    (key, start, end, body.detected.model_dump_json(), body.version, project)).rowcount:
                     raise HTTPException(404, "Brak projektu.")
             elif not db.execute("""SELECT 1 FROM piano_jobs j JOIN projects p ON p.id=j.project
                 WHERE j.id=? AND j.project=? AND j.status='ready' AND p.status='ready'
-                AND j.start=? AND j.end=?""", (key, project, start, end)).fetchone():
+                AND j.start=? AND j.end=? AND j.version=?""", (key, project, start, end, body.version)).fetchone():
                 raise HTTPException(409, "Brak pasującej analizy.")
             try:
                 db.executemany("""INSERT INTO piano_revisions(project,analysis,variant,revision,score)

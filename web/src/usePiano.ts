@@ -5,6 +5,7 @@ import type { Bounds } from "./riffs";
 type Job = Bounds & {
   id: string;
   engine: "basic" | "crnn";
+  version?: string;
   status: string;
   progress: number;
   error?: string;
@@ -24,6 +25,7 @@ export function usePiano(
   audio: AudioBuffer | undefined,
   drums: AudioBuffer | undefined,
   reset: () => void,
+  version = "sssss",
 ) {
   const path = "/api/projects/" + project + "/piano";
   const [jobs, jobList] = useState<Job[]>([]),
@@ -92,7 +94,7 @@ export function usePiano(
         const archived = data ? archive(data) : null;
         old(archived);
         const best =
-          list.find((j) => j.saved && j.start === 0 && (!audio || j.end >= audio.duration - 0.01)) ??
+          list.find((j) => j.saved && (j.version ?? "sssss") === version && j.start === 0 && (!audio || j.end >= audio.duration - 0.01)) ??
           list.find((j) => j.saved);
         if (best) await open(best.id);
         else replace(archived, initial);
@@ -159,6 +161,7 @@ export function usePiano(
         signal,
         body: JSON.stringify({
           ...bundle,
+          version: job?.version ?? version,
           ...(job ? { analysis: job.id } : { detected: raw }),
         }),
       });
@@ -175,10 +178,11 @@ export function usePiano(
       working(false);
     }
   }
-  const ready = jobs.find((j) => j.status === "ready" && !j.saved);
+  const ready = jobs.find((j) => j.status === "ready" && !j.saved && (j.version ?? "sssss") === version);
   const attempted = useRef("");
   useEffect(() => {
-    if (!ready || busy || dirty || !audio || attempted.current === ready.id || ready !== jobs[0]) return;
+    if (!ready || busy || dirty || !audio || attempted.current === ready.id ||
+        ready !== jobs.find(j => (j.version ?? "sssss") === version)) return;
     attempted.current = ready.id;
     void materialize(ready, ready);
   }, [ready, busy, dirty, audio, jobs]);
@@ -187,7 +191,7 @@ export function usePiano(
     if (fast) return materialize(range);
     working(true);
     try {
-      await request(path + "/analyses", { method: "POST", headers, body: JSON.stringify(range) });
+      await request(path + "/analyses", { method: "POST", headers, body: JSON.stringify({ ...range, version }) });
       await refresh();
       tell("Możesz zamknąć projekt. Wynik będzie dostępny po powrocie.");
     } catch (e) {

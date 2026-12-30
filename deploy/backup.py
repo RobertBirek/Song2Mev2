@@ -11,6 +11,7 @@ import subprocess
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from song2me import versions
 from song2me.audition import TRACKS, read_audition
 from song2me.audio_validation import REFINED, STEM_SETS, validate_tracks
 
@@ -130,6 +131,11 @@ def verify(folder):
         if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='piano_jobs'").fetchone()
                 and db.execute("SELECT 1 FROM piano_jobs WHERE status IN ('queued','running')").fetchone()):
             raise BlockingIOError("piano_jobs")
+        active = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='version_jobs'").fetchone():
+            if db.execute("SELECT 1 FROM version_jobs WHERE status IN ('queued','running')").fetchone():
+                raise BlockingIOError("version_jobs")
+            active = dict(db.execute("SELECT project,selected FROM version_jobs"))
         refined = dict(db.execute("SELECT project,status FROM refinement_jobs"))
         projects = db.execute("SELECT id,status,stem_count,model FROM projects").fetchall()
         count = 0
@@ -153,6 +159,15 @@ def verify(folder):
             if refined.get(project) == "ready":
                 validate_tracks(path / "refined", REFINED, frames)
                 count += len(REFINED)
+                if project in active and not versions.available(path, active[project]):
+                    raise ValueError("Niepełna wersja instrumentów")
+                for directory in (path / "versions").glob("*"):
+                    if not versions.available(path, directory.name):
+                        raise ValueError("Uszkodzony zestaw ścieżek")
+                    names = [name for name, file in versions.paths(path, directory.name).items()
+                             if file.parent == directory]
+                    validate_tracks(directory, names, frames)
+                    count += len(names)
         return len(projects), count
 
 

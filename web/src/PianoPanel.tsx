@@ -1,5 +1,6 @@
 import { lazy, Suspense, memo, useEffect, useMemo, useRef, useState } from "react";
 import { makeNote, type Score, type Note, type Variant } from "./piano";
+import { pianoSource } from "./InstrumentVersions";
 import { usePiano } from "./usePiano";
 import { engrave, pianoMidi } from "./pianoNotation";
 import { play } from "./pianoAudio";
@@ -24,6 +25,7 @@ const Practice = lazy(() => import("./PianoPractice").then((m) => ({ default: m.
 
 type Props = {
   project: string;
+  version?: string;
   title: string;
   buffers: Buffers;
   mix: Mix;
@@ -41,6 +43,7 @@ const Sheet = memo(function Sheet({ svg }: { svg: string }) {
 });
 export function PianoPanel({
   project,
+  version,
   title,
   buffers,
   mix,
@@ -87,7 +90,7 @@ export function PianoPanel({
     select(0);
     setPage(0);
     filterFlags("");
-  });
+  }, version);
   const { score, selected, busy, dirty, tell, pending, readOnly } = piano;
   const layout = useMemo(() => (score ? engrave(score, hand) : null), [score, hand]);
   useEffect(
@@ -315,7 +318,7 @@ export function PianoPanel({
       <header className="piano-heading">
         <div>
           <small>
-            <Piano size={16} /> PIANINO 2.0
+            <Piano size={16} /> PIANINO 2.0 {version && " · Źródło analizy · " + pianoSource(version)}
           </small>
           <h3>{title}</h3>
         </div>
@@ -409,7 +412,7 @@ export function PianoPanel({
                         {j.start || j.end < audio.duration - 0.01
                           ? "A–B " + formatTime(j.start) + "–" + formatTime(j.end)
                           : "Całość"}{" "}
-                        · {j.engine === "crnn" ? "VPS" : "Szybka"} · {piano.available.length - i}
+                        · {j.version && pianoSource(j.version) + " · "}{j.engine === "crnn" ? "VPS" : "Szybka"} · {piano.available.length - i}
                       </option>
                     ))}
                     {piano.legacy && <option value="">Archiwum · pierwotne nuty</option>}

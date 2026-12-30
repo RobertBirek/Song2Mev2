@@ -1,10 +1,13 @@
 """One serial queue, immutable detection runs and append-only score revisions."""
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+from . import versions
 
 TIMEOUT = 30 * 60
 
@@ -18,6 +21,12 @@ def schema(db):
           created TEXT DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    if "version" not in {row[1] for row in db.execute("PRAGMA table_info(piano_jobs)")}:
+        try:
+            db.execute("ALTER TABLE piano_jobs ADD COLUMN version TEXT NOT NULL DEFAULT 'sssss'")
+        except sqlite3.OperationalError as error:
+            if "duplicate column name" not in str(error):
+                raise
     db.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS piano_active ON piano_jobs(project)
         WHERE status IN ('queued','running')
@@ -31,7 +40,9 @@ def schema(db):
     """)
 
 
-def source(folder, count):
+def source(folder, count, version=versions.STANDARD):
+    if count == 4 and version != versions.STANDARD:
+        return versions.inputs(folder, version)["piano"]
     names = {4: "refined/piano.wav", 6: "piano.wav", 16: "b_piano.wav"}
     path = folder / names.get(count, "missing")
     if count == 16 and not path.is_file():
@@ -42,6 +53,8 @@ def source(folder, count):
 def claim(store):
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM version_jobs WHERE status='running'").fetchone():
+            return None
         for table in ("projects", "refinement_jobs", "lyrics_jobs", "harmony_jobs"):
             if db.execute(f"SELECT 1 FROM {table} WHERE status IN ('queued','running')").fetchone():
                 return None
@@ -63,7 +76,7 @@ def interrupt(store):
 
 
 def run(store, job):
-    path = source(store.root / job["project"], job["stem_count"])
+    path = source(store.root / job["project"], job["stem_count"], job["version"])
     key = job["id"]
     result, error = None, None
     try:

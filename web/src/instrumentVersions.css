@@ -1,0 +1,15 @@
+.instrument-versions { margin: 14px 0; border: 1px solid var(--line); background: var(--panel); border-radius: 12px; }
+.instrument-versions summary, .version-row, .version-row button { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.instrument-versions summary { padding: 14px 16px; cursor: pointer; font-weight: 650; }
+.instrument-versions summary::after { content: "+"; color: var(--accent); }
+.instrument-versions[open] summary::after { content: "−"; }
+.instrument-versions summary small { margin-left: auto; font-size: .73rem; color: var(--teal); }
+.version-body { border-top: 1px solid var(--line); padding: 14px; display: grid; gap: 12px; font-size: .87rem; }
+.version-body p, .version-body small, .version-row span { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.version-row:empty { display: none; }
+.version-audition { display: grid; gap: 10px; padding: 12px; border-radius: 10px; background: var(--bg); }
+.version-body select { background: var(--panel2); color: inherit; border: 1px solid #485674; border-radius: 8px; padding: 8px; min-height: 42px; }
+.version-row button[aria-pressed=true] { border-color: var(--teal); background: #193937; color: #a3f6e0; }
+.version-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 10px; }
+.version-grid label { display: grid; gap: 6px; font-weight: 600; }
+.version-body [role=alert] { color: #ffaaa3; }

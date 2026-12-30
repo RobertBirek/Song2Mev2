@@ -14,7 +14,7 @@ RATE = 44100
 INPUT_ARGS = ["-protocol_whitelist", "file", "-format_whitelist", "wav,mp3,flac,mov"]
 
 
-def decode(folder):
+def decode(folder, destination=None):
     source = folder / "original"
     probe = subprocess.run(
         ["ffprobe", "-v", "error", *INPUT_ARGS, "-show_entries", "format=duration",
@@ -25,7 +25,7 @@ def decode(folder):
     # remain the authoritative limit and prevent truncating longer inputs.
     if not math.isfinite(duration) or not 0 < duration <= MAX_SECONDS + 1:
         raise ValueError("Invalid duration")
-    decoded = folder / "input.wav"
+    decoded = (destination or folder) / "input.wav"
     subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2", *INPUT_ARGS, "-i", str(source),
          "-map", "0:a:0", "-vn", "-t", str(MAX_SECONDS + 1), "-ac", "2", "-ar", str(RATE),

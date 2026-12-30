@@ -10,6 +10,14 @@ Przed kliknięciem **Rozdziel ścieżki** możesz zaznaczyć **Alternatywna sepa
 
 Możesz też wybrać **Porównaj modele wokalu**. Po przygotowaniu próbek kliknij **Odtwórz próbki** i przełączaj A oraz B bez przerywania pętli. Przycisk wyróżniony kolorem wskazuje model, którego użyje **Rozdziel ścieżki**. Domyślnie jest to A (HTDemucs). Fragment trwa do 12 sekund. Aplikacja szuka śpiewu w miksie, a HTDemucs sprawdza, jak długo słychać głos. Jeśli pierwsza próbka zawiera mało wokalu, analiza może potrwać dłużej, bo obejmie do trzech fragmentów. Przy zbyt słabym sygnale pomijamy wynik podobieństwa. Wartość bliska 1 oznacza podobny przebieg obu sygnałów. Jakość głosu oceń ze słuchu.
 
+### Wersje instrumentów
+
+Po **Wydziel gitarę i pianino** i wczytaniu sześciu ścieżek rozwiń w zakładce **Miks** panel **Wersje instrumentów**. Przygotuj **Dokładny · Demucs 6s z oryginału** albo **Pianino i gitara · Banquet**. Dotychczasowy miks działa w trakcie analizy. Przycisk **Anuluj analizę** zwalnia kolejkę także podczas pracy modelu.
+
+Ustaw kursor, wybierz instrument, włącz **Odsłuchaj** i porównaj ten sam 12-sekundowy fragment. Domyślne wyrównanie głośności dotyczy tylko odsłuchu. Wybierz źródło dla każdej partii, naciśnij **Zastosuj wybór**, a po przygotowaniu miksu **Wczytaj wybrane ścieżki**. **Przywróć standard** pozwala wrócić do pierwszej wersji. Do czasu wczytania mikser i eksport korzystają z poprzednich ścieżek.
+
+Po zmianie źródła wybierz **Nuty → Pianino → Generuj nuty na pianino**. Powstanie oddzielna analiza z oznaczeniem źródła. Wcześniejsze partytury i miksy offline pozostają dostępne. Szczegóły pomiarów i opcjonalnego strojenia są w [opisie wersji instrumentów](docs/instrument-versions.md).
+
 Na telefonie przyciski odtwarzania i pętli pozostają widoczne podczas przewijania ścieżek w mikserze. Przy wysokości okna poniżej 520 px znajdziesz je pod mikserem.
 
 W projekcie porównawczym **Otwórz tylko A** wczytuje 4 z 16 ścieżek. Opcja jest dostępna, gdy wszystkie ścieżki B i C są wyciszone i żadna z nich nie ma włączonego solo. Dla 10 minut stereo same bufory zajmą wtedy około 808 MiB zamiast 3,15 GiB. Przed nagrywaniem, ćwiczeniem z gitarą lub zmianą wariantu wybierz **Wczytaj grupy B i C**. Mikser zachowa ustawienia grupy A. **Zamknij projekt** pozwala zwolnić pamięć przed otwarciem kolejnego utworu.

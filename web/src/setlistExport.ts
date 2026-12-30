@@ -58,7 +58,7 @@ export async function exportSetlist(
         const audible = ids.filter((id) => volume(mix, id) > 0);
         // A fully muted mix still needs one stem to retain its original duration.
         const buffers = await loadProjectStems(song.id, audible.length ? audible : ids.slice(0, 1), decoder,
-          (path) => request(path, { signal, headers: { "X-Song2Me-Layout": String(ids.length) } }), { signal });
+          (path) => request(path + (song.refinement?.versions ? "?version=" + song.refinement.versions.selected : ""), { signal, headers: { "X-Song2Me-Layout": String(ids.length) } }), { signal });
         const wav = await exportWav(buffers, mix, false, matchLevel, signal);
         await zip.add(`${base}.wav`, new BlobReader(wav), { signal });
         playlist.push(`${base}.wav`);

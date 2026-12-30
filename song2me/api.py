@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import piano_api
+from . import piano_api, version_api, versions
 from .auth import install_auth
 from .audition import read_audition
 from .audio_validation import REFINED, STEM_SETS
@@ -238,8 +238,11 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
         # is publishing a refinement. Progress files change independently.
         with store.connection() as db:
             rows = db.execute("""
-                SELECT p.*, r.status AS refinement_status, r.error AS refinement_error
+                SELECT p.*, r.status AS refinement_status, r.error AS refinement_error,
+                    v.selected AS version_selected, v.code AS version_code, v.status AS version_status,
+                    v.error AS version_error, v.cancel AS version_cancel
                 FROM projects AS p LEFT JOIN refinement_jobs AS r ON r.project = p.id
+                LEFT JOIN version_jobs AS v ON v.project = p.id
                 WHERE p.status NOT IN ('uploading', 'deleting')
                 ORDER BY p.created DESC, p.rowid DESC
             """).fetchall()
@@ -251,6 +254,7 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
                 item[key] = json.loads(item[key]) if item[key] else None
             item["refinement"] = refinement_status_value(
                 project, item.pop("refinement_status"), item.pop("refinement_error"))
+            version_api.describe(root, item, read_demucs_progress)
             item["separation_progress"] = (read_demucs_progress(project, "separation")
                                            if item["status"] == "running" else None)
             item["audition"] = (read_audition(root / project)
@@ -580,6 +584,7 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
                     raise HTTPException(422, "Dwie nuty na jednej strunie nie mogą się nakładać.")
                 strings[note.string] = note.time + note.duration
 
+    version_api.install(app, store, ready_project)
     piano_api.install(app, store, ready_project, project_duration)
 
     @app.get("/api/projects/{project}/piano-score")
@@ -794,7 +799,7 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
         if not store.delete_mix_preset(project, preset):
             raise HTTPException(404, "Nie znaleziono zapisanego miksu.")
 
-    def stem_paths(project, layout):
+    def stem_paths(project, layout, version):
         row = ready_project(project)
         count = row["stem_count"]
         # A four-track mixer may still be open when refinement finishes.
@@ -804,20 +809,32 @@ def create_app(root: Path, password: str, static: Path | None = None, *, probe: 
         if layout is not None and layout != len(names):
             raise HTTPException(409, "Wczytaj ponownie ścieżki projektu.")
         folder = root / project
+        if refined:
+            if version is None:
+                with store.connection() as db:
+                    choice = db.execute("SELECT selected FROM version_jobs WHERE project=?", (project,)).fetchone()
+                    version = choice[0] if choice else versions.STANDARD
+            if version != versions.STANDARD:
+                if not versions.available(folder, version):
+                    raise HTTPException(409, "Wczytaj ponownie ścieżki projektu.")
+                return versions.paths(folder, version)
+        elif version and version != versions.STANDARD:
+            raise HTTPException(409, "Brak takiej wersji.")
         return {name: folder / ("refined" if refined and name in REFINED else "") / f"{name}.wav"
                 for name in names}
 
     @app.get("/api/projects/{project}/stems/{stem}")
     def stem_audio(project: str, stem: str, layout: int | None = None,
-                   loaded: Annotated[int | None, Header(alias="X-Song2Me-Layout")] = None):
-        path = stem_paths(project, layout if layout is not None else loaded).get(stem)
+                   loaded: Annotated[int | None, Header(alias="X-Song2Me-Layout")] = None,
+                   version: str | None = None):
+        path = stem_paths(project, layout if layout is not None else loaded, version).get(stem)
         if path is None or not path.is_file():
             raise HTTPException(404, "Ścieżka nie jest dostępna.")
         return FileResponse(path, media_type="audio/wav")
 
     @app.get("/api/projects/{project}/stems.zip")
-    def download_stems(project: str, layout: int | None = None):
-        paths = stem_paths(project, layout)
+    def download_stems(project: str, layout: int | None = None, version: str | None = None):
+        paths = stem_paths(project, layout, version)
         try:
             chunks = open_archive(paths)
         except (ValueError, wave.Error, EOFError, OSError):
