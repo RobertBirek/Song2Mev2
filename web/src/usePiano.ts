@@ -191,7 +191,7 @@ export function usePiano(
     if (fast) return materialize(range);
     working(true);
     try {
-      await request(path + "/analyses", { method: "POST", headers, body: JSON.stringify({ ...range, version }) });
+      await request(path + "/analyses", { method: "POST", headers, body: JSON.stringify(version === "sssss" ? range : { ...range, version }) });
       await refresh();
       tell("Możesz zamknąć projekt. Wynik będzie dostępny po powrocie.");
     } catch (e) {
